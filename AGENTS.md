@@ -501,6 +501,12 @@ The route is in `agentRoutes`, not `routes`: the HTTP API answers any web page o
 machine (a `text/plain` POST is not preflighted), and exploring drives tabs that hold the
 person's sessions. Screenshots and scrolls avoid input events a background tab never
 acknowledges.
+A workflow is built from names, not positions: `explore_selectors` returns Atelier's own
+candidates for an element (the recorder's strategies and scores, checked against the live
+page for how many elements each matches), so an agent writing a workflow does not guess
+selectors. `SELECTORS_FN` in `extension/src/explore.js` repeats the recorder's
+`selectorsFor` and the replay's `resolveOne` because content scripts cannot be imported;
+change one, change the others. A part-of-page `explore_read` keeps existing refs.
 
 **An imported workflow carries its sites and not the permission to use them.** A browser
 grants site access only to a click inside the extension, so the popup lists every site

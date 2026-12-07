@@ -367,6 +367,27 @@ const OPS = {
     return { matches }
   },
 
+  /**
+   * How a workflow step could find this element again, in Atelier's own terms.
+   *
+   * A workflow never stores where something is on the screen; it stores ways of
+   * naming it, tried best first, and replay reports which one it used. So an agent
+   * that has found an element by exploring should not guess those names: it asks
+   * for them here and gets each one checked against the live page — how many
+   * elements it matches, and whether the first of them (what replay picks) is this
+   * one. A candidate that matches exactly one element is the resilient kind.
+   *
+   * The strategies and scores are the recorder's (content/recorder.js selectorsFor)
+   * and the matching is replay's (content/replay.js resolveOne). They are written
+   * out again in SELECTORS_FN because content scripts cannot be imported; change
+   * one, change the others.
+   */
+  async 'page.selectors'({ tabId, ref }) {
+    const { p } = await ready(tabId)
+    const out = await callOn(tabId, nodeOf(p, ref), SELECTORS_FN, [])
+    return { ref, ...out }
+  },
+
   async 'page.console'({ tabId, pattern, errors_only, limit, clear }) {
     const { p } = await ready(tabId, { allowDialog: true })
     let list = p.console
@@ -407,7 +428,7 @@ const OPS = {
       params.clip = { x: 0, y: 0, width: Math.ceil(size.width), height: Math.min(Math.ceil(size.height), 16000), scale: 1 }
       params.captureBeyondViewport = true
     }
-    const shot = async () => (await withTimeout(cdp(tabId, 'Page.captureScreenshot', params), 12000)).data
+    const shot = async () => (await withTimeout(cdp(tabId, 'Page.captureScreenshot', params), 5000)).data
     let data
     try {
       data = await shot()
@@ -505,7 +526,22 @@ const OPS = {
       // that is being painted, and the agent's tabs are in the background.
       const d = direction || 'down', n = amount || Math.round((d === 'up' || d === 'down' ? v.h : v.w) * 0.8)
       const dx = d === 'left' ? -n : d === 'right' ? n : 0, dy = d === 'up' ? -n : d === 'down' ? n : 0
-      await evaluate(tabId, `window.scrollBy({ left: ${dx}, top: ${dy}, behavior: 'instant' })`)
+      // Many apps scroll an inner container and leave the window still. If the
+      // window did not move, the biggest scrollable area on the page is scrolled.
+      await evaluate(tabId, `(() => {
+        const was = [scrollX, scrollY]
+        window.scrollBy({ left: ${dx}, top: ${dy}, behavior: 'instant' })
+        if (scrollX !== was[0] || scrollY !== was[1]) return
+        let best = null, size = 0
+        for (const el of document.querySelectorAll('*')) {
+          const s = getComputedStyle(el)
+          const can = (${dy} !== 0 && el.scrollHeight > el.clientHeight + 4 && /(auto|scroll)/.test(s.overflowY)) ||
+                      (${dx} !== 0 && el.scrollWidth > el.clientWidth + 4 && /(auto|scroll)/.test(s.overflowX))
+          const area = el.clientWidth * el.clientHeight
+          if (can && area > size) { best = el; size = area }
+        }
+        if (best) best.scrollBy({ left: ${dx}, top: ${dy}, behavior: 'instant' })
+      })()`)
       await sleep(100)
     }
     const s = (await evaluate(tabId, '({x: Math.round(scrollX), y: Math.round(scrollY), width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight})')).value
@@ -603,6 +639,117 @@ async function evaluate(tabId, expression, { raw } = {}) {
   return { value: v.value !== undefined ? v.value : v.type === 'undefined' ? null : v.description }
 }
 
+/**
+ * Runs in the page, with `this` as the element. Sent as source (see 'page.selectors'),
+ * so it must stand alone: nothing here may refer to anything outside it.
+ */
+const SELECTORS_FN = function () {
+  const el = this
+  const esc = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'))
+  const generated = (s) => /^[a-z]*[-_]?[0-9a-f]{6,}$/i.test(s) || /^(css|sc|jsx|emotion)-/.test(s) || /\d{4,}/.test(s)
+  const editable = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable === true
+  const implicitRole = () => {
+    if (el.tagName === 'BUTTON') return 'button'
+    if (el.tagName === 'A' && el.href) return 'link'
+    if (el.tagName === 'TEXTAREA') return 'textbox'
+    if (el.tagName === 'SELECT') return 'combobox'
+    if (el.tagName === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase()
+      if (['button', 'submit', 'reset'].includes(t)) return 'button'
+      if (t === 'checkbox') return 'checkbox'
+      if (t === 'radio') return 'radio'
+      return 'textbox'
+    }
+    return null
+  }
+  const cssPath = () => {
+    const parts = []
+    let node = el
+    while (node && node.nodeType === 1 && parts.length < 5) {
+      let part = node.tagName.toLowerCase()
+      const parent = node.parentElement
+      if (parent) {
+        const same = [...parent.children].filter((c) => c.tagName === node.tagName)
+        if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(node) + 1) + ')'
+      }
+      parts.unshift(part)
+      if (node.id && !generated(node.id)) {
+        parts.unshift('#' + esc(node.id))
+        break
+      }
+      node = parent
+    }
+    return parts.join(' > ')
+  }
+  const xPath = () => {
+    const parts = []
+    let node = el
+    while (node && node.nodeType === 1 && node !== document.body) {
+      const parent = node.parentElement
+      const same = parent ? [...parent.children].filter((c) => c.tagName === node.tagName) : [node]
+      parts.unshift(node.tagName.toLowerCase() + '[' + (same.indexOf(node) + 1) + ']')
+      node = parent
+    }
+    return '/html/body/' + parts.join('/')
+  }
+
+  const list = []
+  const push = (strategy, value, score) => value && list.push({ strategy, value, score })
+  for (const attr of ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa']) {
+    const v = el.getAttribute(attr)
+    push('testid', v && '[' + attr + '="' + esc(v) + '"]', 98)
+  }
+  if (el.id && !generated(el.id)) push('id', '#' + esc(el.id), 92)
+  const aria = el.getAttribute('aria-label')
+  push('aria', aria && '[aria-label="' + esc(aria) + '"]', 88)
+  const role = el.getAttribute('role') || implicitRole()
+  const name = (aria || (editable ? '' : el.textContent) || '').trim().slice(0, 60)
+  if (role && name) push('role', role + ':' + name, 84)
+  if (el.name) push('name', '[name="' + esc(el.name) + '"]', 80)
+  const ph = el.getAttribute('placeholder')
+  push('placeholder', ph && '[placeholder="' + esc(ph) + '"]', 76)
+  if (name && ['BUTTON', 'A', 'LABEL'].includes(el.tagName)) push('text', name, 60)
+  push('css', cssPath(), 40)
+  push('xpath', xPath(), 30)
+
+  const matching = (c) => {
+    try {
+      switch (c.strategy) {
+        case 'role': {
+          const i = c.value.indexOf(':')
+          const r = c.value.slice(0, i)
+          const want = c.value.slice(i + 1).trim().toLowerCase()
+          return [...document.querySelectorAll('[role="' + r + '"], ' + r)].filter(
+            (n) => (n.getAttribute('aria-label') || n.textContent || n.value || '').trim().toLowerCase() === want,
+          )
+        }
+        case 'text': {
+          const want = c.value.trim().toLowerCase()
+          return [...document.querySelectorAll('button, a, [role="button"], label, span, div')].filter(
+            (n) => (n.textContent || '').trim().toLowerCase() === want,
+          )
+        }
+        case 'xpath': {
+          const snap = document.evaluate(c.value, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null)
+          const nodes = []
+          for (let i = 0; i < snap.snapshotLength; i++) nodes.push(snap.snapshotItem(i))
+          return nodes
+        }
+        default:
+          return [...document.querySelectorAll(c.value)]
+      }
+    } catch (e) {
+      return []
+    }
+  }
+  const candidates = list.map((c) => {
+    const found = matching(c)
+    return { strategy: c.strategy, value: c.value, score: c.score, matches: found.length, first: found[0] === el }
+  })
+  const line = (el.innerText || el.textContent || '').split('\n').map((t) => t.trim()).find(Boolean) || ''
+  return { target: (aria || line || el.tagName.toLowerCase()).replace(/\s+/g, ' ').slice(0, 60), candidates }
+}.toString()
+
 /* ------------------------------------------------- the accessibility tree */
 
 const INTERACTIVE = new Set([
@@ -636,11 +783,14 @@ function refFor(p, n) {
 async function axTree(tabId, p, { filter, ref }) {
   const nodes = await axNodes(tabId)
   const byId = new Map(nodes.map((n) => [n.nodeId, n]))
-  // A read starts the refs over; a part of the page is found by the ref it had
-  // before that, so the old set is held until the subtree is located.
-  const before = nodeOf(p, ref, { optional: !ref })
-  p.refs = new Map()
-  p.nextRef = 1
+  // A read of the whole page starts the refs over. A read of one part keeps every
+  // ref already handed out: renumbering them would break the ones the agent is
+  // still holding for the rest of the page.
+  const before = ref ? nodeOf(p, ref) : null
+  if (!ref) {
+    p.refs = new Map()
+    p.nextRef = 1
+  }
   let roots = nodes.filter((n) => !n.parentId)
   if (ref) {
     const want = before
@@ -685,8 +835,7 @@ async function axTree(tabId, p, { filter, ref }) {
 }
 
 /** A ref's node, or the error that says to read again. */
-function nodeOf(p, ref, { optional } = {}) {
-  if (optional) return null
+function nodeOf(p, ref) {
   const node = p.refs.get(String(ref))
   if (!node) {
     throw fail('stale_ref', `${ref} is not a ref on this tab right now. Refs belong to the latest explore_read or explore_find — read the page again.`)

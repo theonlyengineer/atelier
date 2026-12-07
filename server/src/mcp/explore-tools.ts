@@ -198,6 +198,27 @@ export function registerExploreTools(server: McpServer, session: Session): void 
   )
 
   server.registerTool(
+    'explore_selectors',
+    {
+      title: 'How a workflow could find an element again',
+      description:
+        'For an element you have a ref for, the ways Atelier can name it in a workflow step (test id, id, aria label, role and name, placeholder, text, css), each checked against the live page: how many elements it matches, and whether the first match, which is what a replay picks, is this one. ' +
+        'A workflow stores these and never a position on the screen, which is what lets it survive a redesign; use this instead of guessing selectors, and prefer candidates that match exactly one element. ' +
+        'The reply ends with a "selectors" array for define_workflow or repair_step, holding only the candidates that resolve to this element.',
+      inputSchema: { tab, ref },
+    },
+    async (a) => {
+      const r = await run('selectors', a)
+      const mark = (c: any) => (c.first ? (c.matches === 1 ? 'only match' : `first of ${c.matches}`) : c.matches ? `wrong: finds ${c.matches} others` : 'finds nothing')
+      const lines = r.candidates.map((c: any) => `${String(c.score).padStart(3)}  ${c.strategy.padEnd(11)} ${c.value}   (${mark(c)})`)
+      const usable = r.candidates.filter((c: any) => c.first).map((c: any) => ({ strategy: c.strategy, value: c.value, score: c.score }))
+      const sturdy = r.candidates.filter((c: any) => c.first && c.matches === 1 && c.strategy !== 'css' && c.strategy !== 'xpath')
+      const warn = sturdy.length ? '' : '\nNothing stable names this element on its own: only its position in the page, or a name other elements share. A workflow built on it will break when the page changes; look for a nearby element with a label or id.'
+      return text(`${r.target}\n\n${lines.join('\n')}${warn}\n\ntarget: ${JSON.stringify(r.target)}\nselectors: ${JSON.stringify(usable)}`)
+    },
+  )
+
+  server.registerTool(
     'explore_screenshot',
     {
       title: 'Take a screenshot of a tab',

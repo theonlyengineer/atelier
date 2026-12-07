@@ -38,6 +38,8 @@ const PAGE = `<!doctype html><html><head><title>Fixture</title></head><body>
 <button id="go">Place order</button>
 <p id="out">waiting</p>
 <div style="height:3000px">tall</div>
+<div id="inner" style="position:fixed;right:0;top:0;width:200px;height:150px;overflow:auto"><div style="height:2000px">inner</div></div>
+<button class="same">Twin</button><button class="same">Twin</button>
 <script>
   console.log('page loaded');
   document.getElementById('go').addEventListener('click', () => {
@@ -255,4 +257,46 @@ test('a tab the extension did not open cannot be reached by an id from the daemo
   assert.equal(refused.code, 'tab_gone')
   assert.match(refused.error, /not opened by exploring/)
   await theirs.close()
+})
+
+test('reading one part of a page keeps the refs already handed out for the rest', skip, async () => {
+  await tool('explore_open', { url: URL_, tab: 'refs' })
+  const whole = (await tool('explore_read', { tab: 'refs' })).text
+  const name = ref(whole, /textbox “Name”/)
+  const heading = ref(whole, /heading “Order form”/)
+  const part = await tool('explore_read', { tab: 'refs', ref: heading })
+  assert.equal(part.error, false, part.text)
+  const click = await tool('explore_click', { tab: 'refs', ref: name })
+  assert.equal(click.error, false, 'a ref from the whole-page read still works: ' + click.text)
+  await tool('explore_close', { tabs: ['refs'] })
+})
+
+test('when the window does not scroll, the page\'s scrollable area does', skip, async () => {
+  await tool('explore_open', { url: URL_, tab: 'inner' })
+  await tool('explore_eval', { tab: 'inner', expression: '[...document.querySelectorAll("div")].filter((d) => d.style.height === "3000px").forEach((d) => d.remove()); scrollY' })
+  await tool('explore_scroll', { tab: 'inner', direction: 'down', amount: 300 })
+  const top = (await tool('explore_eval', { tab: 'inner', expression: 'document.getElementById("inner").scrollTop' })).text
+  assert.equal(top, '300')
+  await tool('explore_close', { tabs: ['inner'] })
+})
+
+test('selectors come back in the recorder\'s terms, checked against the page, never as a position', skip, async () => {
+  await tool('explore_open', { url: URL_, tab: 'sel' })
+  const read = (await tool('explore_read', { tab: 'sel' })).text
+  const r = await tool('explore_selectors', { tab: 'sel', ref: ref(read, /button “Place order”/) })
+  assert.equal(r.error, false, r.text)
+  assert.match(r.text, /92\s+id\s+#go\s+\(only match\)/)
+  assert.match(r.text, /84\s+role\s+button:Place order\s+\(only match\)/)
+  const json = JSON.parse(/^selectors: (\[.*\])$/m.exec(r.text)![1]!)
+  assert.deepEqual(json[0], { strategy: 'id', value: '#go', score: 92 })
+  assert.ok(json.every((c: any) => !/^\d+\s*,\s*\d+$/.test(c.value)), 'no coordinates')
+  assert.doesNotMatch(r.text, /Nothing stable/)
+
+  // Two identical buttons: the name does not single either out, and it says so.
+  const twins = (await tool('explore_find', { tab: 'sel', query: 'Twin' })).text
+  const second = twins.split('\n')[1]!.match(/^(e\d+)/)![1]!
+  const t = await tool('explore_selectors', { tab: 'sel', ref: second })
+  assert.match(t.text, /role\s+button:Twin\s+\((first of 2|wrong: finds 2 others)\)/)
+  assert.match(t.text, /Nothing stable names this element/)
+  await tool('explore_close', { tabs: ['sel'] })
 })

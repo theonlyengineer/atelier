@@ -34,7 +34,7 @@ export class ExploreError extends Error {
 /** Tool name → what the browser is asked to do, for everything that happens in a tab. */
 const TAB_OPS: Record<string, string> = {
   navigate: 'tab.navigate', focus: 'tab.focus',
-  read: 'page.read', text: 'page.text', find: 'page.find', click: 'page.click', hover: 'page.hover',
+  read: 'page.read', text: 'page.text', find: 'page.find', selectors: 'page.selectors', click: 'page.click', hover: 'page.hover',
   type: 'page.type', key: 'page.key', fill: 'page.fill', scroll: 'page.scroll', drag: 'page.drag',
   screenshot: 'page.screenshot', eval: 'page.eval', console: 'page.console', network: 'page.network',
   wait: 'page.wait', resize: 'page.resize', upload: 'page.upload', dialog: 'page.dialog',
