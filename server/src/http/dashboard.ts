@@ -900,11 +900,23 @@ export const dashboardHtml = (version: string) => `<!doctype html>
 
       <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect" hidden>
         <div class="subtabs" role="tablist" aria-label="Connect">
-          <button role="tab" id="ctab-browser" aria-selected="true" aria-controls="cpanel-browser" data-ctab="browser">Browser</button>
-          <button role="tab" id="ctab-agent" aria-selected="false" aria-controls="cpanel-agent" data-ctab="agent" tabindex="-1">Agent</button>
+          <button role="tab" id="ctab-agent" aria-selected="true" aria-controls="cpanel-agent" data-ctab="agent">Agent</button>
+          <button role="tab" id="ctab-browser" aria-selected="false" aria-controls="cpanel-browser" data-ctab="browser" tabindex="-1">Browser</button>
         </div>
 
-        <section class="card connect" id="cpanel-browser" role="tabpanel" aria-labelledby="ctab-browser">
+        <section class="card connect" id="cpanel-agent" role="tabpanel" aria-labelledby="ctab-agent">
+          <p>Save as <code>.mcp.json</code> in your repo. It works on <b id="mcp-project">this project</b>.</p>
+          <pre id="mcp-json">…</pre>
+          <div class="connect-actions">
+            <button class="btn" id="mcp-copy">Copy</button>
+            <a class="btn" id="mcp-download" href="/mcp.json" download=".mcp.json">Download</a>
+            <button class="btn danger" id="mcp-rotate">New token</button>
+            <span id="mcp-said"></span>
+          </div>
+          <p class="connect-warn">The token is a password. Keep it out of git.</p>
+        </section>
+
+        <section class="card connect" id="cpanel-browser" role="tabpanel" aria-labelledby="ctab-browser" hidden>
           <div id="ext-card">
             <p id="ext-status"></p>
             <ol class="ext-steps">
@@ -927,18 +939,6 @@ export const dashboardHtml = (version: string) => `<!doctype html>
               </li>
             </ol>
           </div>
-        </section>
-
-        <section class="card connect" id="cpanel-agent" role="tabpanel" aria-labelledby="ctab-agent" hidden>
-          <p>Save as <code>.mcp.json</code> in your repo. It works on <b id="mcp-project">this project</b>.</p>
-          <pre id="mcp-json">…</pre>
-          <div class="connect-actions">
-            <button class="btn" id="mcp-copy">Copy</button>
-            <a class="btn" id="mcp-download" href="/mcp.json" download=".mcp.json">Download</a>
-            <button class="btn danger" id="mcp-rotate">New token</button>
-            <span id="mcp-said"></span>
-          </div>
-          <p class="connect-warn">The token is a password. Keep it out of git.</p>
         </section>
       </div>
     </main>
@@ -1601,7 +1601,7 @@ function render(d) {
     cards.push('<div class="wf" style="margin-bottom:14px;border-color:var(--warn)"><div class="wf-top">' +
       '<span class="wf-name" style="cursor:default">No browser attached</span><span class="tag warn">connect</span></div>' +
       '<p class="wf-desc">Workflows cannot run until the extension is loaded in a browser. ' +
-      '<button class="btn more" data-goto="connect">Set it up</button></p></div>')
+      '<button class="btn more" data-goto="connect" data-ctab="browser">Set it up</button></p></div>')
   }
   $('attention').innerHTML = cards.join('')
   renderExtension(d)
@@ -2141,7 +2141,7 @@ document.addEventListener('click', (e) => {
   if (t) showConnectTab(t.dataset.ctab)
 })
 document.addEventListener('keydown', (e) => {
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest && e.target.closest('[data-ctab]')) {
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest && e.target.closest('[role="tab"][data-ctab]')) {
     const next = e.target.dataset.ctab === 'browser' ? 'agent' : 'browser'
     showConnectTab(next)
     $('ctab-' + next).focus()

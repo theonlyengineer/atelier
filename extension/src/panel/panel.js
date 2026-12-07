@@ -19,6 +19,9 @@ const els = {
   offline: $('offline'),
   offlineWhy: $('offline-why'),
   retry: $('retry'),
+  accessSection: $('access-section'),
+  access: $('access'),
+  accessAllow: $('access-allow'),
   blockedSection: $('blocked-section'),
   blocked: $('blocked'),
   runningSection: $('running-section'),
@@ -40,6 +43,8 @@ const els = {
 }
 
 let recording = null
+/** Origins some workflow acts on that this browser has not been given. */
+let ungranted = []
 /** The origin of the tab the popup was opened over. The filter this whole
  *  screen is built around. */
 let here = null
@@ -346,6 +351,7 @@ function render(state, daemonUp, browsers = []) {
     daemonUp,
     attached,
     here,
+    ungranted,
     (state.jobs ?? []).map((j) => [j.id, j.status, j.stepIndex, j.stepCount, j.blockedReason, j.isTest]),
     (state.workflows ?? []).map((w) => [
       w.name, w.status, w.steps, w.produces, w.origins,
@@ -361,6 +367,16 @@ function render(state, daemonUp, browsers = []) {
     els.offlineWhy.textContent =
       'The daemon is running, but this browser has not attached. Reload Atelier at chrome://extensions.'
   }
+
+  els.accessSection.hidden = ungranted.length === 0
+  els.access.replaceChildren(
+    ...ungranted.map((o) => {
+      const li = document.createElement('li')
+      li.textContent = hostOf(o)
+      return li
+    }),
+  )
+  els.accessAllow.textContent = ungranted.length === 1 ? 'Allow this site' : `Allow ${ungranted.length} sites`
 
   const blocked = state.jobs.filter((j) => j.status === 'blocked')
   const running = state.jobs.filter((j) => j.status === 'running' || j.status === 'queued')
@@ -576,10 +592,47 @@ async function worker(msg, timeoutMs = 3000) {
 
 let timer = null
 
+/**
+ * The sites the project's workflows act on that this browser cannot reach yet.
+ * A workflow that came in through an import carries its sites and not the
+ * permission to use them, and a run would stop on its first step.
+ */
+async function missingAccess(workflows) {
+  const wanted = new Set()
+  for (const w of workflows) {
+    if (w.status === 'disabled') continue
+    for (const o of w.origins ?? []) {
+      const origin = originOf(o)
+      if (origin) wanted.add(origin)
+    }
+  }
+  const missing = []
+  for (const origin of wanted) {
+    if (!(await chrome.permissions.contains({ origins: [`${origin}/*`] }))) missing.push(origin)
+  }
+  return missing.sort()
+}
+
+/**
+ * One request for every missing site, so there is one browser prompt rather
+ * than one per workflow. It is made before anything is awaited: a permission
+ * request needs the click that is still in progress.
+ */
+els.accessAllow.onclick = () => {
+  const origins = ungranted.map((o) => `${o}/*`)
+  chrome.permissions
+    .request({ origins })
+    .then((ok) => {
+      if (!ok) tell('Not allowed', 'Workflows on those sites will stop at their first step until they are.')
+    })
+    .finally(refresh)
+}
+
 async function refresh() {
   try {
     const o = await daemon('/api/overview')
     lastPort = o.port ?? lastPort
+    ungranted = await missingAccess(o.workflows ?? [])
     render({ jobs: o.jobs, workflows: o.workflows }, true, o.browsers)
     // The port is discovered, so the link cannot be a static href — and when
     // the popup could not probe for it, the overview says which one answered.

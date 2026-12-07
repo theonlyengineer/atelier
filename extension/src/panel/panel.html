@@ -22,6 +22,16 @@
          one screen on reassurance. -->
     <p id="said" class="said" hidden></p>
 
+    <!-- Sites a workflow acts on that this browser has not been allowed to touch.
+         An import brings the workflow and never the permission, and a browser
+         grants that only to a click made here, so it is one button for all of
+         them: one prompt, and every imported workflow can run. -->
+    <section id="access-section" hidden>
+      <h2 class="label label-alert">Needs access</h2>
+      <ul id="access" class="list"></ul>
+      <button id="access-allow" class="primary access-allow"></button>
+    </section>
+
     <!-- Needs you: first, because it is the only thing that is your move. -->
     <section id="blocked-section" hidden>
       <h2 class="label label-alert">Needs you</h2>

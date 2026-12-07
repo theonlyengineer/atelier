@@ -888,7 +888,6 @@ test('issuing a new token retires the old one, and asks before it does', skip, a
   await page.waitForFunction(`document.getElementById('mcp-json').textContent.includes('mcpServers')`, {
     timeout: 8000,
   })
-  await page.click('#ctab-agent')
   await page.click('#mcp-rotate')
   await page.waitForSelector('#ask[open]', { timeout: 4000 })
   await page.click('#ask-go')
@@ -1630,21 +1629,22 @@ test('Connect walks through installing the extension, and the download is offere
   await page.close()
 })
 
-test('Connect has two tabs, Browser first, and only the chosen one is shown', skip, async () => {
+test('Connect has two tabs, Agent first and open, and only the chosen one is shown', skip, async () => {
   const page = await open()
   await page.evaluate(`location.hash = '#connect'`)
-  await page.waitForSelector('#ctab-browser', { timeout: 8000 })
+  await page.waitForSelector('#ctab-agent', { timeout: 8000 })
   const shown = () => page.evaluate(
     `['browser','agent'].filter(t => !document.getElementById('cpanel-' + t).hidden)`,
   )
-  assert.deepEqual(await shown(), ['browser'])
-  await page.click('#ctab-agent')
+  assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('.subtabs [role="tab"]')].map(b => b.dataset.ctab)`), ['agent', 'browser'])
   assert.deepEqual(await shown(), ['agent'])
-  assert.equal(await page.evaluate(`document.getElementById('ctab-agent').getAttribute('aria-selected')`), 'true')
   assert.ok(String(await page.evaluate(`document.getElementById('mcp-json').textContent`)).includes('mcpServers'))
-  await page.focus('#ctab-agent')
-  await page.keyboard.press('ArrowLeft')
+  await page.click('#ctab-browser')
   assert.deepEqual(await shown(), ['browser'])
+  assert.equal(await page.evaluate(`document.getElementById('ctab-browser').getAttribute('aria-selected')`), 'true')
+  await page.focus('#ctab-browser')
+  await page.keyboard.press('ArrowLeft')
+  assert.deepEqual(await shown(), ['agent'])
   await page.close()
 })
 

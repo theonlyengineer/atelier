@@ -720,7 +720,7 @@ async function popupWith(
   origin = 'https://example.test',
   /** Refuse every request the popup makes for itself, the way a browser that
    *  gates the loopback address space per document does. */
-  opts: { blockDirectFetch?: boolean; jobs?: unknown[] } = {},
+  opts: { blockDirectFetch?: boolean; jobs?: unknown[]; denied?: string[] } = {},
 ) {
   const page = await browser.newPage()
   await page.setContent(PANEL_HTML.replace(/<script[\s\S]*?<\/script>/, ''))
@@ -729,6 +729,8 @@ async function popupWith(
     window.__sent = []
     window.__daemonCalls = []
     window.__blocked = ${opts.blockDirectFetch ? 'true' : 'false'}
+    window.__denied = ${JSON.stringify(opts.denied ?? [])}
+    window.__requested = []
     const answer = (path) => path.indexOf('/health') >= 0
       ? { ok: true }
       : { ok: true, result: { port: 7717, jobs: ${JSON.stringify(opts.jobs ?? [])},
@@ -749,7 +751,10 @@ async function popupWith(
         onMessage: { addListener: () => {} },
       },
       tabs: { query: async () => [{ id: 1, url: ${JSON.stringify(origin)} + '/somewhere' }], create: () => {} },
-      permissions: { contains: async () => true, request: async () => true },
+      permissions: {
+        contains: async (q) => !q.origins.some((o) => window.__denied.includes(o)),
+        request: async (q) => { window.__requested.push(q.origins); window.__denied = window.__denied.filter((d) => !q.origins.includes(d)); return true },
+      },
     }
     window.close = () => { window.__closed = true }
     window.fetch = async (url) => {
@@ -788,6 +793,39 @@ test('the popup lists the workflows of the page you are on, and counts the rest'
   assert.deepEqual(listed, ['generate-image'])
   const rest = await page.evaluate(`document.getElementById('elsewhere').textContent`)
   assert.match(rest as string, /2 more workflows elsewhere/)
+  await page.close()
+})
+
+test('sites an import brought but this browser was never given are offered in one button', skip, async () => {
+  const page = await popupWith(
+    [
+      wf('a', ['https://one.test']),
+      wf('b', ['https://one.test']),
+      wf('c', ['https://two.test']),
+      wf('off', ['https://three.test'], { status: 'disabled' }),
+      wf('fine', ['https://example.test']),
+    ],
+    'https://example.test',
+    { denied: ['https://one.test/*', 'https://two.test/*', 'https://three.test/*'] },
+  )
+  await page.waitForFunction(`!document.getElementById('access-section').hidden`)
+  const sites = await page.evaluate(`[...document.querySelectorAll('#access li')].map(e => e.textContent)`)
+  assert.deepEqual(sites, ['one.test', 'two.test'], 'each site once, and not one a disabled workflow wants')
+  assert.equal(await page.evaluate(`document.getElementById('access-allow').textContent`), 'Allow 2 sites')
+
+  await page.click('#access-allow')
+  await page.waitForFunction(`document.getElementById('access-section').hidden`)
+  assert.deepEqual(
+    await page.evaluate(`window.__requested`),
+    [['https://one.test/*', 'https://two.test/*']],
+    'one request for all of them, so one prompt',
+  )
+  await page.close()
+})
+
+test('nothing is offered when every site is already allowed', skip, async () => {
+  const page = await popupWith([wf('a', ['https://example.test'])])
+  assert.equal(await page.evaluate(`document.getElementById('access-section').hidden`), true)
   await page.close()
 })
 

@@ -462,6 +462,13 @@ rail node is coloured and its note is shown, otherwise it is one line. Disable
 and Delete are icon buttons beside the primary action, each with an `aria-label` and a tooltip; Remove
 step is revealed on hover and on focus, and always shown where nothing hovers.
 
+**An imported workflow carries its sites and not the permission to use them.** A browser
+grants site access only to a click inside the extension, so the popup lists every site
+a non-disabled workflow acts on that this browser lacks, with one *Allow* button that
+asks for all of them in a single request. The request must be the first call in the
+click handler; anything awaited before it loses the gesture. The dashboard cannot do
+this and must not pretend to.
+
 **A confirm raised from inside a modal `<dialog>` must itself be a `<dialog>`.**
 `showModal()` puts the asset viewer in the top layer and makes everything else
 inert. The dashboard's own confirm, drawn as a positioned div, rendered
