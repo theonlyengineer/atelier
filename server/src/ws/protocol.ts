@@ -41,6 +41,9 @@ export type ClientMsg =
       /** Chrome's signed-in email when available — lets the daemon map this to a
        *  --profile-directory without asking the human to configure anything. */
       email?: string
+      /** The extension's own manifest version, so the dashboard can say when the
+       *  copy in the browser is older than the one this daemon carries. */
+      version?: string
     }
   | {
       t: 'step.ok'

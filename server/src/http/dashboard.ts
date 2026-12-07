@@ -274,6 +274,12 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     font-family:var(--mono)}
   .connect-actions{display:flex;align-items:center;gap:10px;margin:14px 0 0;flex-wrap:wrap}
   .connect-actions #mcp-said{font-size:11.5px;color:var(--ok)}
+  .connect-actions #ext-said,.connect-actions #ext-version{font-size:11.5px;color:var(--faint)}
+  .ext-steps{margin:0 0 14px;padding-left:20px;font-size:12.5px;line-height:1.65;color:var(--dim)}
+  .ext-steps li{margin-bottom:12px}
+  .ext-steps code{font-size:12px}
+  #ext-status{margin:0 0 14px}
+  .connect + .connect{margin-top:14px}
   .connect-warn{margin:16px 0 0!important;padding:11px 13px;border-radius:9px;
     background:var(--warn-soft);color:var(--warn)}
 
@@ -730,6 +736,41 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       </div>
 
       <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect" hidden>
+        <section class="card connect" id="ext-card">
+          <h2>Install the browser extension</h2>
+          <p id="ext-status"></p>
+          <ol class="ext-steps">
+            <li>
+              <b>Download it</b> and unzip it somewhere it can stay. Chrome reads that folder every
+              time it starts, so it should not be a place you tidy.
+              <div class="connect-actions">
+                <a class="btn primary" id="ext-download" href="/extension.zip" download>Download extension</a>
+                <span id="ext-version"></span>
+              </div>
+            </li>
+            <li>
+              <b>Open <code>chrome://extensions</code></b> in a new tab. A web page is not allowed to
+              open that address for you, so copy it and paste it into the address bar.
+              <div class="connect-actions">
+                <button class="btn" id="ext-copy">Copy address</button>
+                <span id="ext-said"></span>
+              </div>
+            </li>
+            <li>
+              Turn on <b>Developer mode</b> (top right), choose <b>Load unpacked</b>, and pick the
+              unzipped <code>atelier-extension</code> folder.
+            </li>
+            <li>
+              <b>Pin Atelier</b> from the puzzle-piece menu, then open any tab. The line at the top of
+              this card turns to Connected on its own.
+            </li>
+          </ol>
+          <p class="connect-warn">
+            It asks for no site access when you install it. Permission is requested for one site at a
+            time, at the moment you start recording on it.
+          </p>
+        </section>
+
         <section class="card connect">
           <h2>Point an agent at <span id="mcp-project">this project</span></h2>
           <p>
@@ -1300,10 +1341,11 @@ function render(d) {
   if (!attached) {
     cards.push('<div class="wf" style="margin-bottom:14px;border-color:var(--warn)"><div class="wf-top">' +
       '<span class="wf-name" style="cursor:default">No browser attached</span><span class="tag warn">connect</span></div>' +
-      '<p class="wf-desc">Load the extension from <code>atelier/extension/</code> at ' +
-      '<code>chrome://extensions</code>, then open any tab. Workflows cannot run until one is.</p></div>')
+      '<p class="wf-desc">Workflows cannot run until the extension is loaded in a browser. ' +
+      '<button class="btn more" data-goto="connect">Set it up</button></p></div>')
   }
   $('attention').innerHTML = cards.join('')
+  renderExtension(d)
 
   setBadge('workflows', decaying + toActivate, '')
   setBadge('runs', active.length, '')
@@ -1690,6 +1732,47 @@ $('mcp-rotate').onclick = () => {
       } catch (e) { tell('Could not issue one', e.message) }
     },
   })
+}
+
+/* ------------------------------------------------------ extension --- */
+
+/* The one thing a web page can know about the install is whether it worked, so
+   that is what the card reports: the extension says hello over the socket, and
+   this line changes the moment it does. */
+function renderExtension(d) {
+  const bundled = d.extension && d.extension.version
+  const browsers = d.browsers || []
+  $('ext-download').hidden = !bundled
+  $('ext-version').textContent = bundled ? 'version ' + bundled : ''
+
+  let line
+  if (!bundled) {
+    line = '<span class="tag warn">not bundled</span> This daemon has no copy of the extension to ' +
+      'hand out. Run it from a checkout, or rebuild the image, then reload this page.'
+  } else if (!browsers.length) {
+    line = '<span class="tag warn">not connected</span> No browser has the extension loaded yet. ' +
+      'Follow the steps below; this line updates by itself the moment it reaches the daemon.'
+  } else {
+    const stale = browsers.filter(b => b.version !== bundled)
+    line = '<span class="tag ok">connected</span> ' +
+      browsers.map(b => esc(b.label || 'a browser') + (b.version ? ' (v' + esc(b.version) + ')' : '')).join(', ') + '.'
+    if (stale.length) {
+      line += ' <span class="tag warn">out of date</span> This daemon carries v' + esc(bundled) +
+        '. Download it again, replace the folder you loaded, then press the reload arrow on ' +
+        'chrome://extensions.'
+    }
+  }
+  $('ext-status').innerHTML = line
+}
+
+$('ext-copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText('chrome://extensions')
+    $('ext-said').textContent = 'Copied'
+  } catch (e) {
+    $('ext-said').textContent = 'Type chrome://extensions into the address bar'
+  }
+  setTimeout(() => { $('ext-said').textContent = '' }, 2500)
 }
 
 function said(message) {

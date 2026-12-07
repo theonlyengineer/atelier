@@ -75,7 +75,7 @@ async function connect() {
 
   socket.addEventListener('open', () => {
     log('connected to daemon on', port)
-    send({ t: MSG.HELLO, profileId, label, browser: 'chrome' })
+    send({ t: MSG.HELLO, profileId, label, browser: 'chrome', version: chrome.runtime.getManifest().version })
     flushPendingDrafts()
     // Tell any open popup immediately, rather than making it wait for the
     // daemon's next state change — which, on an idle system, never comes.

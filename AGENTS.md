@@ -35,6 +35,7 @@ server/         TypeScript, Node 22+, no native deps
     ws/             protocol + connection hub
     http/api.ts     the control API the MCP surface and the extension call
     http/dashboard.ts  the whole dashboard, one template literal
+    http/extension.ts  the extension as a zip, served at /extension.zip. No deps
     mcp/tools.ts    the tool surface an agent sees, built per session
     mcp/session.ts  one agent session: its project binding and how it calls
     mcp/bin.ts      stdio entry — a process per session
@@ -171,6 +172,15 @@ derives inputs from the steps instead of believing the file, saves every
 workflow as a draft, and never overwrites: a taken name is skipped, or saved
 beside the original under `rename`. Do not add an overwrite option to import;
 replacing a workflow somebody relies on is a decision, not a file's.
+
+**The daemon carries its own copy of the extension, and the dashboard says
+whether it worked.** `GET /extension.zip` is built from `extension/` on every
+request (so it cannot disagree with the folder), and the Dockerfile copies
+`extension/` into the image — do not put it back in `.dockerignore`. Connected
+is only ever read from the extension's own `hello`, which now carries its
+manifest `version`; the dashboard compares that with the bundled one and says
+*out of date*. Nothing can install the extension for the person — Chrome allows
+only Load unpacked — so do not build a flow that pretends to.
 
 **`blocked` is not a failure.** A job that hits a login wall or a captcha parks
 and resumes on the same step. Do not add automatic retries around it — the only

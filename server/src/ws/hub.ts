@@ -14,6 +14,8 @@ export interface Client {
   profileId: string
   label: string
   browser: string
+  /** The extension's version, when it said. Older builds do not. */
+  version: string | null
   connectedAt: number
 }
 
@@ -42,6 +44,7 @@ export class Hub {
       profileId: hello.profileId,
       label: hello.label,
       browser: hello.browser,
+      version: typeof hello.version === 'string' ? hello.version : null,
       connectedAt: Date.now(),
     }
     this.byProfile.set(hello.profileId, client)

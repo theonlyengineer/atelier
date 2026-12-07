@@ -152,12 +152,19 @@ test('a state is stated once, with the fix in one place', skip, async () => {
   // The old page reported a detached browser in a stat card, a banner and a
   // section — three sightings, no extra information, which teaches a reader
   // that none of the three is worth reading. The pill summarises; the band
-  // carries the instruction; nothing else repeats either.
+  // carries the way to fix it; nothing else repeats either. The instructions
+  // themselves live once, on Connect, where they can be followed step by step —
+  // the band on the overview points there rather than restating them.
   const page = await open()
   const instructions = await page.evaluate(
     `document.body.innerText.split('chrome://extensions').length - 1`,
   )
-  assert.equal(instructions, 1, 'the fix should appear exactly once')
+  assert.equal(instructions, 0, 'the overview does not restate the install steps')
+  assert.equal(
+    await page.evaluate(`document.querySelectorAll('#attention [data-goto="connect"]').length`),
+    1,
+    'the band links to the one place the steps are',
+  )
   assert.equal(
     await page.evaluate(`document.querySelectorAll('#attention > *').length`),
     1,
@@ -1595,5 +1602,40 @@ test('Import refuses a file that is not JSON, and one that is not a bundle, and 
   await page.evaluate(`window.importWorkflows({ name: 'y.json', text: async () => '{"hello": 1}' })`)
   await page.waitForFunction(`/not an Atelier workflow bundle/.test(document.getElementById('ask-card').textContent)`, { timeout: 8000 })
   assert.equal(repo.listWorkflows().length, before)
+  await page.close()
+})
+
+/* ------------------------------------------ extension setup, on Connect --- */
+
+test('Connect walks through installing the extension, and the download is offered', skip, async () => {
+  const page = await open()
+  await page.evaluate(`location.hash = '#connect'`)
+  await page.waitForSelector('#ext-card', { timeout: 8000 })
+  assert.equal(await page.evaluate(`document.getElementById('ext-download').getAttribute('href')`), '/extension.zip')
+  assert.equal(await page.evaluate(`document.getElementById('ext-download').hidden`), false)
+  assert.match(await page.evaluate(`document.getElementById('ext-card').textContent`), /Developer mode/)
+  assert.match(await page.evaluate(`document.getElementById('ext-version').textContent`), /^version \d+\.\d+\.\d+/)
+  await page.close()
+})
+
+test('the card says not connected until a browser says hello, then says connected without a reload', skip, async () => {
+  const { WebSocket } = await import('ws')
+  const page = await open()
+  await page.evaluate(`location.hash = '#connect'`)
+  await page.waitForSelector('#ext-status', { timeout: 8000 })
+  assert.match(await page.evaluate(`document.getElementById('ext-status').textContent`), /not connected/)
+
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`)
+  await new Promise<void>((resolve) => ws.on('open', () => {
+    ws.send(JSON.stringify({ t: 'hello', profileId: 'dash-ext', label: 'Dash Chrome', browser: 'chrome', version: '0.0.1' }))
+    resolve()
+  }))
+  await page.waitForFunction(`/connected/.test(document.getElementById('ext-status').textContent) && !/not connected/.test(document.getElementById('ext-status').textContent)`, { timeout: 8000 })
+  const said = await page.evaluate(`document.getElementById('ext-status').textContent`)
+  assert.match(said, /Dash Chrome \(v0\.0\.1\)/)
+  assert.match(said, /out of date/, 'a copy older than the bundled one is called out')
+
+  ws.close()
+  await page.waitForFunction(`/not connected/.test(document.getElementById('ext-status').textContent)`, { timeout: 8000 })
   await page.close()
 })

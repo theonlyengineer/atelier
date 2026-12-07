@@ -33,10 +33,25 @@ start`. Same daemon, same everything.)*
 
 **2. Load the extension.**
 
-1. Open **`chrome://extensions`**
-2. Turn on **Developer mode** (top right)
-3. **Load unpacked** → select the **`extension/`** folder in this repo
-4. Pin Atelier to the toolbar
+Open **`http://127.0.0.1:7717`** and go to **Connect**. The first card walks you
+through it, and its first line turns to *Connected* by itself the moment the
+extension reaches the daemon — so you know it worked without looking anywhere
+else. The daemon carries its own copy of the extension, so this needs no
+checkout, which a container does not have.
+
+1. **Download extension** and unzip it somewhere it can stay
+2. Open **`chrome://extensions`** (a page cannot open that address for you, so
+   the card has a Copy button)
+3. Turn on **Developer mode** (top right)
+4. **Load unpacked** → select the unzipped **`atelier-extension`** folder
+5. Pin Atelier to the toolbar
+
+Chrome does not allow anything to install an unpacked extension for you; loading
+it is you choosing a folder, and that is the floor. If you do have a checkout,
+choosing its `extension/` folder is the same thing. After updating Atelier the
+card says *out of date* when the browser is running an older copy than the one
+the daemon carries — download it again, replace the folder, and press reload on
+`chrome://extensions`.
 
 The extension finds the daemon on localhost by itself. There is nothing to paste
 and no settings page.

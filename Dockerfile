@@ -22,6 +22,9 @@ COPY package.json package-lock.json ./
 COPY server/package.json ./server/
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/server/dist ./server/dist
+# The extension travels with the daemon, so the dashboard can offer it for
+# download: the image has no checkout to point at.
+COPY extension ./extension
 
 # Inside a container, loopback is the container — a daemon bound there is
 # reachable by nothing at all. The compose file puts the boundary back by

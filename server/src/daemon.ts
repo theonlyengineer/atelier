@@ -30,6 +30,7 @@ import * as assets from './core/assets.ts'
 import { Hub } from './ws/hub.ts'
 import { Runner } from './core/runner.ts'
 import { mutates, routes, type ApiDeps } from './http/api.ts'
+import { bundledVersion, extensionZip } from './http/extension.ts'
 import { dashboardHtml } from './http/dashboard.ts'
 import type { ClientMsg } from './ws/protocol.ts'
 
@@ -162,7 +163,11 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       profileId: c.profileId,
       label: c.label,
       browser: c.browser,
+      version: c.version,
     })),
+    // What this daemon can hand out, so the dashboard can offer the download
+    // and notice a browser running an older copy.
+    extension: { version: bundledVersion() },
     jobs: repo.listJobs(['queued', 'running', 'blocked'], 20),
     recent: repo.listJobs(['done', 'failed', 'cancelled'], 8),
     workflows: (() => {
@@ -357,6 +362,23 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
         'cache-control': 'no-store',
       })
       return res.end(body)
+    }
+
+    // The extension itself, so setting it up does not need a checkout — which a
+    // container does not have. Not a secret: it is the same files a checkout
+    // holds, and the CORS wildcard above is therefore harmless here.
+    if (url.pathname === '/extension.zip' && req.method === 'GET') {
+      const built = extensionZip()
+      if (!built) {
+        return json(res, 404, { error: 'this daemon has no extension bundled — run it from a checkout, or rebuild the image' })
+      }
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-length': built.body.length,
+        'content-disposition': `attachment; filename="atelier-extension-${built.version}.zip"`,
+        'cache-control': 'no-store',
+      })
+      return res.end(built.body)
     }
 
     if (url.pathname === '/' && req.method === 'GET') {
