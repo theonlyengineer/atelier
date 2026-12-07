@@ -12,7 +12,7 @@
  * watch them work and infer what they meant.
  */
 import { CANDIDATE_PORTS, MSG } from './protocol.js'
-import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, registerExploreListeners } from './explore.js'
+import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, registerExploreListeners, setExplore } from './explore.js'
 
 /** Breadcrumbs. An MV3 worker with a silent console is indistinguishable from a
  *  dead one, which is exactly the confusion this cost an afternoon. */
@@ -769,6 +769,11 @@ async function route(msg, sendResponse) {
       break
     }
     case 'panel.explore.status':
+      sendResponse(await exploreSummary())
+      break
+    case 'panel.explore.set':
+      await setExplore(msg.on === true)
+      if (msg.on !== true) await closeAllExplored(send)
       sendResponse(await exploreSummary())
       break
     case 'panel.explore.closeAll':

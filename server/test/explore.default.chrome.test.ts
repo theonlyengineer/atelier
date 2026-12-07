@@ -1,13 +1,15 @@
 /**
- * A default install, in a real browser: exploring not allowed.
+ * A default install, in a real browser: exploring not yet allowed.
  *
- * This is the state every real user starts in, and the one the other Chrome test
- * cannot see, because that test grants the optional permissions to be able to
- * drive pages. Without them `chrome.debugger` does not exist, and the extension
- * has to start, connect, record and replay all the same — a service worker that
- * throws at load does not register, and would take everything else with it.
+ * This is the state every real user starts in, and the consent path is the one
+ * thing here that is not a stub: the popup's Allow button is clicked, and the
+ * daemon is expected to hear about it. An earlier version of this feature made
+ * the debugger permission optional, which Chrome refuses ("cannot be listed as
+ * optional"); a test that edited the manifest to get around the prompt is exactly
+ * how that went unseen, so this one loads the manifest as shipped, and checks it
+ * for warnings.
  *
- * The extension is loaded unmodified, apart from the port it looks for.
+ * The extension is unmodified, apart from the port it looks for.
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -78,13 +80,41 @@ test('without the permissions the extension still starts, connects, and says exp
   const b = (await overview()).browsers[0]
   assert.equal(b.explore, false)
   const worker = await browser.targets().find((t: any) => t.type() === 'service_worker').worker()
-  assert.equal(await worker.evaluate(() => typeof chrome.debugger), 'undefined', 'the test is really running without the API')
+  assert.equal(await worker.evaluate(() => typeof chrome.debugger?.attach), 'function')
+})
+
+test('the permissions exploring needs are granted by the manifest as shipped', skip, async () => {
+  // Chrome refuses "debugger" as an optional permission ("cannot be listed as
+  // optional. This permission will be omitted"), and an omitted permission is a
+  // missing API, not an error anyone sees at run time. Checked against the real
+  // grant: moving it back to optional makes this false.
+  const worker = await browser.targets().find((t: any) => t.type() === 'service_worker').worker()
+  const granted = await worker.evaluate(() => chrome.permissions.contains({ permissions: ['debugger', 'tabGroups'] }))
+  assert.equal(granted, true)
+  const manifest = JSON.parse(readFileSync(join(SRC, 'manifest.json'), 'utf-8'))
+  assert.ok(!(manifest.optional_permissions ?? []).includes('debugger'), 'debugger cannot be optional')
 })
 
 test('an agent that tries to explore is told, in words for the person, what to do', skip, async () => {
   const { body } = await rpc('tools/call', { name: 'explore_open', arguments: { url: 'example.com' } }, sessionId)
   assert.equal(body.result.isError, true)
   assert.match(body.result.content[0].text, /Exploring is off.*Allow exploring/)
+})
+
+test('clicking Allow in the popup turns exploring on for the daemon, and Turn off turns it back off', skip, async () => {
+  const page = await browser.newPage()
+  await page.goto(`chrome-extension://${extId}/src/panel/panel.html`)
+  await page.waitForSelector('#explore-allow:not([hidden])')
+  await page.click('#explore-allow')
+  await page.waitForSelector('#explore-off:not([hidden])', { timeout: 5000 })
+  for (let i = 0; i < 40 && !(await overview()).browsers[0].explore; i++) await new Promise((r) => setTimeout(r, 150))
+  assert.equal((await overview()).browsers[0].explore, true)
+  assert.match(await page.evaluate(() => document.getElementById('explore-text')!.textContent!), /Exploring is on/)
+  await page.click('#explore-off')
+  await page.waitForSelector('#explore-allow:not([hidden])', { timeout: 5000 })
+  for (let i = 0; i < 40 && (await overview()).browsers[0].explore; i++) await new Promise((r) => setTimeout(r, 150))
+  assert.equal((await overview()).browsers[0].explore, false)
+  await page.close()
 })
 
 test('the popup draws the Allow button and nothing throws', skip, async () => {

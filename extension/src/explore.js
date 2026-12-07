@@ -4,10 +4,11 @@
  *
  * What the rules are, because they are the point of this file:
  *
- *   • Off until the person allows it. The permissions it needs (the debugger, to
- *     read and drive a page; tab groups, to keep the agent's tabs apart) are
- *     optional, so installing this asks for nothing, and "Allow exploring" in the
- *     popup is the whole of the consent. Removing the permission turns it off.
+ *   • Off until the person allows it. Chrome does not let the debugger permission
+ *     be optional, so it is declared outright and the consent is a setting kept
+ *     here: "Allow exploring" in the popup turns it on and "Turn off" turns it
+ *     off. Nothing in this file acts on a page while it is off, and the browser
+ *     shows its own "debugging this browser" bar whenever a tab is attached.
  *   • Only tabs opened here are ever touched. The daemon names a tab by its
  *     browser id, and this file does not believe it: an id that was not recorded
  *     as opened by this feature is refused, whatever the daemon says.
@@ -22,7 +23,7 @@
  */
 import { MSG } from './protocol.js'
 
-const PERMS = { permissions: ['debugger', 'tabGroups'] }
+const SETTING = 'exploreOn'
 const OWNED = 'exploreOwned'
 const MAX_BUFFER = 500
 
@@ -30,11 +31,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const fail = (code, message) => Object.assign(new Error(message), { code })
 
 export async function exploreAllowed() {
-  try {
-    return await chrome.permissions.contains(PERMS)
-  } catch {
-    return false
-  }
+  const got = await chrome.storage.local.get(SETTING)
+  return got[SETTING] === true
+}
+
+export async function setExplore(on) {
+  await chrome.storage.local.set({ [SETTING]: on === true })
 }
 
 /* --------------------------------------------------------- what is owned */
@@ -95,12 +97,8 @@ const cdp = (tabId, method, params = {}) =>
   withTimeout(chrome.debugger.sendCommand({ tabId }, method, params), 30000, `${method} did not complete`)
 
 let debuggerWired = false
-/**
- * The debugger API does not exist until its permission is granted, so nothing in
- * this file may touch it at load: a service worker that throws on start does not
- * register, and recording and replay would go with it. It is wired the first time
- * a tab is attached, which is also the first time it can be there.
- */
+/** Wired the first time a tab is attached rather than at load, so a worker that
+ *  never explores never listens. */
 function wireDebugger() {
   if (debuggerWired) return
   debuggerWired = true
@@ -182,9 +180,9 @@ export function registerExploreListeners(send) {
     const o = await owned()
     if (o[tabId]) send({ t: MSG.EXPLORE_TAB, tabId, url: tab.url, title: tab.title })
   })
-  const changed = async () => send({ t: MSG.EXPLORE_STATE, enabled: await exploreAllowed() })
-  chrome.permissions.onAdded.addListener(changed)
-  chrome.permissions.onRemoved.addListener(changed)
+  chrome.storage.onChanged.addListener(async (changes, area) => {
+    if (area === 'local' && SETTING in changes) send({ t: MSG.EXPLORE_STATE, enabled: await exploreAllowed() })
+  })
 }
 
 export async function exploreSummary() {

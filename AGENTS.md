@@ -489,16 +489,18 @@ and anything that can carry script is sandboxed, because an imported file is not
 **Exploring is off until the person allows it, touches only tabs it opened, and is
 reachable only through a project's token.** An agent opens pages in tab groups of its own
 (`core/explore.ts`, `extension/src/explore.js`) and keeps them under names in
-`explore_tab`, so a later turn finds the same tab by name. The debugger and tab-group
-permissions are optional and requested from the popup click; with them absent
-`chrome.debugger` does not exist, so nothing in the extension may touch it at load —
-a service worker that throws on start takes recording and replay with it. The wiring
-is lazy, in `attach()`, and `explore.default.chrome.test.ts` loads an unmodified
-extension to keep it so. The extension refuses any tab id it did not record as opened
-by exploring, whatever the daemon says. The route is in `agentRoutes`, not `routes`:
-the HTTP API answers any web page on the machine (a `text/plain` POST is not
-preflighted), and exploring drives tabs that hold the person's sessions. Screenshots
-and scrolls avoid input events a background tab never acknowledges.
+`explore_tab`, so a later turn finds the same tab by name. Chrome does not allow
+`debugger` as an optional permission ("cannot be listed as optional"; it is dropped, so
+the API is simply missing), so it and `tabGroups` are declared outright, which adds an
+install-time warning, and the consent is a setting the extension keeps (`exploreOn`),
+written by the popup's Allow button. Nothing acts on a page while it is off.
+`explore.default.chrome.test.ts` loads the manifest as shipped; a test that edits the
+manifest to get around a permission prompt is how this went unseen once. The extension
+refuses any tab id it did not record as opened by exploring, whatever the daemon says.
+The route is in `agentRoutes`, not `routes`: the HTTP API answers any web page on the
+machine (a `text/plain` POST is not preflighted), and exploring drives tabs that hold the
+person's sessions. Screenshots and scrolls avoid input events a background tab never
+acknowledges.
 
 **An imported workflow carries its sites and not the permission to use them.** A browser
 grants site access only to a click inside the extension, so the popup lists every site

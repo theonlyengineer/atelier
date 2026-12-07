@@ -629,14 +629,12 @@ els.accessAllow.onclick = () => {
 }
 
 /*
- * Exploring. Asking is here and not in the worker for the same reason as site
- * access: a browser grants a permission only to a click made in a page that is
- * open, and this click is the last one Atelier gets.
+ * Exploring. Chrome will not make the debugger permission optional, so the
+ * consent is a setting the extension keeps, off until this click.
  */
-const EXPLORE = { permissions: ['debugger', 'tabGroups'] }
 async function renderExplore() {
-  const on = await chrome.permissions.contains(EXPLORE)
-  const sum = on ? await worker({ t: 'panel.explore.status' }) : null
+  const sum = await worker({ t: 'panel.explore.status' })
+  const on = sum?.allowed === true
   const tabs = sum?.tabs ?? 0
   $('explore-text').textContent = on
     ? tabs ? `Exploring: ${tabs} ${tabs === 1 ? 'tab' : 'tabs'} open` : 'Exploring is on'
@@ -645,21 +643,16 @@ async function renderExplore() {
   $('explore-off').hidden = !on
   $('explore-close').hidden = !on || tabs === 0
 }
-$('explore-allow').onclick = () => {
-  chrome.permissions
-    .request(EXPLORE)
-    .then((ok) => {
-      if (!ok) tell('Not allowed', 'Your agent cannot open or read pages until exploring is allowed.')
-    })
-    .finally(renderExplore)
+$('explore-allow').onclick = async () => {
+  await worker({ t: 'panel.explore.set', on: true })
+  renderExplore()
 }
 $('explore-close').onclick = async () => {
   await worker({ t: 'panel.explore.closeAll' })
   renderExplore()
 }
 $('explore-off').onclick = async () => {
-  await worker({ t: 'panel.explore.closeAll' })
-  await chrome.permissions.remove(EXPLORE)
+  await worker({ t: 'panel.explore.set', on: false })
   renderExplore()
 }
 

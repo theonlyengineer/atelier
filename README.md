@@ -337,8 +337,10 @@ explore_navigate / _focus / _move / _group / _note / _close
 ```
 
 Exploring is off until you turn it on: open the extension popup and choose **Allow**.
-It only ever touches tabs it opened itself, never yours, and **Turn off** closes them
-and removes the permission. It is available to an agent connected through `.mcp.json`.
+It only ever touches tabs it opened itself, never yours, and **Turn off** closes them.
+Chrome shows its "debugging this browser" bar on a tab while it is driven. The extension
+declares the debugger permission outright, because Chrome will not let it be optional,
+so installing 0.6.0 shows a permission warning that earlier versions did not. It is available to an agent connected through `.mcp.json`.
 
 Check `atelier_status` before `run_workflow`: a workflow with no browser attached
 parks and waits for a human, which is slower than saying so up front.

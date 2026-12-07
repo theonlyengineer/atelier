@@ -5,10 +5,9 @@
  * console and network, and closed — by an agent speaking MCP to a real daemon,
  * through a real extension, in a real Chrome. Nothing between is stubbed.
  *
- * The extension is loaded from a temporary copy with two edits: the permissions
- * the popup would ask for are granted in its manifest (a test cannot click
- * "Allow"), and it is pointed at this test's daemon rather than the real port,
- * so it can never find a daemon somebody is using.
+ * The extension is loaded from a temporary copy pointed at this test's daemon
+ * rather than the real port, so it can never find a daemon somebody is using.
+ * Exploring is switched on through the setting the popup's Allow button writes.
  *
  * Skipped when there is no Chrome that can load an extension.
  */
@@ -99,10 +98,6 @@ before(async () => {
 
   const dir = mkdtempSync(join(tmpdir(), 'atelier-ext-'))
   cpSync(SRC, dir, { recursive: true })
-  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf-8'))
-  manifest.permissions.push(...manifest.optional_permissions)
-  delete manifest.optional_permissions
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
   // Only in this copy: a way for the test to hand the worker a command directly.
   writeFileSync(join(dir, 'src', 'background.js'), readFileSync(join(dir, 'src', 'background.js'), 'utf-8') + '\nglobalThis.__handleExplore = handleExplore\n')
   const proto = readFileSync(join(dir, 'src', 'protocol.js'), 'utf-8').replace(/CANDIDATE_PORTS = \[[^\]]*\]/, `CANDIDATE_PORTS = [${PORT}]`)
@@ -116,7 +111,14 @@ before(async () => {
     enableExtensions: [dir],
     args: ['--no-sandbox', '--disable-gpu'],
   })
-  // The extension connects on its own; wait for it to say it may explore.
+  // The extension connects on its own; switch exploring on the way the popup does.
+  const until0 = Date.now() + 15000
+  let sw: any
+  while (!(sw = browser.targets().find((t: any) => t.type() === 'service_worker'))) {
+    if (Date.now() > until0) throw new Error('no extension worker')
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  await (await sw.worker()).evaluate(() => chrome.storage.local.set({ exploreOn: true }))
   const until = Date.now() + 15000
   for (;;) {
     const r = await fetch(`http://127.0.0.1:${PORT}/api/overview`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
