@@ -613,6 +613,67 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     accent-color:var(--accent);margin:0}
   .tile.on .asset{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
 
+  /* Filters and grouping. A button says what it narrows by and how much. */
+  .ab{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+  .ab .grow{flex:1}
+  .fbtn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
+    height:34px;padding:0 13px;border-radius:10px;border:1px solid var(--line);background:var(--panel);
+    color:var(--dim);font-size:13px;font-weight:550}
+  .fbtn::after{content:"";width:6px;height:6px;border-right:1.6px solid currentColor;
+    border-bottom:1.6px solid currentColor;transform:translateY(-2px) rotate(45deg);opacity:.6}
+  .fbtn:hover{color:var(--ink);border-color:var(--faint)}
+  .fbtn.on{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+  .fbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .af-count{font-size:12.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .fmenu{left:0;right:auto;min-width:220px;max-height:340px;overflow:auto}
+  .fmenu.right{left:auto;right:0}
+  .fmenu .opt{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;
+    padding:8px 10px;border-radius:7px;font-size:13px;color:var(--ink);cursor:pointer}
+  .fmenu .opt:hover{background:var(--sunk)}
+  .fmenu .opt:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .fmenu .opt .n{margin-left:auto;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .fmenu .ck,.fmenu .rd{flex:none;width:16px;height:16px;border:1.5px solid var(--line);
+    display:grid;place-items:center}
+  .fmenu .ck{border-radius:5px} .fmenu .rd{border-radius:50%}
+  .fmenu .on .ck,.fmenu .on .rd{border-color:var(--accent);background:var(--accent)}
+  .fmenu .on .ck::after{content:"";width:8px;height:4px;border-left:2px solid #fff;
+    border-bottom:2px solid #fff;transform:translateY(-1px) rotate(-45deg)}
+  .fmenu .on .rd::after{content:"";width:6px;height:6px;border-radius:50%;background:#fff}
+  .fmenu .frow{display:flex;align-items:center}
+  .fmenu .frow .opt{flex:1;min-width:0}
+  .fmenu .frow .x{all:unset;cursor:pointer;flex:none;width:24px;height:24px;border-radius:6px;
+    display:grid;place-items:center;color:var(--faint);opacity:0;font-size:15px;line-height:1}
+  .fmenu .frow:hover .x,.fmenu .frow .x:focus-visible{opacity:1}
+  .fmenu .frow .x:hover{color:var(--bad);background:var(--bad-soft)}
+  .fmenu .none{padding:8px 10px;font-size:13px;color:var(--faint)}
+  .fmenu hr{border:0;border-top:1px solid var(--line-2);margin:6px 4px}
+  .ag + .ag{margin-top:28px}
+  .ag-head{display:flex;align-items:baseline;gap:8px;margin:0 2px 12px;font-size:13px;
+    font-weight:600;color:var(--dim)}
+  .ag-head span{font-weight:400;color:var(--faint);font-variant-numeric:tabular-nums}
+  .tg{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border-radius:99px;
+    background:var(--sunk);color:var(--dim);font-size:12px;white-space:nowrap;max-width:100%}
+  .tg button{all:unset;cursor:pointer;margin-right:-4px;width:16px;height:16px;border-radius:50%;
+    display:grid;place-items:center;font-size:13px;line-height:1;color:var(--faint)}
+  .tg button:hover{background:var(--bad-soft);color:var(--bad)}
+  .asset .cap .tgs{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;font-family:var(--sans)}
+  .asset .cap .tgs .tg{height:20px;padding:0 8px;font-size:11px;font-family:var(--sans)}
+  .tagbox{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;min-height:38px;
+    border:1px solid var(--line);border-radius:9px;background:var(--sunk)}
+  .tagbox:focus-within{outline:2px solid var(--accent);outline-offset:-1px}
+  #v-tags{display:contents}
+  .tag-in{all:unset;box-sizing:border-box;flex:1;min-width:90px;font-size:13px;color:var(--ink);padding:3px 2px}
+  .tag-in::placeholder{color:var(--faint)}
+  .tagbox .tag-in{border:0;background:transparent;box-shadow:none;outline:none;border-radius:0}
+  .tag-sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .tag-sug:empty{display:none}
+  .tag-sug button{all:unset;cursor:pointer;height:24px;padding:0 10px;border-radius:99px;box-sizing:border-box;
+    border:1px dashed var(--line);font-size:12px;color:var(--dim);display:inline-flex;align-items:center}
+  .tag-sug button:hover,.tag-sug button.sel{border-color:var(--accent);color:var(--accent)}
+  .tagpop{left:0;right:auto;min-width:270px;padding:10px}
+  .tagpop .tag-in{display:block;width:100%;padding:8px 10px;border:1px solid var(--line);
+    border-radius:8px;background:var(--sunk)}
+  .tagpop .tag-in:focus{outline:2px solid var(--accent);outline-offset:-1px}
   /* The bar that only exists while something is selected. */
   .bulk{display:flex;align-items:center;gap:10px;margin-bottom:13px;padding:10px 14px;
     border-radius:var(--r);background:var(--sunk);border:1px solid var(--line);font-size:13px}
@@ -627,7 +688,12 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .strip button{all:unset;cursor:zoom-in;flex:none;width:76px}
   .strip img{width:76px;height:57px;object-fit:cover;border-radius:9px;border:1px solid var(--line);
     display:block}
-  .strip button:hover img{border-color:var(--faint)}
+  .strip button:hover img,.strip button:hover video,.strip button:hover .gl{border-color:var(--faint)}
+  .strip video,.strip .gl{display:block;width:76px;height:57px;object-fit:cover;border-radius:9px;
+    border:1px solid var(--line);background:var(--sunk)}
+  .strip .gl{display:grid;place-content:center;justify-items:center;gap:3px;color:var(--dim)}
+  .strip .gl svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.5}
+  .strip .gl span{font-family:var(--mono);font-size:9.5px;color:var(--faint);text-transform:uppercase}
 
   /* --------------------------------------------------------- viewer --- */
   dialog{border:0;padding:0;background:transparent;max-width:min(1080px,94vw);width:100%;
@@ -873,14 +939,34 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       <div role="tabpanel" id="panel-assets" aria-labelledby="tab-assets" hidden>
         <!-- Only on screen while something is selected. A toolbar that is always
              there, mostly disabled, is a toolbar people stop reading. -->
+        <div class="ab" id="ab" hidden>
+          <div class="menu-wrap"><button class="fbtn" data-fm="type" aria-haspopup="true" aria-expanded="false">Type</button>
+            <div class="menu fmenu" id="fm-type" hidden></div></div>
+          <div class="menu-wrap"><button class="fbtn" data-fm="workflow" aria-haspopup="true" aria-expanded="false">Workflow</button>
+            <div class="menu fmenu" id="fm-workflow" hidden></div></div>
+          <div class="menu-wrap"><button class="fbtn" data-fm="date" aria-haspopup="true" aria-expanded="false">Date</button>
+            <div class="menu fmenu" id="fm-date" hidden></div></div>
+          <div class="menu-wrap"><button class="fbtn" data-fm="tags" aria-haspopup="true" aria-expanded="false">Tags</button>
+            <div class="menu fmenu" id="fm-tags" hidden></div></div>
+          <button class="linkbtn" id="af-clear" hidden>Clear</button>
+          <span class="grow"></span>
+          <span class="af-count" id="af-count"></span>
+          <div class="menu-wrap"><button class="fbtn" data-fm="group" aria-haspopup="true" aria-expanded="false">Group</button>
+            <div class="menu fmenu right" id="fm-group" hidden></div></div>
+        </div>
         <div class="bulk" id="bulk" hidden>
           <b id="bulk-count">0 selected</b>
           <span class="spacer"></span>
+          <div class="menu-wrap"><button class="btn" id="bulk-tag" aria-haspopup="true">Tag</button>
+            <div class="menu tagpop" id="bulk-tag-pop" hidden>
+              <input class="tag-in" id="bulk-tag-in" placeholder="Add a tag" autocomplete="off" aria-label="Add a tag to the selection">
+              <div class="tag-sug" id="bulk-tag-sug"></div>
+            </div></div>
           <button class="btn" id="bulk-all">Select all</button>
           <button class="btn" id="bulk-none">Clear</button>
           <button class="btn danger" id="bulk-delete">Delete selected</button>
         </div>
-        <div class="grid" id="assets"></div>
+        <div id="assets"></div>
         <div id="assets-empty"></div>
       </div>
 
@@ -953,6 +1039,12 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       <div class="field">
         <label for="v-desc">Description</label>
         <textarea id="v-desc" placeholder="What does this actually show? One or two sentences."></textarea>
+      </div>
+      <div class="field">
+        <label for="v-tag-in">Tags</label>
+        <div class="tagbox"><span id="v-tags"></span>
+          <input class="tag-in" id="v-tag-in" placeholder="Add a tag" autocomplete="off"></div>
+        <div class="tag-sug" id="v-tag-sug"></div>
       </div>
       <div class="field">
         <label>Prompt</label>
@@ -1352,6 +1444,22 @@ function thumbFor(a) {
     '<span>' + esc(label(a.mime)) + '</span></span>'
 }
 
+/* The small version of thumbFor, for the Overview strip. What a file is decides
+   how it is drawn: only an image is an image. */
+function stripThumb(a) {
+  const kind = kindOf(a.mime)
+  if (kind === 'image') return '<img loading="lazy" src="/asset/' + a.id + '" alt="">'
+  if (kind === 'video') return '<video muted preload="metadata" src="/asset/' + a.id + '"></video>'
+  return '<span class="gl">' + (ICONS[kind] || ICONS.file) + '<span>' + esc(label(a.mime)) + '</span></span>'
+}
+
+function cardTags(a) {
+  const t = a.tags || []
+  if (!t.length) return ''
+  return '<span class="tgs">' + t.slice(0, 2).map(x => '<span class="tg">' + esc(x) + '</span>').join('') +
+    (t.length > 2 ? '<span class="tg">+' + (t.length - 2) + '</span>' : '') + '</span>'
+}
+
 function assetCard(a) {
   const what = a.description
     ? '<b>' + esc(a.description) + '</b>'
@@ -1363,7 +1471,7 @@ function assetCard(a) {
     '<button class="asset" data-asset="' + esc(a.id) + '">' + thumbFor(a) +
     '<span class="cap">' + what +
     '<span>' + (a.width ? a.width + '×' + a.height : kb(a.bytes)) + ' · ' + ago(a.createdAt) + '</span>' +
-    '</span></button></div>'
+    cardTags(a) + '</span></button></div>'
 }
 
 /* ------------------------------------------------------ one workflow --- */
@@ -1671,7 +1779,7 @@ function render(d) {
   $('ov-assets').innerHTML = d.assets.length
     ? '<div class="strip">' + d.assets.slice(0, 10).map((a) =>
         '<button data-asset="' + esc(a.id) + '" title="' + esc(a.description || a.prompt || '') + '">' +
-        '<img loading="lazy" src="/asset/' + a.id + '" alt=""></button>').join('') + '</div>'
+        stripThumb(a) + '</button>').join('') + '</div>'
     : '<div style="color:var(--faint);font-size:13px">Nothing produced yet.</div>'
 
   /* -- workflows -------------------------------------------------------- */
@@ -1701,10 +1809,8 @@ function render(d) {
   // somewhere else must not stay ticked and come back on the next Delete.
   const alive = new Set(d.assets.map((a) => a.id))
   for (const id of [...picked]) if (!alive.has(id)) picked.delete(id)
-  $('assets').innerHTML = d.assets.map(assetCard).join('')
+  renderAssetsView(d)
   renderBulk()
-  $('assets-empty').innerHTML = d.assets.length ? ''
-    : '<div class="empty"><b>Nothing produced yet</b>Assets a workflow captures land here, with the prompt that made them.</div>'
 
   /* -- projects ---------------------------------------------------------- */
   const projects = d.projects || []
@@ -1773,6 +1879,285 @@ function kpi(tone, icon, title, chip, big, sub, goto) {
     '<button class="go" data-goto="' + goto + '">See details →</button></div>'
 }
 
+/* ------------------------------------------- assets: filter, group, tags --- */
+
+/* What the Assets page is showing. Kept in the browser, so it is the same page
+   when you come back to it. The same rules are in core/assetquery.ts, for an
+   agent asking over MCP; a test holds the two to the same answers. */
+const VIEW_KEY = 'atelier:assets-view'
+const UNTAGGED = '__untagged__'
+let view = { types: [], workflows: [], date: 'any', tags: [], group: 'none' }
+try {
+  const saved = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null')
+  if (saved && typeof saved === 'object') view = Object.assign(view, saved)
+} catch (e) { /* a view that cannot be read is a view that starts empty */ }
+const saveView = () => { try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)) } catch (e) {} }
+
+const KIND_LABEL = { image: 'Images', video: 'Video', audio: 'Audio', pdf: 'PDFs', text: 'Text', file: 'Other' }
+const KIND_ORDER = ['image', 'video', 'audio', 'pdf', 'text', 'file']
+const DATE_OPTS = [['any', 'Any time'], ['today', 'Today'], ['week', 'Last 7 days'], ['month', 'Last 30 days'], ['older', 'Older']]
+const GROUP_OPTS = [['none', 'No grouping'], ['type', 'Type'], ['workflow', 'Workflow'], ['date', 'Date'], ['tag', 'Tag']]
+const DAY = 86400000
+
+const dayStart = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime() }
+const hasTag = (a, name) => (a.tags || []).some(x => x.toLowerCase() === String(name).toLowerCase())
+
+function inDate(a, mode) {
+  const t = new Date(a.createdAt).getTime()
+  const today = dayStart(Date.now())
+  if (mode === 'today') return t >= today
+  if (mode === 'week') return t >= today - 6 * DAY
+  if (mode === 'month') return t >= today - 29 * DAY
+  if (mode === 'older') return t < today - 29 * DAY
+  return true
+}
+
+function matchesView(a) {
+  if (view.types.length && view.types.indexOf(kindOf(a.mime)) < 0) return false
+  if (view.workflows.length && view.workflows.indexOf(a.workflowName || '') < 0) return false
+  if (!inDate(a, view.date)) return false
+  if (view.tags.length) {
+    if (view.tags[0] === UNTAGGED) return !(a.tags || []).length
+    for (const t of view.tags) if (!hasTag(a, t)) return false
+  }
+  return true
+}
+
+function dateGroup(a) {
+  const t = new Date(a.createdAt).getTime()
+  const today = dayStart(Date.now())
+  if (t >= today) return 'Today'
+  if (t >= today - DAY) return 'Yesterday'
+  if (t >= today - 6 * DAY) return 'Last 7 days'
+  if (t >= today - 29 * DAY) return 'Last 30 days'
+  return new Date(t).toLocaleString(undefined, { month: 'long', year: 'numeric' })
+}
+
+/* Newest first inside every group; the groups themselves are ordered by what a
+   person would look for first, with "none of the above" always last. */
+function groupAssets(list) {
+  if (view.group === 'none') return [{ label: '', assets: list }]
+  const map = new Map()
+  const put = (key, label, a) => {
+    if (!map.has(key)) map.set(key, { key: key, label: label, assets: [] })
+    map.get(key).assets.push(a)
+  }
+  for (const a of list) {
+    if (view.group === 'type') { const k = kindOf(a.mime); put(k, KIND_LABEL[k], a) }
+    else if (view.group === 'workflow') put(a.workflowName || '', a.workflowName || 'No workflow', a)
+    else if (view.group === 'date') { const l = dateGroup(a); put(l, l, a) }
+    else if ((a.tags || []).length) for (const t of a.tags) put(t.toLowerCase(), t, a)
+    else put('', 'Untagged', a)
+  }
+  const groups = [...map.values()]
+  if (view.group === 'type') groups.sort((x, y) => KIND_ORDER.indexOf(x.key) - KIND_ORDER.indexOf(y.key))
+  else if (view.group !== 'date') {
+    groups.sort((x, y) => (x.key === '') - (y.key === '') || y.assets.length - x.assets.length || x.label.localeCompare(y.label))
+  }
+  return groups
+}
+
+let viewShown = []
+let openFilter = null
+
+const activeFilters = () =>
+  view.types.length + view.workflows.length + (view.date !== 'any' ? 1 : 0) + view.tags.length
+
+function countBy(list, key) {
+  const m = new Map()
+  for (const a of list) { const k = key(a); m.set(k, (m.get(k) || 0) + 1) }
+  return m
+}
+
+function optRow(group, value, label, n, on, radio) {
+  return '<button class="opt' + (on ? ' on' : '') + '" role="menuitemcheckbox" aria-checked="' + on +
+    '" data-f="' + group + '" data-v="' + esc(value) + '"><span class="' + (radio ? 'rd' : 'ck') + '"></span>' +
+    '<span>' + esc(label) + '</span>' + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>'
+}
+
+function filterMenuHtml(which, all) {
+  if (which === 'type') {
+    const m = countBy(all, a => kindOf(a.mime))
+    return KIND_ORDER.filter(k => m.has(k)).map(k => optRow('type', k, KIND_LABEL[k], m.get(k), view.types.indexOf(k) >= 0)).join('')
+  }
+  if (which === 'workflow') {
+    const m = countBy(all, a => a.workflowName || '')
+    return [...m.keys()].sort((x, y) => (x === '') - (y === '') || m.get(y) - m.get(x) || x.localeCompare(y))
+      .map(k => optRow('workflow', k, k || 'No workflow', m.get(k), view.workflows.indexOf(k) >= 0)).join('')
+  }
+  if (which === 'date') {
+    return DATE_OPTS.map(o => optRow('date', o[0], o[1], null, view.date === o[0], true)).join('')
+  }
+  if (which === 'group') {
+    return GROUP_OPTS.map(o => optRow('group', o[0], o[1], null, view.group === o[0], true)).join('')
+  }
+  const tags = (latest && latest.tags) || []
+  const untagged = all.filter(a => !(a.tags || []).length).length
+  if (!tags.length) return '<div class="none">No tags yet. Open an asset to add one.</div>'
+  return tags.map(t =>
+    '<div class="frow">' + optRow('tags', t.name, t.name, t.count, view.tags.some(x => x.toLowerCase() === t.name.toLowerCase())) +
+    '<button class="x" data-deltag="' + esc(t.name) + '" aria-label="Delete tag ' + esc(t.name) + '">&times;</button></div>').join('') +
+    (untagged ? '<hr>' + optRow('tags', UNTAGGED, 'Untagged', untagged, view.tags[0] === UNTAGGED) : '')
+}
+
+function filterLabel(which) {
+  if (which === 'type') return ['Type', view.types.length]
+  if (which === 'workflow') return ['Workflow', view.workflows.length]
+  if (which === 'date') return [view.date === 'any' ? 'Date' : DATE_OPTS.filter(o => o[0] === view.date)[0][1], 0]
+  if (which === 'tags') return ['Tags', view.tags[0] === UNTAGGED ? 1 : view.tags.length]
+  return [view.group === 'none' ? 'Group' : 'Group: ' + GROUP_OPTS.filter(o => o[0] === view.group)[0][1], 0]
+}
+
+function renderAssetsView(d) {
+  const all = d.assets || []
+  // A choice that points at something that is gone would hide everything and
+  // say nothing about why.
+  const names = new Set(all.map(a => a.workflowName || ''))
+  view.workflows = view.workflows.filter(w => names.has(w))
+  const known = new Set(((d.tags) || []).map(t => t.name.toLowerCase()))
+  view.tags = view.tags.filter(t => t === UNTAGGED || known.has(t.toLowerCase()))
+
+  $('ab').hidden = all.length === 0
+  for (const which of ['type', 'workflow', 'date', 'tags', 'group']) {
+    const btn = document.querySelector('[data-fm="' + which + '"]')
+    const lab = filterLabel(which)
+    const on = which === 'group' ? view.group !== 'none' : which === 'date' ? view.date !== 'any' : lab[1] > 0
+    btn.textContent = lab[0] + (lab[1] > 0 ? ' \u00b7 ' + lab[1] : '')
+    btn.classList.toggle('on', on)
+    btn.setAttribute('aria-expanded', String(openFilter === which))
+    const menu = $('fm-' + which)
+    menu.hidden = openFilter !== which
+    if (openFilter === which) paint(menu, filterMenuHtml(which, all))
+  }
+
+  viewShown = all.filter(matchesView)
+  const filtered = activeFilters() > 0
+  $('af-clear').hidden = !filtered
+  $('af-count').textContent = filtered ? viewShown.length + ' of ' + all.length : ''
+
+  if (!all.length) {
+    paint($('assets'), '')
+    $('assets-empty').innerHTML = '<div class="empty"><b>Nothing produced yet</b>Assets a workflow captures land here, with the prompt that made them.</div>'
+    return
+  }
+  if (!viewShown.length) {
+    paint($('assets'), '')
+    $('assets-empty').innerHTML = '<div class="empty"><b>No assets match</b><button class="btn" data-clear-filters="1">Clear filters</button></div>'
+    return
+  }
+  $('assets-empty').innerHTML = ''
+  const groups = groupAssets(viewShown)
+  paint($('assets'), groups.map(g =>
+    '<section class="ag">' +
+    (view.group === 'none' ? '' : '<h3 class="ag-head">' + esc(g.label) + '<span>' + g.assets.length + '</span></h3>') +
+    '<div class="grid">' + g.assets.map(assetCard).join('') + '</div></section>').join(''))
+}
+
+function closeFilterMenu() {
+  if (openFilter === null) return
+  openFilter = null
+  if (latest) renderAssetsView(latest)
+}
+
+function setFilter(group, value) {
+  if (group === 'type' || group === 'workflow') {
+    const list = group === 'type' ? view.types : view.workflows
+    const i = list.indexOf(value)
+    if (i >= 0) list.splice(i, 1); else list.push(value)
+  } else if (group === 'tags') {
+    if (value === UNTAGGED) view.tags = view.tags[0] === UNTAGGED ? [] : [UNTAGGED]
+    else {
+      view.tags = view.tags.filter(t => t !== UNTAGGED)
+      const i = view.tags.findIndex(t => t.toLowerCase() === value.toLowerCase())
+      if (i >= 0) view.tags.splice(i, 1); else view.tags.push(value)
+    }
+  } else if (group === 'date') { view.date = value; openFilter = null }
+  else if (group === 'group') { view.group = value; openFilter = null }
+  saveView()
+  if (latest) renderAssetsView(latest)
+}
+
+$('af-clear').onclick = () => {
+  view.types = []; view.workflows = []; view.date = 'any'; view.tags = []
+  saveView()
+  if (latest) renderAssetsView(latest)
+}
+
+/* A tag box: type, Enter or comma to add; what already exists is offered, what
+   does not is made. "have" is what is already on, "apply" takes the names. */
+function wireTagInput(input, sug, have, apply) {
+  let sel = -1
+  const options = () => {
+    const q = input.value.trim().toLowerCase()
+    const mine = (have() || []).map(x => x.toLowerCase())
+    const all = (latest && latest.tags) || []
+    const list = all.filter(t => mine.indexOf(t.name.toLowerCase()) < 0 && (!q || t.name.toLowerCase().indexOf(q) >= 0))
+      .slice(0, 8).map(t => ({ name: t.name, make: false }))
+    if (q && !all.some(t => t.name.toLowerCase() === q) && mine.indexOf(q) < 0) list.push({ name: input.value.trim(), make: true })
+    return list
+  }
+  const draw = () => {
+    const o = options()
+    if (sel >= o.length) sel = o.length - 1
+    sug.innerHTML = document.activeElement === input
+      ? o.map((x, i) => '<button type="button" data-sug="' + esc(x.name) + '" class="' + (i === sel ? 'sel' : '') + '">' +
+          (x.make ? 'Create \u201c' + esc(x.name) + '\u201d' : esc(x.name)) + '</button>').join('')
+      : ''
+  }
+  const commit = (names) => {
+    const clean = names.map(n => n.trim()).filter(Boolean)
+    input.value = ''
+    sel = -1
+    if (clean.length) apply(clean)
+    draw()
+  }
+  input.addEventListener('input', () => {
+    if (input.value.indexOf(',') >= 0) {
+      const parts = input.value.split(',')
+      input.value = parts.pop()
+      commit(parts)
+    }
+    sel = -1
+    draw()
+  })
+  input.addEventListener('focus', draw)
+  input.addEventListener('blur', () => setTimeout(draw, 120))
+  input.addEventListener('keydown', (e) => {
+    const o = options()
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      sel = o.length ? (sel + (e.key === 'ArrowDown' ? 1 : -1) + o.length) % o.length : -1
+      draw()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (sel >= 0 && o[sel]) commit([o[sel].name]); else commit([input.value])
+    } else if (e.key === 'Escape' && (input.value || sug.innerHTML)) {
+      e.stopPropagation()
+      input.value = ''; sel = -1; draw()
+    }
+  })
+  sug.addEventListener('mousedown', (e) => {
+    const b = e.target.closest('[data-sug]')
+    if (!b) return
+    e.preventDefault()
+    commit([b.dataset.sug])
+  })
+  return draw
+}
+
+const tagFail = (e) => tell('Could not tag', e.message)
+wireTagInput($('v-tag-in'), $('v-tag-sug'),
+  () => { const a = latest && latest.assets.filter(x => x.id === openAsset)[0]; return a ? a.tags : [] },
+  (names) => { if (openAsset) post('/api/assets.tag', { ids: [openAsset], add: names }).catch(tagFail) })
+
+wireTagInput($('bulk-tag-in'), $('bulk-tag-sug'), () => [],
+  (names) => { if (picked.size) post('/api/assets.tag', { ids: [...picked], add: names }).catch(tagFail) })
+$('bulk-tag').onclick = () => {
+  const pop = $('bulk-tag-pop')
+  pop.hidden = !pop.hidden
+  if (!pop.hidden) $('bulk-tag-in').focus()
+}
+
 /* ---------------------------------------------------------- selection --- */
 
 /* Which assets are ticked. By id rather than by position, for the same reason
@@ -1788,7 +2173,7 @@ function renderBulk() {
 }
 
 $('bulk-all').onclick = () => {
-  for (const a of (latest && latest.assets) || []) picked.add(a.id)
+  for (const a of viewShown) picked.add(a.id)
   if (latest) render(latest)
 }
 $('bulk-none').onclick = () => { picked.clear(); if (latest) render(latest) }
@@ -1866,6 +2251,8 @@ function fillViewer(a) {
   }
   $('v-title').textContent = a.workflowName ? a.workflowName : 'Asset'
   if (document.activeElement !== $('v-desc')) $('v-desc').value = a.description || ''
+  paint($('v-tags'), (a.tags || []).map(t =>
+    '<span class="tg">' + esc(t) + '<button type="button" data-untag="' + esc(t) + '" aria-label="Remove tag ' + esc(t) + '">&times;</button></span>').join(''))
   $('v-prompt').textContent = a.prompt || 'No prompt recorded.'
   $('v-prompt').className = a.prompt ? '' : 'none'
   $('v-kv').innerHTML =
@@ -2151,6 +2538,8 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeExportMenu()
+    closeFilterMenu()
+    $('bulk-tag-pop').hidden = true
   }
   // A row is a link in everything but the element it is drawn with.
   const row = e.target.closest && e.target.closest('.wl-row')
@@ -2162,7 +2551,38 @@ document.addEventListener('keydown', (e) => {
 
 document.addEventListener('click', async (e) => {
   // The export menu closes on any click that lands outside it.
-  if (!e.target.closest('.menu-wrap')) closeExportMenu()
+  if (!e.target.closest('.menu-wrap')) { closeExportMenu(); closeFilterMenu(); $('bulk-tag-pop').hidden = true }
+
+  const fm = e.target.closest('[data-fm]')
+  if (fm) {
+    openFilter = openFilter === fm.dataset.fm ? null : fm.dataset.fm
+    if (latest) renderAssetsView(latest)
+    return
+  }
+  const opt = e.target.closest('[data-f]')
+  if (opt) return setFilter(opt.dataset.f, opt.dataset.v)
+  const untag = e.target.closest('[data-untag]')
+  if (untag && openAsset) {
+    post('/api/assets.tag', { ids: [openAsset], remove: [untag.dataset.untag] }).catch(tagFail)
+    return
+  }
+  const deltag = e.target.closest('[data-deltag]')
+  if (deltag) {
+    const name = deltag.dataset.deltag
+    ask({
+      title: 'Delete the tag \u201c' + name + '\u201d?',
+      body: 'It comes off every asset that has it. The assets stay.',
+      confirm: 'Delete tag',
+      danger: true,
+      onConfirm: async () => {
+        view.tags = view.tags.filter(t => t.toLowerCase() !== name.toLowerCase())
+        saveView()
+        try { await post('/api/tags.delete', { name }) } catch (err) { tell('Could not delete', err.message) }
+      },
+    })
+    return
+  }
+  if (e.target.closest('[data-clear-filters]')) return $('af-clear').click()
 
   const open = e.target.closest('[data-open]')
   if (open) return goWorkflow(open.dataset.open)

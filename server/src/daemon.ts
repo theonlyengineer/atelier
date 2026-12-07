@@ -224,7 +224,10 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       .map((w) => ({ name: w.name, ...assessWorkflow(w, repo.stepMatches(w.id)) }))
       .filter((h) => h.state === 'degraded' || h.state === 'fragile')
       .map((h) => ({ name: h.name, state: h.state, summary: h.summary })),
-    assets: repo.listAssets(60),
+    // Everything, because the page filters and groups on its own: a limit here
+    // would make a filter quietly miss whatever fell past it.
+    assets: repo.listAssets(1000),
+    tags: repo.listTags(),
     runsByDay: repo.runsByDay(14),
     // The full list, not just a count: a recording nobody can see is a
     // recording nobody reviews.
@@ -450,7 +453,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
           prompt:
             prompt ??
             (job ? (job.inputs.prompt ?? job.inputs.subject ?? JSON.stringify(job.inputs)) : null),
-          tags: job ? [job.workflowName] : [],
+          tags: [],
         })
         if (jobId) repo.addJobEvent(jobId, 'asset', { assetId: asset.id, bytes: asset.bytes })
         log(`upload ${asset.id} ${asset.mime} ${asset.bytes}b`)

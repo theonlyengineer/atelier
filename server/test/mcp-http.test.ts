@@ -127,9 +127,44 @@ test('an agent with the token gets the same tools the stdio process offers', asy
   })
   const payload = await readResult(res)
   const names = payload.result.tools.map((t: { name: string }) => t.name)
-  for (const expected of ['atelier_status', 'run_workflow', 'list_workflows', 'save_asset', 'read_asset_chunk', 'use_project']) {
+  for (const expected of ['atelier_status', 'run_workflow', 'list_workflows', 'save_asset', 'read_asset_chunk', 'use_project', 'list_assets', 'tag_asset', 'list_tags', 'delete_tag', 'describe_asset', 'delete_asset']) {
     assert.ok(names.includes(expected), `expected the ${expected} tool, got ${names.join(', ')}`)
   }
+})
+
+test('an agent can tag assets, find them by filter and group, and delete a tag', async () => {
+  const assets = await import('../src/core/assets.ts')
+  const a = assets.store(Buffer.from('one'), { mime: 'text/plain', workflowName: 'w1', description: 'first' })
+  const b = assets.store(Buffer.from('two'), { mime: 'image/png', workflowName: 'w2', description: 'second' })
+  const sessionId = await initialize()
+  let id = 10
+  const call = async (name: string, args: object) => {
+    const res = await fetch(URL, {
+      method: 'POST',
+      headers: { ...HEADERS, 'mcp-session-id': sessionId },
+      body: rpc(id++, 'tools/call', { name, arguments: args }),
+    })
+    const payload = await readResult(res)
+    assert.ok(payload.result, JSON.stringify(payload).slice(0, 200))
+    return { text: payload.result.content[0].text as string, error: payload.result.isError === true }
+  }
+
+  assert.match((await call('tag_asset', { ids: [a.id, b.id], add: ['Launch'] })).text, /Launch/)
+  assert.match((await call('tag_asset', { ids: [a.id], add: ['launch', 'copy'] })).text, new RegExp(a.id + ': Launch, copy'))
+  assert.match((await call('list_tags', {})).text, /Launch \(2\)/)
+
+  const grouped = (await call('list_assets', { tags: ['launch'], group_by: 'type' })).text
+  assert.match(grouped, /2 of 2 matching/)
+  assert.match(grouped, /## Images \(1\)/)
+  assert.match(grouped, /## Text \(1\)/)
+  const narrow = (await call('list_assets', { types: ['image'], workflows: ['w2'], tags: ['Launch'] })).text
+  assert.ok(narrow.includes(b.id) && !narrow.includes(a.id))
+  assert.match((await call('list_assets', { tags: ['nothing-like-this'] })).text, /No assets match/)
+
+  assert.match((await call('tag_asset', { ids: [b.id], set: [] })).text, /\(no tags\)/)
+  assert.match((await call('delete_tag', { name: 'COPY' })).text, /Deleted/)
+  assert.equal(repo.getAsset(a.id)!.tags.join(), 'Launch')
+  assert.equal((await call('delete_tag', { name: 'never-existed' })).error, true)
 })
 
 test('a tool actually runs, which means the session reached the daemon itself', async () => {

@@ -106,6 +106,17 @@ CREATE TABLE IF NOT EXISTS asset (
   created_at    TEXT NOT NULL
 );
 
+-- The tags a project has used, kept whether or not anything wears one now, so
+-- a tag is made once and offered again. An asset holds its tags by name; the
+-- name is matched without regard to case and keeps the casing it was made with.
+CREATE TABLE IF NOT EXISTS tag (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES project(id),
+  name       TEXT NOT NULL COLLATE NOCASE,
+  created_at TEXT NOT NULL,
+  UNIQUE (project_id, name)
+);
+
 -- Content-addressed storage means the same image generated twice is one file,
 -- but it stays two assets with two prompts. The index is for dedup lookups.
 CREATE INDEX IF NOT EXISTS asset_sha_idx ON asset(sha256);

@@ -579,27 +579,94 @@ export function buildServer(session: Session): McpServer {
     {
       title: 'List generated assets',
       description:
-        'Recently produced assets, each with the prompt that made it and a description of what it actually is. Read the descriptions before generating anything: reusing an asset that already exists is faster, free, and keeps a set visually consistent. An asset with no description is one nobody can pick from a list — write one with describe_asset when you make it.',
+        'The assets in this project, newest first, each with the prompt that made it, a description of what it actually is, and its tags. Read the descriptions before generating anything: reusing an asset that already exists is faster, free, and keeps a set visually consistent. An asset with no description is one nobody can pick from a list — write one with describe_asset when you make it. Narrow the list with any of types, workflows, date, after/before, tags or untagged, and set group_by to see it sectioned. These are the same filters and groups the dashboard\'s Assets page has, so you and the person you are working with see the same sets.',
       inputSchema: {
-        limit: z.number().int().min(1).max(100).optional(),
-        tag: z.string().optional().describe('Filter by tag; workflows tag their output with their own name.'),
+        limit: z.number().int().min(1).max(500).optional().describe('Default 20 (100 when filtering).'),
+        types: z.array(z.enum(['image', 'video', 'audio', 'pdf', 'text', 'file'])).optional().describe('File types; any of.'),
+        workflows: z.array(z.string()).optional().describe('Made by these workflows; any of. An empty string means made by none.'),
+        date: z.enum(['today', 'week', 'month', 'older']).optional().describe('today; week = last 7 days; month = last 30 days; older = before that.'),
+        after: z.string().optional().describe('Made at or after this ISO date or time.'),
+        before: z.string().optional().describe('Made before this ISO date or time.'),
+        tags: z.array(z.string()).optional().describe('Carrying every one of these tags. See list_tags.'),
+        untagged: z.boolean().optional().describe('Only assets with no tags.'),
+        group_by: z.enum(['type', 'workflow', 'date', 'tag']).optional().describe('Section the result. An asset with several tags appears under each.'),
+        tag: z.string().optional().describe('Same as tags with one entry.'),
       },
     },
-    async ({ limit, tag }) => {
-      const { assets } = await call<{ assets: Asset[] }>('/api/assets.list', { limit, tag })
-      if (!assets.length) return text('No assets yet.')
-      return text(
-        assets
-          .map((a) => {
-            const dims = a.width ? ` ${a.width}×${a.height}` : ''
-            const what = a.description
-              ? `\n    ${a.description}`
-              : '\n    (no description — nobody can pick this one out of a list)'
-            const prompt = a.prompt ? `\n    prompt: ${a.prompt.slice(0, 140)}` : ''
-            return `• ${a.id}  ${a.mime}${dims}  ${a.createdAt.slice(0, 10)}${what}${prompt}`
-          })
-          .join('\n'),
+    async ({ limit, types, workflows, date, after, before, tags, untagged, group_by, tag }) => {
+      const r = await call<{ assets: Asset[]; groups?: Array<{ label: string; assets: Asset[] }>; matched?: number; total?: number }>(
+        '/api/assets.list',
+        { limit, types, workflows, date, after, before, tags, untagged, group: group_by, tag },
       )
+      if (!r.assets.length) return text(r.total ? `No assets match (${r.total} in the project).` : 'No assets yet.')
+      const line = (a: Asset) => {
+        const dims = a.width ? ` ${a.width}×${a.height}` : ''
+        const what = a.description
+          ? `\n    ${a.description}`
+          : '\n    (no description — nobody can pick this one out of a list)'
+        const prompt = a.prompt ? `\n    prompt: ${a.prompt.slice(0, 140)}` : ''
+        const wf = a.workflowName ? `  from ${a.workflowName}` : ''
+        const tg = a.tags.length ? `\n    tags: ${a.tags.join(', ')}` : ''
+        return `• ${a.id}  ${a.mime}${dims}  ${a.createdAt.slice(0, 10)}${wf}${what}${tg}${prompt}`
+      }
+      const head = r.matched != null ? `${r.assets.length} of ${r.matched} matching (${r.total} in the project)\n\n` : ''
+      if (group_by && r.groups) {
+        return text(head + r.groups.map((g) => `## ${g.label} (${g.assets.length})\n${g.assets.map(line).join('\n')}`).join('\n\n'))
+      }
+      return text(head + r.assets.map(line).join('\n'))
+    },
+  )
+
+  server.registerTool(
+    'tag_asset',
+    {
+      title: 'Tag assets',
+      description:
+        'Add or remove tags on one or more assets. A tag that does not exist is made, and one that does is reused with the casing it was first given, so call list_tags first and use what is already there rather than inventing a near-duplicate. Tags are how a person finds a set of assets again, so tag with the project, subject or use, not with something the asset already says about itself such as its type or the workflow that made it.',
+      inputSchema: {
+        ids: z.array(z.string()).min(1).describe('Asset ids, from run_workflow or list_assets.'),
+        add: z.array(z.string()).optional().describe('Tags to put on.'),
+        remove: z.array(z.string()).optional().describe('Tags to take off.'),
+        set: z.array(z.string()).optional().describe('Replace all existing tags with exactly these. An empty list clears them.'),
+      },
+    },
+    async ({ ids, add, remove, set }) => {
+      try {
+        const { assets } = await call<{ assets: Asset[] }>('/api/assets.tag', { ids, add, remove, set })
+        return text(assets.map((a) => `${a.id}: ${a.tags.length ? a.tags.join(', ') : '(no tags)'}`).join('\n'))
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+    },
+  )
+
+  server.registerTool(
+    'list_tags',
+    {
+      title: 'List asset tags',
+      description: 'Every tag this project has, with how many assets carry each. Look here before tagging.',
+      inputSchema: {},
+    },
+    async () => {
+      const { tags } = await call<{ tags: Array<{ name: string; count: number }> }>('/api/tags.list', {})
+      return text(tags.length ? tags.map((t) => `${t.name} (${t.count})`).join('\n') : 'No tags yet.')
+    },
+  )
+
+  server.registerTool(
+    'delete_tag',
+    {
+      title: 'Delete a tag',
+      description: 'Remove a tag from the project and from every asset that carries it. The assets stay. Ask the person first unless they told you to tidy tags: they may be filtering by it.',
+      inputSchema: { name: z.string().describe('The tag, from list_tags.') },
+    },
+    async ({ name }) => {
+      try {
+        const { tags } = await call<{ tags: Array<{ name: string; count: number }> }>('/api/tags.delete', { name })
+        return text(`Deleted ${name}. ${tags.length} tags left.`)
+      } catch (e) {
+        return fail((e as Error).message)
+      }
     },
   )
 

@@ -1850,3 +1850,156 @@ test('the filter appears only for a long list, and narrows it', skip, async () =
   }
   await page.close()
 })
+
+/* ----------------------------------------- assets: filter, group and tags --- */
+
+/** Assets of several kinds, workflows, ages and tags, in this project. */
+async function seedView() {
+  const { open: dbOpen } = await import('../src/db/index.ts')
+  const assets = await import('../src/core/assets.ts')
+  const day = 86_400_000
+  const specs: Array<[string, string, string | null, number, string[]]> = [
+    ['v-a', 'image/png', 'view-wf-one', 0.1, ['alpha', 'beta']],
+    ['v-b', 'image/png', 'view-wf-one', 2, ['alpha']],
+    ['v-c', 'audio/mpeg', 'view-wf-two', 5, []],
+    ['v-d', 'application/pdf', 'view-wf-two', 12, ['beta']],
+    ['v-e', 'text/plain', null, 60, ['alpha', 'beta']],
+  ]
+  const out: string[] = []
+  for (const [seed, mime, wf, days, tags] of specs) {
+    const a = assets.store(Buffer.from(seed + Math.random()), { mime, workflowName: wf, description: seed })
+    dbOpen().prepare('UPDATE asset SET created_at = ? WHERE id = ?').run(new Date(Date.now() - days * day).toISOString(), a.id)
+    if (tags.length) repo.tagAssets([a.id], { add: tags })
+    out.push(a.id)
+  }
+  return out
+}
+
+test('the Assets page filters and groups exactly as an agent asking for the same thing does', skip, async () => {
+  await seedView()
+  const q = await import('../src/core/assetquery.ts')
+  const page = await open()
+  await page.evaluate(`location.hash = '#assets'`)
+  await page.waitForFunction(`document.querySelectorAll('#assets [data-asset]').length > 0`, { timeout: 8000 })
+
+  const cases: Array<[string, object, object]> = [
+    ['everything', {}, {}],
+    ['one type', { types: ['image'] }, { types: ['image'] }],
+    ['two workflows', { workflows: ['view-wf-one', 'view-wf-two'] }, { workflows: ['view-wf-one', 'view-wf-two'] }],
+    ['no workflow', { workflows: [''] }, { workflows: [''] }],
+    ['this week', { date: 'week' }, { date: 'week' }],
+    ['older', { date: 'older' }, { date: 'older' }],
+    ['every tag', { tags: ['alpha', 'beta'] }, { tags: ['alpha', 'beta'] }],
+    ['untagged', { tags: ['__untagged__'] }, { untagged: true }],
+    ['combined', { types: ['image'], date: 'week', tags: ['alpha'] }, { types: ['image'], date: 'week', tags: ['alpha'] }],
+  ]
+  for (const [name, view, query] of cases) {
+    await page.evaluate(`view = Object.assign({ types: [], workflows: [], date: 'any', tags: [], group: 'none' }, ${JSON.stringify(view)}); renderAssetsView(latest)`)
+    const got = (await page.evaluate(`[...document.querySelectorAll('#assets [data-asset]')].map(e => e.dataset.asset)`)) as string[]
+    const want = q.queryAssets(repo.listAssets(1000), query).assets.map((a: { id: string }) => a.id)
+    assert.deepEqual(got, want, name)
+  }
+
+  for (const by of ['type', 'workflow', 'date', 'tag']) {
+    await page.evaluate(`view = { types: [], workflows: [], date: 'any', tags: [], group: '${by}' }; renderAssetsView(latest)`)
+    const got = (await page.evaluate(
+      `[...document.querySelectorAll('#assets .ag')].map(s => [s.querySelector('.ag-head').firstChild.textContent, s.querySelectorAll('[data-asset]').length])`,
+    )) as Array<[string, number]>
+    const want = q.queryAssets(repo.listAssets(1000), { group: by }).groups.map((g: any) => [g.label, g.assets.length])
+    assert.deepEqual(got, want, 'grouped by ' + by)
+  }
+  await page.evaluate(`view = { types: [], workflows: [], date: 'any', tags: [], group: 'none' }; saveView()`)
+  await page.close()
+})
+
+test('filter menus open one at a time, close on Escape, and the choice survives a reload', skip, async () => {
+  await seedView()
+  const page = await open()
+  await page.evaluate(`localStorage.removeItem('atelier:assets-view'); location.hash = '#assets'`)
+  await page.waitForSelector('[data-fm="type"]', { timeout: 8000 })
+  await page.waitForFunction(`!document.getElementById('ab').hidden`, { timeout: 8000 })
+
+  await page.click('[data-fm="type"]')
+  assert.equal(await page.evaluate(`document.getElementById('fm-type').hidden`), false)
+  await page.click('[data-fm="tags"]')
+  assert.equal(await page.evaluate(`document.getElementById('fm-type').hidden`), true, 'one at a time')
+  assert.equal(await page.evaluate(`document.getElementById('fm-tags').hidden`), false)
+  await page.keyboard.press('Escape')
+  assert.equal(await page.evaluate(`document.getElementById('fm-tags').hidden`), true)
+
+  await page.click('[data-fm="type"]')
+  await page.click('#fm-type [data-v="image"]')
+  assert.equal(await page.evaluate(`document.getElementById('fm-type').hidden`), false, 'a multiple choice stays open')
+  assert.match(await page.evaluate(`document.querySelector('[data-fm="type"]').textContent`) as string, /Type · 1/)
+  assert.equal(await page.evaluate(`document.querySelectorAll('#assets [data-asset]').length === latest.assets.filter(a => a.mime.indexOf('image/') === 0).length`), true)
+  assert.match(await page.evaluate(`document.getElementById('af-count').textContent`) as string, /\d+ of \d+/)
+
+  await page.click('[data-fm="group"]')
+  await page.click('#fm-group [data-v="tag"]')
+  assert.equal(await page.evaluate(`document.getElementById('fm-group').hidden`), true, 'a single choice closes')
+
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(`document.querySelectorAll('#assets .ag').length > 0`, { timeout: 8000 })
+  assert.deepEqual(await page.evaluate(`[view.types, view.group]`), [['image'], 'tag'])
+
+  await page.click('#af-clear')
+  assert.equal(await page.evaluate(`view.types.length`), 0)
+  await page.evaluate(`view.group = 'none'; saveView()`)
+  await page.close()
+})
+
+test('a tag is added by typing, reused whatever the case, and taken off with its cross', skip, async () => {
+  const [a, b] = await seedView()
+  const page = await open()
+  await page.evaluate(`localStorage.removeItem('atelier:assets-view'); location.hash = '#assets'`)
+  await page.waitForSelector(`#assets [data-asset="${a}"]`, { timeout: 8000 })
+  await page.evaluate(`document.querySelector('#assets [data-asset="${a}"]').click()`)
+  await page.waitForSelector('#viewer[open] #v-tag-in', { timeout: 4000 })
+
+  await page.type('#v-tag-in', 'Fresh idea')
+  assert.match(await page.evaluate(`document.getElementById('v-tag-sug').textContent`) as string, /Create “Fresh idea”/)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(`[...document.querySelectorAll('#v-tags .tg')].some(t => t.textContent.indexOf('Fresh idea') === 0)`, { timeout: 8000 })
+  assert.ok(repo.getAsset(a!)!.tags.includes('Fresh idea'))
+
+  await page.close()
+
+  const page2 = await open()
+  await page2.evaluate(`location.hash = '#assets'`)
+  await page2.waitForSelector(`#assets [data-asset="${b}"]`, { timeout: 8000 })
+  await page2.evaluate(`document.querySelector('#assets [data-asset="${b}"]').click()`)
+  await page2.waitForSelector('#viewer[open] #v-tag-in', { timeout: 4000 })
+  // What exists is offered, even typed in another case, and committing it reuses it.
+  await page2.type('#v-tag-in', 'FRESH')
+  assert.match(await page2.evaluate(`document.getElementById('v-tag-sug').textContent`) as string, /Fresh idea/)
+  await page2.evaluate(`document.getElementById('v-tag-in').value = ''`)
+  await page2.type('#v-tag-in', 'fresh IDEA,')
+  await page2.waitForFunction(`document.querySelector('#v-tags') && document.querySelector('#v-tags').textContent.indexOf('Fresh idea') >= 0`, { timeout: 8000 })
+  assert.deepEqual(repo.listTags().filter((t) => t.name.toLowerCase() === 'fresh idea').map((t) => t.name), ['Fresh idea'], 'one tag, not two')
+
+  const before = repo.getAsset(b!)!.tags.length
+  await page2.click('#v-tags [data-untag="Fresh idea"]')
+  await page2.waitForFunction(`document.querySelectorAll('#v-tags .tg').length === ${before - 1}`, { timeout: 8000 })
+  assert.equal(repo.getAsset(b!)!.tags.some((t) => t === 'Fresh idea'), false)
+  assert.ok(repo.listTags().some((t) => t.name === 'Fresh idea'), 'and the tag is still there to reuse')
+  await page2.close()
+})
+
+test('a selection can be tagged in one go', skip, async () => {
+  const [a, b] = await seedView()
+  const page = await open()
+  await page.evaluate(`localStorage.removeItem('atelier:assets-view'); location.hash = '#assets'`)
+  await page.waitForSelector(`#assets [data-pick="${a}"]`, { timeout: 8000 })
+  // Evaluated rather than clicked: with this many tiles the checkbox can be
+  // scrolled under the sticky header, and a real click would land on that.
+  await page.evaluate(`document.querySelector('#assets [data-pick="${a}"]').click()`)
+  await page.evaluate(`document.querySelector('#assets [data-pick="${b}"]').click()`)
+  await page.click('#bulk-tag')
+  await page.type('#bulk-tag-in', 'batch-tag')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(
+    `latest.assets.filter(x => [${JSON.stringify(a)}, ${JSON.stringify(b)}].indexOf(x.id) >= 0 && x.tags.indexOf('batch-tag') >= 0).length === 2`,
+    { timeout: 8000 },
+  )
+  await page.close()
+})

@@ -462,6 +462,17 @@ rail node is coloured and its note is shown, otherwise it is one line. Disable
 and Delete are icon buttons beside the primary action, each with an `aria-label` and a tooltip; Remove
 step is revealed on hover and on focus, and always shown where nothing hovers.
 
+**Assets are filtered and grouped by one set of rules in two places.** The Assets page
+applies them in the browser and `core/assetquery.ts` applies them for the API and the
+MCP tools; `test/dashboard.test.ts` compares the two on the same data, so a change to
+one that is not made to the other fails. Tags are chosen by a person or an agent and
+never derived: nothing tags an asset with its workflow or its type, because the page
+already filters on both. A tag is made the first time it is used and reused after,
+matched without regard to case, and it stays in the project's list when nothing wears
+it. Every asset action in the dashboard has an MCP tool (`list_assets`, `tag_asset`,
+`list_tags`, `delete_tag`, `describe_asset`, `delete_asset`), so an agent can manage
+what a person can.
+
 **An imported workflow carries its sites and not the permission to use them.** A browser
 grants site access only to a click inside the extension, so the popup lists every site
 a non-disabled workflow acts on that this browser lacks, with one *Allow* button that

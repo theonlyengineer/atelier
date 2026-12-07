@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DB_PATH, ensureDirs } from '../paths.ts'
 
-const SCHEMA_VERSION = 5
+const SCHEMA_VERSION = 6
 
 /**
  * A project's bearer token.
@@ -166,6 +166,7 @@ function migrate(db: DatabaseSync): void {
   }
 
   backfillStepValues(db)
+  backfillTags(db)
 
   // Indexes last, once every column they name is guaranteed to exist.
   db.exec(`
@@ -243,6 +244,44 @@ function backfillStepValues(db: DatabaseSync): void {
       db.prepare(`UPDATE workflow SET steps = ? WHERE id = ?`).run(JSON.stringify(steps), row.id)
     }
   }
+}
+
+/**
+ * Tags became something a person chooses. Until then every asset was tagged with
+ * the name of the workflow that made it, which the workflow filter says better
+ * and which would have filled the tag list with something nobody typed. Those
+ * are dropped once, and what remains is entered in the project's tag list.
+ */
+function backfillTags(db: DatabaseSync): void {
+  if (db.prepare(`SELECT 1 FROM meta WHERE key = 'tags_v6'`).get()) return
+  const rows = db.prepare(`SELECT id, project_id, workflow_name, tags FROM asset`).all() as Array<{
+    id: string
+    project_id: string
+    workflow_name: string | null
+    tags: string
+  }>
+  for (const r of rows) {
+    let tags: unknown
+    try {
+      tags = JSON.parse(r.tags)
+    } catch {
+      continue
+    }
+    if (!Array.isArray(tags)) continue
+    const kept = tags.filter(
+      (t): t is string => typeof t === 'string' && t.trim() !== '' &&
+        t.toLowerCase() !== (r.workflow_name ?? '').toLowerCase(),
+    )
+    if (kept.length !== tags.length) {
+      db.prepare(`UPDATE asset SET tags = ? WHERE id = ?`).run(JSON.stringify(kept), r.id)
+    }
+    for (const name of kept) {
+      db.prepare(
+        `INSERT OR IGNORE INTO tag (id, project_id, name, created_at) VALUES (?, ?, ?, ?)`,
+      ).run(randomUUID(), r.project_id, name, new Date().toISOString())
+    }
+  }
+  db.prepare(`INSERT INTO meta (key, value) VALUES ('tags_v6', '1')`).run()
 }
 
 export function close(): void {

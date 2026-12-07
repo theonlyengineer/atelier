@@ -9,6 +9,7 @@ import type { Runner } from '../core/runner.ts'
 import type { Hub } from '../ws/hub.ts'
 import * as repo from '../db/repo.ts'
 import * as assets from '../core/assets.ts'
+import { queryAssets } from '../core/assetquery.ts'
 import { assessWorkflow } from '../core/health.ts'
 import { proposeWorkflow, sampleInputs } from '../core/propose.ts'
 import { BundleError, exportBundle, missingValues, parseBundle, toWorkflow } from '../core/portable.ts'
@@ -384,7 +385,38 @@ export const routes: Record<string, Handler> = {
 
   '/api/jobs.cancel': (b, d) => ({ job: d.runner.cancel(b?.id ?? missing('id')) }),
 
-  '/api/assets.list': (b) => ({ assets: repo.listAssets(b?.limit ?? 20, b?.tag) }),
+  /*
+   * Without a filter this is the newest `limit` assets. With any of types,
+   * workflows, date, after, before, tags, untagged or group it is the same
+   * query the Assets page runs, over everything in the project.
+   */
+  '/api/assets.list': (b) => {
+    const wants =
+      b?.types || b?.workflows || b?.date || b?.after || b?.before || b?.tags || b?.tag || b?.untagged || b?.group
+    if (!wants) return { assets: repo.listAssets(b?.limit ?? 20) }
+    const tags = [...(b?.tags ?? []), ...(b?.tag ? [b.tag] : [])]
+    const r = queryAssets(repo.listAssets(100000), { ...b, tags, limit: b?.limit ?? 100 })
+    return { assets: r.assets, groups: r.groups, matched: r.matched, total: r.total }
+  },
+
+  /*
+   * Tag some assets. `add` and `remove` change what is there; `set` replaces
+   * it. A tag that does not exist is made, one that does is reused.
+   */
+  '/api/assets.tag': (b) => {
+    const ids: string[] = Array.isArray(b?.ids) ? b.ids : b?.id ? [b.id] : []
+    if (!ids.length) throw new Error('no assets named')
+    const assets = repo.tagAssets(ids, { add: b?.add, remove: b?.remove, set: b?.set })
+    if (!assets.length) throw new Error('none of those assets are in this project')
+    return { assets, tags: repo.listTags() }
+  },
+
+  '/api/tags.list': () => ({ tags: repo.listTags() }),
+
+  '/api/tags.delete': (b) => {
+    if (!repo.deleteTag(b?.name ?? missing('name'))) throw new Error(`no tag ${b.name}`)
+    return { tags: repo.listTags() }
+  },
 
   '/api/assets.get': (b) => {
     const a = repo.getProjectAsset(b?.id ?? missing('id'))

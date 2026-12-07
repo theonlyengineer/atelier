@@ -509,9 +509,9 @@ export function listAssets(limit = 50, tag?: string, projectId = activeProject()
   const rows = tag
     ? db
         .prepare(
-          `SELECT * FROM asset WHERE project_id = ? AND tags LIKE ? ORDER BY created_at DESC LIMIT ?`,
+          `SELECT * FROM asset WHERE project_id = ? AND tags LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT ?`,
         )
-        .all(projectId, `%"${tag}"%`, limit)
+        .all(projectId, `%"${escapeLike(tag)}"%`, limit)
     : db
         .prepare(`SELECT * FROM asset WHERE project_id = ? ORDER BY created_at DESC LIMIT ?`)
         .all(projectId, limit)
@@ -854,6 +854,107 @@ export function assetsWithSha(sha256: string): number {
     .prepare(`SELECT COUNT(*) AS n FROM asset WHERE sha256 = ?`)
     .get(sha256) as { n: number }
   return Number(row.n)
+}
+
+/* -------------------------------------------------------------------- tags */
+
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c)
+
+export const MAX_TAG_LENGTH = 40
+export const MAX_TAGS_PER_ASSET = 20
+
+/** What a person typed, made fit to store: one line, no commas, trimmed. */
+export function cleanTag(raw: unknown): string | null {
+  const t = String(raw ?? '')
+    .replace(/[,\n\r\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TAG_LENGTH)
+    .trim()
+  return t || null
+}
+
+/**
+ * The tag for each name, made if it does not exist yet. Matching ignores case,
+ * and the casing it was first made with is the one that stays, so "Hero" typed
+ * over "hero" is the tag that already exists rather than a second one.
+ */
+export function getOrCreateTags(names: unknown[], projectId = activeProject().id): string[] {
+  const db = open()
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of names) {
+    const name = cleanTag(raw)
+    if (!name || seen.has(name.toLowerCase())) continue
+    seen.add(name.toLowerCase())
+    const have = db
+      .prepare(`SELECT name FROM tag WHERE project_id = ? AND name = ?`)
+      .get(projectId, name) as { name: string } | undefined
+    if (have) {
+      out.push(have.name)
+    } else {
+      db.prepare(`INSERT INTO tag (id, project_id, name, created_at) VALUES (?, ?, ?, ?)`).run(
+        randomUUID(), projectId, name, nowIso(),
+      )
+      out.push(name)
+    }
+  }
+  return out
+}
+
+/** Every tag the project has, with how many assets wear it. Unused ones stay. */
+export function listTags(projectId = activeProject().id): Array<{ name: string; count: number }> {
+  const db = open()
+  const counts = new Map<string, number>()
+  for (const r of db.prepare(`SELECT tags FROM asset WHERE project_id = ?`).all(projectId) as Array<{ tags: string }>) {
+    for (const t of j<string[]>(r.tags, [])) counts.set(t.toLowerCase(), (counts.get(t.toLowerCase()) ?? 0) + 1)
+  }
+  return (db.prepare(`SELECT name FROM tag WHERE project_id = ? ORDER BY name`).all(projectId) as Array<{ name: string }>)
+    .map((r) => ({ name: r.name, count: counts.get(r.name.toLowerCase()) ?? 0 }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+}
+
+/**
+ * Change the tags on some assets: add some, remove some, or replace them.
+ * Returns the assets as they are afterwards. Assets that are not in the
+ * project are skipped rather than failing the rest.
+ */
+export function tagAssets(
+  ids: string[],
+  change: { add?: unknown[]; remove?: unknown[]; set?: unknown[] },
+  projectId = activeProject().id,
+): Asset[] {
+  const db = open()
+  const add = getOrCreateTags(change.add ?? [], projectId)
+  const set = change.set ? getOrCreateTags(change.set, projectId) : null
+  const remove = new Set((change.remove ?? []).map((t) => cleanTag(t)?.toLowerCase()).filter(Boolean) as string[])
+  const done: Asset[] = []
+  for (const id of ids) {
+    const a = getProjectAsset(id, projectId)
+    if (!a) continue
+    let next = set ?? a.tags
+    next = next.filter((t) => !remove.has(t.toLowerCase()))
+    for (const t of add) if (!next.some((x) => x.toLowerCase() === t.toLowerCase())) next.push(t)
+    if (next.length > MAX_TAGS_PER_ASSET) {
+      throw new Error(`an asset can carry ${MAX_TAGS_PER_ASSET} tags at most`)
+    }
+    db.prepare(`UPDATE asset SET tags = ? WHERE id = ?`).run(JSON.stringify(next), id)
+    done.push(getAsset(id)!)
+  }
+  return done
+}
+
+/** Remove a tag from the project's list and from every asset that wears it. */
+export function deleteTag(name: string, projectId = activeProject().id): boolean {
+  const db = open()
+  const clean = cleanTag(name)
+  if (!clean) return false
+  const gone = db.prepare(`DELETE FROM tag WHERE project_id = ? AND name = ?`).run(projectId, clean).changes > 0
+  for (const a of listAssets(100000, undefined, projectId)) {
+    const next = a.tags.filter((t) => t.toLowerCase() !== clean.toLowerCase())
+    if (next.length !== a.tags.length) db.prepare(`UPDATE asset SET tags = ? WHERE id = ?`).run(JSON.stringify(next), a.id)
+  }
+  return gone
 }
 
 export function deleteAsset(id: string): boolean {
