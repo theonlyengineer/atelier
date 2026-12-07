@@ -350,53 +350,145 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .note.bad{background:var(--bad-soft);color:var(--bad)}
   .note.info{background:var(--sunk);color:var(--dim)}
 
+  /* ----------------------------------------------- workflow list ----- */
+  /*
+   * One surface of rows rather than a card per workflow. Colour is spent on
+   * state only: a dot says whether each one holds up, and the right-hand cell
+   * speaks only when something needs you. Healthy workflows stay quiet, so the
+   * ones that are not are the ones you see.
+   */
+  .wl-bar{display:flex;align-items:center;gap:10px;margin:0 0 16px}
+  .wl-bar .grow{flex:1}
+  #wf-filter{font:inherit;font-size:13px;padding:7px 12px;border-radius:9px;width:210px;
+    border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
+  #wf-filter:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  .menu-wrap{position:relative}
+  .menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:236px;padding:6px;
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
+    box-shadow:0 12px 32px rgb(0 0 0/32%)}
+  .menu[hidden]{display:none}
+  .menu button,.menu label{all:unset;box-sizing:border-box;display:flex;width:100%;
+    align-items:center;gap:9px;padding:8px 10px;border-radius:7px;font-size:13px;
+    color:var(--ink);cursor:pointer;line-height:1.35}
+  .menu button:hover,.menu label:hover{background:var(--sunk)}
+  .menu button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .menu .danger{color:var(--bad)}
+  .menu .sub{padding-left:35px;margin-top:-4px;font-size:12px;color:var(--faint)}
+  .menu hr{border:0;border-top:1px solid var(--line-2);margin:6px 4px}
+  .wl-group + .wl-group{margin-top:26px}
+  .wl-head{display:flex;align-items:baseline;gap:8px;margin:0 2px 9px;font-size:13px;
+    font-weight:600;color:var(--dim)}
+  .wl-head span{font-weight:400;color:var(--faint);font-variant-numeric:tabular-nums}
+  .wl{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+  .wl-row{display:grid;grid-template-columns:10px minmax(0,1fr) 150px 120px;gap:0 18px;
+    align-items:center;padding:15px 20px;border-top:1px solid var(--line-2);cursor:pointer}
+  .wl-row:first-child{border-top:0}
+  .wl-row:hover{background:var(--sunk)}
+  .wl-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:0}
+  .wl-dot{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:none;display:inline-block}
+  .wl-dot.ok{background:var(--ok)} .wl-dot.degraded{background:var(--warn)}
+  .wl-dot.fragile{background:var(--bad)}
+  /* Hollow for the two states where it is not running at all, so they differ
+     from "healthy" in shape as well as colour. */
+  .wl-dot.pending{background:transparent;box-shadow:inset 0 0 0 2px var(--accent)}
+  .wl-dot.off{background:transparent;box-shadow:inset 0 0 0 2px var(--faint)}
+  .wl-main{min-width:0}
+  .wl-name{display:block;font-size:14.5px;font-weight:600;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .wl-row.off .wl-name{color:var(--dim);font-weight:500}
+  .wl-desc{display:block;margin-top:3px;font-size:12.5px;color:var(--dim);overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  /* An absent description reads as absent. A generated sentence in the same
+     voice as a written one is how a library ends up looking documented. */
+  .wl-desc.none{color:var(--faint);font-style:italic}
+  .wl-cell{min-width:0;font-size:12.5px;color:var(--dim)}
+  .wl-cell b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .wl-cell small{display:block;margin-top:2px;font-size:11.5px;color:var(--faint)}
+  .wl-cell.end{text-align:right}
+  .wl-cell.end b{font-weight:600}
+  .wl-cell.end b.go{color:var(--accent)} .wl-cell.end b.warn{color:var(--warn)}
+  .wl-cell.end b.bad{color:var(--bad)} .wl-cell.end b.quiet{color:var(--faint);font-weight:500}
+  @media (max-width:760px){
+    .wl-row{grid-template-columns:10px minmax(0,1fr) auto;padding:14px 16px}
+    .wl-cell.site{display:none}
+    #wf-filter{width:100%}
+  }
+
   /* ------------------------------------------------- one workflow ----- */
   /*
-   * A workflow's own page, drawn as the pipeline it is: a rule down the left, a
-   * numbered node per step, the boxes hanging off it. Read top to bottom here,
-   * unlike the recorder's panel — this is the order replay runs them in, and a
-   * page you arrive at cold should read forwards.
+   * Read top to bottom: what it is, whether it holds up, the few facts that
+   * decide whether to call it, then the script. The script is the one place
+   * colour carries weight, and only on a step that is not fine: a step that
+   * matches on what it was recorded with has nothing to say.
    */
-  .back{all:unset;cursor:pointer;color:var(--faint);font-size:12.5px;margin-bottom:12px;
+  .wd{max-width:800px}
+  .back{all:unset;cursor:pointer;color:var(--faint);font-size:12.5px;margin-bottom:18px;
     display:inline-flex;align-items:center;gap:6px}
   .back:hover{color:var(--ink)}
-  .steps{list-style:none;margin:16px 0 0;padding:0 0 0 30px;position:relative;
-    display:flex;flex-direction:column;gap:10px}
-  .steps::before{content:"";position:absolute;left:11px;top:14px;bottom:14px;width:2px;
-    background:var(--line);border-radius:2px}
-  .steps li{position:relative}
-  .step-node{position:absolute;left:-30px;top:12px;display:grid;place-items:center;
-    width:23px;height:23px;border-radius:50%;background:var(--accent);color:#fff;
-    font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums}
-  .step-box{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
-    padding:12px 15px}
-  .step-row{display:grid;grid-template-columns:66px minmax(0,1fr) auto;gap:12px;align-items:baseline;
-    padding:2px 0}
-  /* Quiet until wanted: it is the one control on this page that cannot be
-     undone, and it sits beside nineteen steps that are perfectly fine. */
-  .step-drop{opacity:0;transition:opacity .15s}
-  .step-box:hover .step-drop,.step-drop:focus-visible{opacity:1}
-
-  .delay{display:flex;align-items:center;gap:10px}
-  .delay input{width:90px;font:inherit;font-size:13px;padding:8px 10px;border-radius:9px;
+  .wd-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px 20px;flex-wrap:wrap}
+  .wd-name{flex:1 1 260px;min-width:0;margin:0;font-family:var(--serif);font-size:31px;
+    font-weight:600;line-height:1.15;letter-spacing:-.012em;overflow-wrap:anywhere}
+  .wd-actions{position:relative;display:flex;align-items:center;gap:8px;padding-top:3px}
+  .btn.lg{padding:8px 16px;font-size:13px}
+  .btn.icon{padding:8px 11px;font-size:15px;line-height:1;letter-spacing:.1em}
+  .wd-state{display:flex;align-items:baseline;gap:9px;margin:12px 0 0;font-size:13.5px;color:var(--dim)}
+  .wd-state .wl-dot{transform:translateY(-1px)}
+  .wd-state b{color:var(--ink);font-weight:600;margin-right:7px}
+  .wd-runs{display:flex;gap:8px;align-items:center;margin:7px 0 0;font-size:12.5px;color:var(--faint)}
+  .wd-lede{margin:18px 0 0;max-width:64ch;font-size:15px;line-height:1.65}
+  .wd-lede.none{color:var(--faint)}
+  .linkbtn{all:unset;cursor:pointer;color:var(--faint);font-size:12.5px;
+    text-decoration:underline;text-underline-offset:3px}
+  .linkbtn:hover{color:var(--ink)}
+  .linkbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .wd-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:20px 32px;
+    margin:28px 0 0;padding:20px 0;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
+  .wd-facts dt{margin:0 0 5px;font-size:12px;color:var(--faint)}
+  .wd-facts dd{margin:0;font-size:13.5px;overflow-wrap:anywhere}
+  .wd-facts code{font-family:var(--mono);font-size:12.5px;padding:2px 6px;border-radius:6px;background:var(--sunk)}
+  .delay{display:flex;align-items:center;gap:8px}
+  .delay input{width:62px;font:inherit;font-size:13px;padding:5px 8px;border-radius:8px;
     border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
   .delay input:focus{outline:2px solid var(--accent);outline-offset:-1px}
-  .delay span{color:var(--faint);font-size:13px}
-  .step-k{font-size:9.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
-    color:var(--faint)}
-  .step-v{font-size:13px;overflow-wrap:anywhere}
-  .step-val{margin:9px 0 0;padding:8px 10px;border-radius:8px;background:var(--sunk);
-    font-family:var(--mono);font-size:11.5px;line-height:1.55;color:var(--ok);
+  .wd-steps-head{display:flex;align-items:baseline;gap:8px;margin:32px 0 8px;font-size:15px;font-weight:600}
+  .wd-steps-head span{font-weight:400;font-size:13px;color:var(--faint)}
+
+  .steps{list-style:none;margin:0;padding:0;position:relative}
+  .steps::before{content:"";position:absolute;left:10px;top:22px;bottom:22px;width:2px;
+    background:var(--line-2);border-radius:2px}
+  .steps li{position:relative;padding:9px 0 9px 40px}
+  .st-node{position:absolute;left:0;top:10px;width:22px;height:22px;border-radius:50%;
+    display:grid;place-items:center;background:var(--page);box-shadow:inset 0 0 0 1.5px var(--line);
+    font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--faint)}
+  .steps li.warn .st-node{background:var(--warn);box-shadow:none;color:#1A1206;font-weight:700}
+  .steps li.bad .st-node{background:var(--bad);box-shadow:none;color:#fff;font-weight:700}
+  .st-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-height:24px}
+  .st-verb{flex:none;font-size:13.5px;font-weight:600}
+  .st-target{flex:1 1 12ch;min-width:0;font-size:13.5px;color:var(--dim);overflow-wrap:anywhere}
+  .st-target i{font-style:normal;color:var(--faint)}
+  .st-note{margin:3px 0 0;font-size:12px;color:var(--dim);line-height:1.5;max-width:64ch}
+  /* Quiet until wanted: it is the one control on this page that cannot be
+     undone, and it sits beside steps that are perfectly fine. Always there for
+     keyboard focus and for a screen that cannot hover. */
+  .btn.step-drop{margin-left:auto;opacity:0;transition:opacity .15s;flex:none;padding:2px 8px;
+    font-size:12px;font-weight:500;border-color:transparent;background:transparent}
+  .steps li:hover .btn.step-drop,.steps li:focus-within .btn.step-drop,.btn.step-drop:focus-visible{opacity:1}
+  @media (hover:none){ .btn.step-drop{opacity:1} }
+  .step-val{margin:7px 0 0;padding:8px 11px;border-radius:8px;background:var(--sunk);
+    font-family:var(--mono);font-size:12px;line-height:1.55;color:var(--ink);
     white-space:pre-wrap;overflow-wrap:anywhere;max-height:8em;overflow:auto}
-  .step-val.dyn{color:var(--warn)}
+  .step-val.dyn{font-family:var(--sans);font-size:12.5px;color:var(--dim)}
+  .step-val.dyn code{font-family:var(--mono);font-size:12px;color:var(--warn)}
   .step-val.none{color:var(--faint);font-family:var(--sans);font-style:italic}
-  .step-health{margin-top:8px;font-size:11.5px;color:var(--faint)}
-  .step-health.warn{color:var(--warn)} .step-health.bad{color:var(--bad)}
-  .step-edit{margin-top:10px;display:flex;flex-direction:column;gap:8px}
-  .seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;
-    align-self:flex-start}
+  .step-sample{margin:5px 0 0;font-size:12px;color:var(--faint)}
+  .st-edit-link{margin-top:6px;display:inline-block}
+  .step-edit{margin-top:10px;display:flex;flex-direction:column;gap:10px}
+  .step-edit .field label{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:500;
+    color:var(--dim);margin-bottom:5px}
+  .seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;align-self:flex-start}
   .seg button{all:unset;cursor:pointer;padding:6px 13px;font-size:12px;color:var(--dim)}
   .seg button:hover{background:var(--sunk)}
+  .seg button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   .seg button[aria-pressed="true"]{background:var(--ink);color:var(--page);font-weight:600}
 
   /* ---------------------------------------------------------- bits ---- */
@@ -673,14 +765,20 @@ export const dashboardHtml = (version: string) => `<!doctype html>
 
       <div role="tabpanel" id="panel-workflows" aria-labelledby="tab-workflows" hidden>
         <!-- Static on purpose: #workflows is redrawn on every state push, and a
-             checkbox or a file picker rebuilt under the pointer loses the click. -->
-        <div class="sec-head" id="wf-tools">
-          <button class="btn" id="wf-export">Export all</button>
-          <label style="font-size:12px;color:var(--faint);display:flex;align-items:center;gap:6px">
-            <input type="checkbox" id="wf-export-values">
-            Include the text typed while recording (may contain secrets)
-          </label>
-          <button class="btn more" id="wf-import">Import&hellip;</button>
+             menu, a checkbox or a file picker rebuilt under the pointer loses the click. -->
+        <div class="wl-bar" id="wf-tools">
+          <input type="search" id="wf-filter" placeholder="Filter" aria-label="Filter workflows" hidden>
+          <span class="grow"></span>
+          <div class="menu-wrap">
+            <button class="btn" id="wf-more" aria-haspopup="true" aria-expanded="false">Export or import</button>
+            <div class="menu" id="wf-menu" hidden>
+              <button id="wf-export">Export all</button>
+              <label><input type="checkbox" id="wf-export-values">Include typed text</label>
+              <div class="sub">Passwords and keys typed while recording go into the file.</div>
+              <hr>
+              <button id="wf-import">Import from file&hellip;</button>
+            </div>
+          </div>
           <input type="file" id="wf-import-file" accept=".json,application/json" hidden>
         </div>
         <div id="workflows"></div>
@@ -884,12 +982,12 @@ const tell = (title, body) => ask({ title, body, confirm: 'OK', quiet: true })
 const TABS = ['overview', 'workflows', 'runs', 'assets', 'projects', 'connect', 'workflow']
 const TITLES = {
   overview: ['Overview', 'A little of everything, so the first screen answers the question'],
-  workflows: ['Workflows', 'What this project can do, and whether it still can'],
+  workflows: ['Workflows', ''],
   runs: ['Runs', 'What has run, and how it went'],
   assets: ['Assets', 'What the workflows produced'],
   projects: ['Projects', 'Separate bodies of work. Workflows, runs and assets belong to exactly one'],
   connect: ['Connect', 'Point an agent at this project — the config, and the token in it'],
-  workflow: ['Workflow', 'Every step, in the order replay runs them'],
+  workflow: ['Workflows', ''],
 }
 
 /* Held outside render(), which runs on every state frame and every 25s
@@ -930,7 +1028,7 @@ function applyTab() {
     tab.setAttribute('aria-selected', on ? 'true' : 'false')
     tab.tabIndex = on ? 0 : -1
   }
-  $('page-title').textContent = currentTab === 'workflow' && openWorkflow ? openWorkflow : TITLES[currentTab][0]
+  $('page-title').textContent = TITLES[currentTab][0]
   $('page-sub').textContent = TITLES[currentTab][1]
   if (currentTab === 'workflow' && latest) renderWorkflowPage()
 }
@@ -1074,31 +1172,98 @@ function toneFor(w) {
   return state === 'unknown' ? '' : state
 }
 
-function workflowCard(w) {
-  const health = w.health || { state: 'unknown', summary: '', degraded: [] }
-
-  // At most one note per card. Two stacked explanations is a paragraph.
-  let note = ''
-  if (w.status === 'draft') note = '<div class="note info">Recorded and written up. Nothing runs until you activate it.</div>'
-  else if (w.status === 'disabled') note = '<div class="note info">Turned off. It keeps its steps and its history, and no agent can see it.</div>'
-  else if (health.state === 'fragile' || health.state === 'degraded') {
-    const worst = (health.degraded || [])[0]
-    note = '<div class="note ' + (health.state === 'fragile' ? 'bad' : 'warn') + '">' +
-      esc(health.summary) + (worst ? '<br>' + esc(worst.note) + ' — repoint that step from the Atelier popup.' : '') + '</div>'
+/* Repaint a region only when what would be drawn has changed. The live stream
+   redraws these regions on every frame and every 25 seconds, and rebuilding a
+   region that looks the same swallows a click in flight, closes an open menu and
+   throws away text somebody is halfway through typing. Focus on a row is put
+   back when a real change does repaint. */
+function paint(el, html) {
+  if (el._painted === html) return
+  el._painted = html
+  const had = document.activeElement && el.contains(document.activeElement)
+    ? document.activeElement.getAttribute('data-open') : null
+  el.innerHTML = html
+  if (had) {
+    const again = el.querySelector('[data-open="' + had.replace(/"/g, '') + '"]')
+    if (again) again.focus()
   }
+}
 
-  return '<article class="wf ' + toneFor(w) + '"><div class="wf-top">' +
-    '<button class="wf-name" data-open="' + esc(w.name) + '">' + esc(w.name) + '</button>' +
-    '<span class="tag">' + esc(w.produces) + '</span>' + stateTagFor(w) +
-    '<span class="wf-actions">' +
-    '<button class="btn" data-open="' + esc(w.name) + '">Open</button>' +
-    '</span></div>' +
+const hostOf = (origin) => { try { return new URL(origin).host } catch (e) { return origin } }
+
+/* Which group a workflow sits in, and what its right-hand cell says. Only an
+   exception speaks: a healthy workflow has nothing to tell you. */
+function wlGroup(w) {
+  if (w.status === 'disabled') return 'off'
+  if (w.status === 'draft') return 'needs'
+  const st = w.health && w.health.state
+  return st === 'fragile' || st === 'degraded' ? 'needs' : 'active'
+}
+
+function wlState(w) {
+  const st = (w.health && w.health.state) || 'unknown'
+  if (w.status === 'draft') return { tone: 'go', label: 'Review' }
+  if (w.status === 'disabled') return { tone: 'quiet', label: 'Off' }
+  if (st === 'fragile') return { tone: 'bad', label: 'Fragile' }
+  if (st === 'degraded') return { tone: 'warn', label: 'Degrading' }
+  return null
+}
+
+function wlRunLine(runs) {
+  if (!runs || !runs.total) return { head: 'Never run', tail: '' }
+  const head = runs.failed === 0 ? 'Runs fine' : runs.failed + ' of ' + runs.total + ' failed'
+  return { head: head, tail: 'ran ' + ago(runs.lastAt) }
+}
+
+function wlRow(w) {
+  const dot = toneFor(w) || (((w.health && w.health.state) === 'ok') ? 'ok' : '')
+  const state = wlState(w)
+  const run = wlRunLine(w.runs)
+  const origins = w.origins || []
+  const site = origins.length ? hostOf(origins[0]) + (origins.length > 1 ? ' +' + (origins.length - 1) : '') : ''
+  return '<div class="wl-row ' + (w.status === 'disabled' ? 'off' : '') + '" role="link" tabindex="0" data-open="' +
+    esc(w.name) + '">' +
+    '<span class="wl-dot ' + dot + '" aria-hidden="true"></span>' +
+    '<div class="wl-main"><span class="wl-name">' + esc(w.name) + '</span>' +
     (w.description
-      ? '<p class="wf-desc">' + esc(w.description) + '</p>'
-      : '<p class="wf-desc none">' + esc(summarise(w)) + ' \u00B7 not described yet</p>') +
-    '<div class="wf-meta"><span>' + plural(w.steps, 'step') + '</span>' +
-    '<span>' + esc((w.origins || []).join(', ')) + '</span>' + runStrip(w.runs) + '</div>' +
-    note + '</article>'
+      ? '<span class="wl-desc">' + esc(w.description) + '</span>'
+      : '<span class="wl-desc none">Not described yet. ' + esc(summarise(w)) + '</span>') +
+    '</div>' +
+    '<div class="wl-cell site"><b>' + esc(site) + '</b><small>' + plural(w.steps, 'step') +
+    (w.produces && w.produces !== 'none' ? ', ' + esc(w.produces) : '') + '</small></div>' +
+    '<div class="wl-cell end">' +
+    (state
+      ? '<b class="' + state.tone + '">' + state.label + '</b><small>' + (run.tail || run.head.toLowerCase()) + '</small>'
+      : '<b class="quiet">' + run.head + '</b><small>' + run.tail + '</small>') +
+    '</div></div>'
+}
+
+let wfFilter = ''
+
+function renderWorkflowList(wfs) {
+  const host = $('workflows')
+  const filter = $('wf-filter')
+  filter.hidden = wfs.length <= 6
+  if (filter.hidden) wfFilter = ''
+
+  if (!wfs.length) {
+    return paint(host, '<div class="empty"><b>Nothing recorded yet</b>' +
+      'Open the site you want to automate, click the Atelier icon, and choose Record.</div>')
+  }
+  const q = wfFilter.trim().toLowerCase()
+  const shown = q
+    ? wfs.filter(w => (w.name + ' ' + (w.description || '')).toLowerCase().indexOf(q) >= 0)
+    : wfs
+  if (!shown.length) return paint(host, '<div class="empty"><b>No workflow matches</b></div>')
+
+  const groups = [['needs', 'Needs you'], ['active', 'Active'], ['off', 'Off']]
+    .map(g => ({ title: g[1], rows: shown.filter(w => wlGroup(w) === g[0]) }))
+    .filter(g => g.rows.length)
+  // A heading over the only group is just a label for the page.
+  paint(host, groups.map(g =>
+    '<section class="wl-group">' +
+    (groups.length > 1 ? '<h3 class="wl-head">' + g.title + '<span>' + g.rows.length + '</span></h3>' : '') +
+    '<div class="wl">' + g.rows.map(wlRow).join('') + '</div></section>').join(''))
 }
 
 /*
@@ -1185,25 +1350,48 @@ function actionWords(step) {
 let editingStep = null
 /** Whether the description on the open workflow page is being edited. */
 let editingDesc = false
+/** Whether the page's overflow menu is open. Held here because the page is
+ *  redrawn underneath it. */
+let menuOpen = false
+
+/* A step as the sentence it is: what it does, then what it does it to. */
+const STEP_VERBS = {
+  navigate: 'Open', click: 'Click', type: 'Type into', select: 'Choose in', check: 'Tick',
+  uncheck: 'Untick', upload: 'Upload to', key: 'Press', scroll: 'Scroll to', wait: 'Wait for',
+  capture: 'Capture', manual: 'Hand over'
+}
+
+function stepSentence(step) {
+  let verb = STEP_VERBS[step.kind] || step.kind
+  let target = step.target || (step.kind === 'navigate' ? 'the page' : '')
+  let tail = ''
+  if (step.kind === 'type' && step.valueMode === 'static' && step.sampleValue === '') verb = 'Clear'
+  if (step.kind === 'wait') {
+    verb = step.note && step.note.indexOf('to go') > 0 ? 'Wait until it goes away:' : 'Wait until it appears:'
+  }
+  if (step.kind === 'capture') {
+    const as = step.capture && step.capture.as
+    const from = step.capture && step.capture.from
+    tail = from === 'placeholder' ? 'its placeholder' : as === 'text' ? 'its text' : 'image or file'
+  }
+  return '<span class="st-verb">' + esc(verb) + '</span>' +
+    '<span class="st-target">' + esc(target) + (tail ? ' <i>(' + tail + ')</i>' : '') + '</span>'
+}
 
 function renderWorkflowPage() {
   const host = $('workflow-one')
   const w = (latest.workflows || []).filter(x => x.name === openWorkflow)[0]
   if (!w) {
-    host.innerHTML = '<div class="empty"><b>No workflow called ' + esc(openWorkflow || '') + '</b>' +
-      'It may belong to another project, or it may have been deleted.</div>'
-    return
+    return paint(host, '<div class="empty"><b>No workflow called ' + esc(openWorkflow || '') + '</b>' +
+      'It may belong to another project, or it may have been deleted.</div>')
   }
 
   const health = w.health || { steps: [], summary: '', state: 'unknown' }
   const byStep = {}
   for (const s of health.steps || []) byStep[s.stepId] = s
+  const list = w.stepList || []
 
-  const inputs = (w.inputs || []).length
-    ? (w.inputs || []).map(i => '<code>' + esc(i.name) + '</code>').join(' ')
-    : '<span style="color:var(--faint)">nothing — it types only what it was recorded with</span>'
-
-  const steps = (w.stepList || []).map((step, i) => {
+  const steps = list.map((step, i) => {
     const h = byStep[step.id]
     const tone = h && (h.state === 'fragile' ? 'bad' : h.state === 'degraded' ? 'warn' : '')
     let value = ''
@@ -1213,88 +1401,98 @@ function renderWorkflowPage() {
     // Offered only while there is more than one: a workflow with no steps is
     // not a workflow, and a control that always refuses teaches people to stop
     // reading controls.
-    const drop = (w.stepList || []).length > 1
+    const drop = list.length > 1
       ? '<button class="btn danger step-drop" data-drop-step="' + esc(step.id) + '" ' +
         'data-drop-name="' + esc(w.name) + '" data-drop-what="' + esc(actionWords(step)) +
-        (step.target ? ' \u2014 ' + esc(step.target) : '') + '">Remove</button>'
+        (step.target ? ' - ' + esc(step.target) : '') + '" aria-label="Remove step ' + (i + 1) + '">Remove</button>'
       : ''
-    return '<li><span class="step-node">' + (i + 1) + '</span><div class="step-box">' +
-      '<div class="step-row"><span class="step-k">Target</span>' +
-      '<span class="step-v">' + esc(step.target || (step.kind === 'navigate' ? 'the page' : '—')) + '</span>' +
-      drop + '</div>' +
-      '<div class="step-row"><span class="step-k">Action</span>' +
-      '<span class="step-v">' + esc(actionWords(step)) + '</span></div>' +
-      value +
-      (h ? '<div class="step-health ' + tone + '">' + esc(h.detail) + '</div>' : '') +
-      '</div></li>'
+    // Said only when there is something to say. A step that matches on what it
+    // was recorded with is the normal case and does not announce itself.
+    const note = tone
+      ? '<p class="st-note ' + tone + '">' + esc(h.detail) + ' Repoint it from the Atelier popup.</p>'
+      : ''
+    return '<li class="' + tone + '"><span class="st-node">' + (i + 1) + '</span>' +
+      '<div class="st-line">' + stepSentence(step) + drop + '</div>' + value + note + '</li>'
   }).join('')
 
-  const actions =
-    (w.status === 'draft' ? '<button class="btn primary" data-activate="' + esc(w.name) + '">Activate</button>' : '') +
-    (w.status !== 'disabled' ? '<button class="btn" data-test="' + esc(w.name) + '">Test run</button>' : '') +
-    (w.status === 'active' ? '<button class="btn" data-status="disabled" data-name="' + esc(w.name) + '">Disable</button>' : '') +
-    (w.status === 'disabled' ? '<button class="btn primary" data-status="active" data-name="' + esc(w.name) + '">Enable</button>' : '') +
-    '<button class="btn danger" data-delete="' + esc(w.name) + '">Delete</button>'
+  // What the page says about its own state, in one line.
+  const st = health.state
+  let dot = '', lead = '', rest = ''
+  if (w.status === 'draft') { dot = 'pending'; lead = 'Draft'; rest = 'Not available to agents until you activate it.' }
+  else if (w.status === 'disabled') { dot = 'off'; lead = 'Off'; rest = 'Hidden from agents and will not run.' }
+  else if (st === 'fragile') { dot = 'fragile'; lead = 'Fragile'; rest = health.summary }
+  else if (st === 'degraded') { dot = 'degraded'; lead = 'Degrading'; rest = health.summary }
+  else if (st === 'ok') { dot = 'ok'; lead = 'Healthy' }
+  else { lead = 'Not run yet' }
 
-  host.innerHTML =
-    '<button class="back" data-goto="workflows">&larr; All workflows</button>' +
-    '<article class="wf ' + toneFor(w) + '"><div class="wf-top">' +
-    '<span class="wf-name" style="cursor:default">' + esc(w.name) + '</span>' +
-    '<span class="tag">' + esc(w.produces) + '</span>' + stateTagFor(w) +
-    '<span class="wf-actions">' + actions + '</span></div>' +
-    '<div class="wf-meta"><span>' + plural(w.steps, 'step') + '</span>' +
-    '<span>' + esc((w.origins || []).join(', ')) + '</span>' + runStrip(w.runs) + '</div>' +
-    (health.summary ? '<div class="note info">' + esc(health.summary) + '</div>' : '') +
-    '</article>' +
-    // First, because it is the only thing on this page that says what the
-    // workflow is *for*. Everything below says what it does.
-    '<div class="card pad" style="margin-bottom:14px">' +
-    '<div class="sec-head"><h2>What it is for</h2></div>' +
-    (editingDesc
-      ? '<div class="field"><textarea id="wf-desc" placeholder="Generates one illustration from a full prompt">' +
-        esc(w.description) + '</textarea></div>' +
-        '<p class="hint">Your agent reads this to decide whether to call it, so say what it is good ' +
-        'for rather than what the steps do.</p>' +
-        '<div class="actions" style="display:flex;gap:8px;margin-top:12px">' +
-        '<button class="btn primary" data-save-desc="' + esc(w.name) + '">Save</button>' +
-        '<button class="btn" data-cancel-desc="1">Cancel</button></div>'
-      : (w.description
-          ? '<p class="wf-desc" style="margin:0">' + esc(w.description) + '</p>'
-          : '<p class="wf-desc none" style="margin:0">Nobody has said what this is for. Your agent ' +
-            'sees only the steps, so it has to guess whether to reach for it.</p>') +
-        '<button class="btn" style="margin-top:12px" data-edit-desc="1">' +
-        (w.description ? 'Change it' : 'Say what it is for') + '</button>') +
-    '</div>' +
-    '<div class="card pad" style="margin-bottom:14px"><div class="sec-head"><h2>The agent passes</h2></div>' +
-    inputs + '</div>' +
-    // Beside the signature rather than buried with the steps: it is a property
-    // of how the whole workflow runs, not of any one step in it.
-    '<div class="card pad" style="margin-bottom:14px">' +
-    '<div class="sec-head"><h2>Pause between steps</h2></div>' +
-    '<div class="delay"><input id="wf-delay" type="number" min="1" step="0.5" value="' +
-    ((w.stepDelayMs || 1000) / 1000) + '"><span>seconds</span>' +
-    '<button class="btn" data-save-delay="' + esc(w.name) + '">Save</button></div>' +
-    '<p class="hint">Not for finding things \u2014 replay already retries a selector until the ' +
-    'step gives up. This is for the page being ready afterwards: a re-render, a handler on the ' +
-    'next tick, an animation finishing before a click lands where it looks like it will. One ' +
-    'second is the minimum as well as the default.</p></div>' +
-    '<div class="sec-head"><h2>Steps</h2></div>' +
+  const primary =
+    (w.status === 'draft' ? '<button class="btn primary lg" data-activate="' + esc(w.name) + '">Activate</button>' : '') +
+    (w.status === 'disabled' ? '<button class="btn primary lg" data-status="active" data-name="' + esc(w.name) + '">Enable</button>' : '') +
+    (w.status !== 'disabled'
+      ? '<button class="btn lg' + (w.status === 'active' ? ' primary' : '') + '" data-test="' + esc(w.name) + '">Test run</button>'
+      : '')
+  const menu = menuOpen
+    ? '<div class="menu" role="menu">' +
+      (w.status === 'active' ? '<button role="menuitem" data-status="disabled" data-name="' + esc(w.name) + '">Disable</button>' : '') +
+      '<button role="menuitem" class="danger" data-delete="' + esc(w.name) + '">Delete workflow</button></div>'
+    : ''
+
+  const passes = (w.inputs || []).length
+    ? (w.inputs || []).map(i => '<code>' + esc(i.name) + '</code>').join(' ')
+    : '<span style="color:var(--faint)">Nothing</span>'
+
+  const lede = editingDesc
+    ? '<div class="field" style="margin-top:18px"><textarea id="wf-desc" placeholder="Generates one illustration from a full prompt">' +
+      esc(w.description) + '</textarea></div>' +
+      '<p class="hint">Your agent reads this to decide when to use it.</p>' +
+      '<div class="actions" style="display:flex;gap:8px;margin-top:10px">' +
+      '<button class="btn primary" data-save-desc="' + esc(w.name) + '">Save</button>' +
+      '<button class="btn" data-cancel-desc="1">Cancel</button></div>'
+    : (w.description
+        ? '<p class="wd-lede wf-desc">' + esc(w.description) + '</p>'
+        : '<p class="wd-lede wf-desc none">Not described yet. ' + esc(summarise(w)) + '</p>') +
+      '<button class="linkbtn" style="margin-top:8px" data-edit-desc="1">' +
+      (w.description ? 'Edit description' : 'Say what it is for') + '</button>'
+
+  paint(host,
+    '<div class="wd">' +
+    '<button class="back" data-goto="workflows">&larr; Workflows</button>' +
+    '<div class="wd-top"><h2 class="wd-name">' + esc(w.name) + '</h2>' +
+    '<div class="wd-actions">' + primary +
+    '<button class="btn lg icon" data-menu="1" aria-haspopup="menu" aria-expanded="' + menuOpen +
+    '" aria-label="More actions">&middot;&middot;&middot;</button>' + menu + '</div></div>' +
+    '<p class="wd-state">' + (dot ? '<span class="wl-dot ' + dot + '"></span>' : '') +
+    '<span><b>' + lead + '</b>' + (rest ? ' ' + esc(rest) : '') + '</span></p>' +
+    (w.runs && w.runs.total
+      ? '<p class="wd-runs">' + runStrip(w.runs) + '</p>'
+      : '') +
+    lede +
+    '<dl class="wd-facts">' +
+    '<div><dt>Runs on</dt><dd>' + esc((w.origins || []).join(', ')) + '</dd></div>' +
+    '<div><dt>The agent passes</dt><dd>' + passes + '</dd></div>' +
+    '<div><dt>Produces</dt><dd>' + esc(w.produces === 'none' ? 'Nothing' : w.produces) + '</dd></div>' +
+    // A property of how the whole workflow runs, not of any one step in it.
+    '<div><dt>Pause between steps</dt><dd><span class="delay"><input id="wf-delay" type="number" min="1" step="0.5" value="' +
+    ((w.stepDelayMs || 1000) / 1000) + '" aria-label="Seconds to pause between steps"><span>s</span>' +
+    '<button class="btn" data-save-delay="' + esc(w.name) + '">Save</button></span></dd></div>' +
+    '</dl>' +
+    '<h3 class="wd-steps-head">Steps <span>' + list.length + '</span></h3>' +
     (steps ? '<ol class="steps">' + steps + '</ol>' : '<div class="empty">This workflow has no steps.</div>') +
-    '<p class="hint">A step\\'s action is what the person recording performed, so it is not' +
-    ' editable — its value is, and a step that should not be here can be removed. To change' +
-    ' where a step looks, repoint it from the Atelier popup.</p>'
+    '</div>')
 }
 
 function stepValue(step) {
+  const edit = '<button class="linkbtn st-edit-link" data-edit="' + esc(step.id) + '">Edit value</button>'
   if (step.valueMode === 'dynamic') {
-    return '<div class="step-val dyn">{{' + esc(step.inputName || '') + '}} — the agent supplies it.' +
-      ' A test run types: ' + esc(step.sampleValue || '(nothing)') + '</div>' +
-      '<button class="btn" style="margin-top:9px" data-edit="' + esc(step.id) + '">Change this value</button>'
+    return '<div class="step-val dyn"><code>{{' + esc(step.inputName || '') + '}}</code> is filled in by the agent</div>' +
+      '<p class="step-sample">A test run types: ' + esc(step.sampleValue || '(nothing)') + '</p>' + edit
   }
-  const body = step.sampleValue === ''
-    ? '<div class="step-val none">empties the field</div>'
+  const body = step.sampleValue === undefined || step.sampleValue === null
+    ? '<div class="step-val none">No value yet</div>'
+    : step.sampleValue === ''
+    ? '<div class="step-val none">Empties the field</div>'
     : '<div class="step-val">' + esc(step.sampleValue || '') + '</div>'
-  return body + '<button class="btn" style="margin-top:9px" data-edit="' + esc(step.id) + '">Change this value</button>'
+  return body + edit
 }
 
 /* Held between renders, because the live stream redraws this page underneath
@@ -1314,7 +1512,7 @@ function stepEditor(w, step) {
     (mode === 'dynamic'
       ? '<div class="field"><label for="iv">The agent passes it as</label>' +
         '<input id="iv" value="' + esc(step.inputName || '') + '"></div>'
-      : '<p class="hint">Replayed exactly. The agent never sees this text and it is not one of the workflow\\'s inputs.</p>') +
+      : '<p class="hint">Never shown to the agent, and not one of the inputs.</p>') +
     '<div class="actions" style="display:flex;gap:8px">' +
     '<button class="btn primary" data-save-step="' + esc(step.id) + '" data-wf="' + esc(w.name) + '">Save</button>' +
     '<button class="btn" data-cancel-step="1">Cancel</button></div></div>'
@@ -1416,10 +1614,7 @@ function render(d) {
     : '<div style="color:var(--faint);font-size:13px">Nothing produced yet.</div>'
 
   /* -- workflows -------------------------------------------------------- */
-  $('workflows').innerHTML = wfs.length
-    ? wfs.map(workflowCard).join('')
-    : '<div class="empty"><b>Nothing recorded yet</b>' +
-      'Open the site you want to automate, click the Atelier icon, and hit Record a workflow.</div>'
+  renderWorkflowList(wfs)
 
   /* -- runs -------------------------------------------------------------- */
   $('active-sec').hidden = !active.length
@@ -1853,15 +2048,53 @@ async function importWorkflows(file) {
   } catch (err) { tell('Could not import', err.message) }
 }
 
-$('wf-export').addEventListener('click', exportWorkflows)
-$('wf-import').addEventListener('click', () => $('wf-import-file').click())
+function closeExportMenu() {
+  $('wf-menu').hidden = true
+  $('wf-more').setAttribute('aria-expanded', 'false')
+}
+$('wf-more').addEventListener('click', () => {
+  const open = $('wf-menu').hidden
+  $('wf-menu').hidden = !open
+  $('wf-more').setAttribute('aria-expanded', String(open))
+})
+$('wf-filter').addEventListener('input', (e) => {
+  wfFilter = e.target.value
+  if (latest) renderWorkflowList(latest.workflows)
+})
+$('wf-export').addEventListener('click', () => { closeExportMenu(); exportWorkflows() })
+$('wf-import').addEventListener('click', () => { closeExportMenu(); $('wf-import-file').click() })
 $('wf-import-file').addEventListener('change', (e) => {
   const file = e.target.files[0]
   e.target.value = ''
   if (file) importWorkflows(file)
 })
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeExportMenu()
+    if (menuOpen) { menuOpen = false; renderWorkflowPage() }
+  }
+  // A row is a link in everything but the element it is drawn with.
+  const row = e.target.closest && e.target.closest('.wl-row')
+  if (row && e.target === row && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault()
+    goWorkflow(row.dataset.open)
+  }
+})
+
 document.addEventListener('click', async (e) => {
+  // The two menus close on any click that lands outside them.
+  if (!e.target.closest('.menu-wrap')) closeExportMenu()
+  if (menuOpen && !e.target.closest('.wd-actions')) { menuOpen = false; renderWorkflowPage() }
+  const toggle = e.target.closest('[data-menu]')
+  if (toggle) { menuOpen = !menuOpen; return renderWorkflowPage() }
+  // Choosing something from the page menu closes it first, so the redraw that
+  // follows the change does not bring it back.
+  if (e.target.closest('.wd-actions .menu [data-status], .wd-actions .menu [data-delete]')) {
+    menuOpen = false
+    renderWorkflowPage()
+  }
+
   const open = e.target.closest('[data-open]')
   if (open) return goWorkflow(open.dataset.open)
 

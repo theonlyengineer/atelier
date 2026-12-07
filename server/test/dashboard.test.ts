@@ -945,13 +945,13 @@ test('a workflow has a page of its own, reachable by name from anywhere', skip, 
 
   const rows = (await page.evaluate(
     `[...document.querySelectorAll('#workflow-one .steps li')].map(li =>
-      [...li.querySelectorAll('.step-row')].map(r => r.querySelector('.step-v').textContent))`,
+      [li.querySelector('.st-verb').textContent, li.querySelector('.st-target').textContent])`,
   )) as string[][]
   // Read top to bottom here, unlike the recorder's panel: this is the order
   // replay runs them in, and a page you arrive at cold should read forwards.
   assert.deepEqual(rows, [
-    ['Describe the image', 'Type text into it'],
-    ['Generate', 'Click it'],
+    ['Type into', 'Describe the image'],
+    ['Click', 'Generate'],
   ])
 
   // What the agent has to pass, which is the question anyone opening this page
@@ -1086,7 +1086,7 @@ test('an undescribed workflow says so, and can be described from its page', skip
   const before = (await page.evaluate(
     `document.querySelector('#workflow-one .wf-desc').textContent`,
   )) as string
-  assert.match(before, /nobody has said what this is for/i)
+  assert.match(before, /not described yet/i)
 
   await page.click('#workflow-one [data-edit-desc]')
   await page.waitForSelector('#wf-desc', { timeout: 4000 })
@@ -1119,8 +1119,8 @@ test('the listing says which workflows nobody has explained', skip, async () => 
   // the point being that an absent description reads as absent rather than as
   // a sentence somebody wrote.
   const undescribed = await page.evaluate(
-    `[...document.querySelectorAll('#workflows .wf')].some(el =>
-       el.querySelector('.wf-desc.none') && el.innerText.includes('not described yet'))`,
+    `[...document.querySelectorAll('#workflows .wl-row')].some(el =>
+       el.querySelector('.wl-desc.none') && /not described yet/i.test(el.innerText))`,
   )
   assert.equal(undescribed, true)
   await page.close()
@@ -1129,8 +1129,12 @@ test('the listing says which workflows nobody has explained', skip, async () => 
 test('a workflow can be turned off without being lost, and back on', skip, async () => {
   const page = await open()
   await page.evaluate(`location.hash = '#workflow/has-a-page'`)
-  await page.waitForSelector('#workflow-one [data-status="disabled"]', { timeout: 8000 })
-  await page.click('#workflow-one [data-status="disabled"]')
+  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
+  // Disabling is rare, so it lives behind the overflow control.
+  assert.equal(await page.evaluate(`!!document.querySelector('#workflow-one [data-status="disabled"]')`), false)
+  await page.click('#workflow-one [data-menu]')
+  await page.waitForSelector('#workflow-one .menu [data-status="disabled"]', { timeout: 4000 })
+  await page.click('#workflow-one .menu [data-status="disabled"]')
   await page.waitForFunction(`!!document.querySelector('#workflow-one [data-status="active"]')`, {
     timeout: 8000,
   })
@@ -1139,8 +1143,9 @@ test('a workflow can be turned off without being lost, and back on', skip, async
   assert.equal(off.status, 'disabled')
   assert.equal(off.steps.length, 2, 'it keeps everything it had')
 
+  // Enabling is the page's one primary action while it is off, so it is out in the open.
   await page.click('#workflow-one [data-status="active"]')
-  await page.waitForFunction(`!!document.querySelector('#workflow-one [data-status="disabled"]')`, {
+  await page.waitForFunction(`!document.querySelector('#workflow-one [data-status="active"]')`, {
     timeout: 8000,
   })
   assert.equal(repo.getWorkflowByName('has-a-page')!.status, 'active')
@@ -1150,8 +1155,10 @@ test('a workflow can be turned off without being lost, and back on', skip, async
 test('deleting a workflow asks first, and says what disabling would do instead', skip, async () => {
   const page = await open()
   await page.evaluate(`location.hash = '#workflow/has-a-page'`)
-  await page.waitForSelector('#workflow-one [data-delete]', { timeout: 8000 })
-  await page.click('#workflow-one [data-delete]')
+  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
+  await page.click('#workflow-one [data-menu]')
+  await page.waitForSelector('#workflow-one .menu [data-delete]', { timeout: 4000 })
+  await page.click('#workflow-one .menu [data-delete]')
   await page.waitForSelector('#ask[open]', { timeout: 4000 })
   const body = (await page.evaluate(`document.querySelector('#ask-card p').textContent`)) as string
   assert.match(body, /disable it instead/i)
@@ -1637,5 +1644,187 @@ test('the card says not connected until a browser says hello, then says connecte
 
   ws.close()
   await page.waitForFunction(`/not connected/.test(document.getElementById('ext-status').textContent)`, { timeout: 8000 })
+  await page.close()
+})
+
+/* -------------------------------------- the workflow list and its page --- */
+
+/** Own fixtures, so these do not depend on what an earlier test left behind. */
+function listFixture(name: string, status: 'draft' | 'active', origin: string, decayed = false) {
+  const w = repo.saveWorkflow({
+    projectId: repo.activeProject().id,
+    name,
+    description: 'Fixture for the list tests.',
+    status,
+    origins: [origin],
+    profileId: null,
+    inputs: [],
+    produces: 'text',
+    steps: [
+      { id: 'a', kind: 'navigate', selectors: [], value: origin, timeoutMs: 5000 },
+      {
+        id: 'b', kind: 'click', target: 'Export', timeoutMs: 5000,
+        selectors: [
+          { strategy: 'testid', value: '[data-testid="x"]', score: 98 },
+          { strategy: 'xpath', value: '/html/body/button', score: 30 },
+        ],
+      },
+    ],
+  } as never)
+  repo.recordStepMatch(w.id, 'b', decayed ? 'xpath' : 'testid', decayed ? 30 : 98)
+  return w
+}
+/** Fresh for every test: earlier tests in this file delete workflows in bulk. */
+function listFixtures() {
+  for (const name of ['zz-draft', 'zz-decayed', 'zz-fine']) {
+    const old = repo.getWorkflowByName(name)
+    if (old) repo.deleteWorkflow(old.id)
+  }
+  listFixture('zz-draft', 'draft', 'https://b.test')
+  listFixture('zz-decayed', 'active', 'https://c.test', true)
+  listFixture('zz-fine', 'active', 'https://d.test')
+}
+
+
+test('the list puts what needs you first, and a draft only offers review, never Activate', skip, async () => {
+  listFixtures()
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#workflows .wl-row', { timeout: 8000 })
+
+  const groups = (await page.evaluate(
+    `[...document.querySelectorAll('#workflows .wl-group')].map(g => ({
+       head: g.querySelector('.wl-head')?.firstChild?.textContent,
+       names: [...g.querySelectorAll('.wl-name')].map(n => n.textContent)
+     }))`,
+  )) as Array<{ head: string; names: string[] }>
+  const needs = groups.find((g) => g.head === 'Needs you')
+  assert.ok(needs, 'a group for what needs attention')
+  assert.ok(needs!.names.includes('zz-draft'), 'a draft is waiting on you')
+  assert.ok(needs!.names.includes('zz-decayed'), 'so is one that is decaying')
+  assert.equal(groups[0]!.head, 'Needs you', 'and it comes first')
+
+  // Activating is a decision made after reading the steps and origins on the
+  // workflow's own page, so no row offers it.
+  assert.equal(await page.evaluate(`document.querySelectorAll('#workflows [data-activate]').length`), 0)
+  const draftSays = await page.evaluate(
+    `[...document.querySelectorAll('#workflows .wl-row')].find(r => r.dataset.open === 'zz-draft').innerText`,
+  )
+  assert.match(draftSays as string, /Review/)
+  await page.close()
+})
+
+test('a row opens its workflow by click and by keyboard', skip, async () => {
+  listFixtures()
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#workflows .wl-row[data-open="zz-fine"]', { timeout: 8000 })
+  assert.equal(
+    await page.evaluate(`document.querySelector('#workflows .wl-row').getAttribute('role')`),
+    'link',
+  )
+  await page.evaluate(`document.querySelector('#workflows .wl-row[data-open="zz-fine"]').focus()`)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(`location.hash === '#workflow/zz-fine'`, { timeout: 4000 })
+  await page.close()
+})
+
+test('a state frame that changes nothing visible does not rebuild the list or close the menu', skip, async () => {
+  listFixtures()
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#workflows .wl-row', { timeout: 8000 })
+  // Mark a row, then redraw with the same data, which is what every frame does.
+  await page.evaluate(`document.querySelector('#workflows .wl-row').dataset.mark = 'same'`)
+  await page.evaluate(`render(latest)`)
+  assert.equal(
+    await page.evaluate(`document.querySelector('#workflows .wl-row').dataset.mark`),
+    'same',
+    'an unchanged list is left alone, so a click in flight is not swallowed',
+  )
+
+  await page.evaluate(`location.hash = '#workflow/zz-fine'`)
+  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
+  await page.click('#workflow-one [data-menu]')
+  await page.waitForSelector('#workflow-one .menu', { timeout: 4000 })
+  await page.evaluate(`render(latest)`)
+  assert.equal(
+    await page.evaluate(`!!document.querySelector('#workflow-one .menu')`),
+    true,
+    'the open menu survives a frame',
+  )
+  // Half-typed text survives one too.
+  await page.evaluate(`document.getElementById('wf-delay').value = '3.5'`)
+  await page.evaluate(`render(latest)`)
+  assert.equal(await page.evaluate(`document.getElementById('wf-delay').value`), '3.5')
+  await page.close()
+})
+
+test('the page menu closes on Escape and on a click elsewhere', skip, async () => {
+  listFixtures()
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflow/zz-fine'`)
+  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
+  await page.click('#workflow-one [data-menu]')
+  await page.waitForSelector('#workflow-one .menu', { timeout: 4000 })
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(`!document.querySelector('#workflow-one .menu')`, { timeout: 4000 })
+
+  await page.click('#workflow-one [data-menu]')
+  await page.waitForSelector('#workflow-one .menu', { timeout: 4000 })
+  await page.evaluate(`document.querySelector('#workflow-one .wd-name').click()`)
+  await page.waitForFunction(`!document.querySelector('#workflow-one .menu')`, { timeout: 4000 })
+  await page.close()
+})
+
+test('a draft is activated from its own page, and only a step that is not fine says anything', skip, async () => {
+  listFixtures()
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflow/zz-draft'`)
+  await page.waitForSelector('#workflow-one [data-activate]', { timeout: 8000 })
+  assert.match(
+    await page.evaluate(`document.querySelector('#workflow-one .wd-state').innerText`) as string,
+    /Draft/,
+  )
+  // The origins it will act on are on the page it is activated from.
+  assert.match(await page.evaluate(`document.querySelector('#workflow-one .wd-facts').innerText`) as string, /https:\/\/b\.test/)
+
+  await page.evaluate(`location.hash = '#workflow/zz-decayed'`)
+  await page.waitForSelector('#workflow-one .steps li', { timeout: 8000 })
+  assert.equal(await page.evaluate(`!!document.querySelector('#workflow-one [data-activate]')`), false)
+  assert.equal(
+    await page.evaluate(`document.querySelectorAll('#workflow-one .steps li.bad, #workflow-one .steps li.warn').length`),
+    1,
+    'the one step matching on position is marked on the rail',
+  )
+  assert.match(
+    await page.evaluate(`document.querySelector('#workflow-one .st-note').innerText`) as string,
+    /Repoint it from the Atelier popup/,
+  )
+
+  await page.evaluate(`location.hash = '#workflow/zz-fine'`)
+  await page.waitForSelector('#workflow-one .steps li', { timeout: 8000 })
+  assert.equal(
+    await page.evaluate(`document.querySelectorAll('#workflow-one .st-note').length`),
+    0,
+    'a step that matches on what it was recorded with has nothing to say',
+  )
+  await page.close()
+})
+
+test('the filter appears only for a long list, and narrows it', skip, async () => {
+  listFixtures()
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#workflows .wl-row', { timeout: 8000 })
+  const count = (await page.evaluate(`latest.workflows.length`)) as number
+  assert.equal(await page.evaluate(`document.getElementById('wf-filter').hidden`), count <= 6)
+  if (count > 6) {
+    await page.type('#wf-filter', 'decayed')
+    await page.waitForFunction(`document.querySelectorAll('#workflows .wl-row').length === 1`, { timeout: 4000 })
+    await page.evaluate(`document.getElementById('wf-filter').value = ''`)
+    await page.type('#wf-filter', 'zzz-nothing-like-this')
+    await page.waitForFunction(`/No workflow matches/.test(document.getElementById('workflows').innerText)`, { timeout: 4000 })
+  }
   await page.close()
 })

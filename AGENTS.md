@@ -440,6 +440,28 @@ saved. Both `setStepValue` and `setDescription` call `renderWorkflowPage()`
 after clearing their flag, and a test asserting only the database would not have
 caught it.
 
+**A region that is redrawn on every state frame goes through `paint()`, which
+skips the write when the markup has not changed.** `#workflows` and
+`#workflow-one` are rebuilt on every frame and every 25 seconds. Assigning the
+same HTML again still destroys the nodes: it swallows a click in flight, closes
+an open menu, drops keyboard focus and discards text somebody is halfway
+through typing. State that has to survive a redraw lives in a module variable
+(`menuOpen`, `editingStep`, `editingDesc`) and is written into the markup, so a
+change in it repaints and nothing else does. Controls that must not be redrawn
+at all (the export menu, the filter) are static HTML outside the region.
+
+**The workflow list says what needs you, and only that.** Rows are grouped
+*Needs you* (drafts, decaying), *Active*, *Off*; a group heading appears only
+when more than one group has members. A healthy workflow's right-hand cell
+stays quiet and an exception speaks. A draft row says *Review* and opens the
+page: Activate is on the workflow's own page, after its steps and origins
+have been read, and no list row offers it. An undescribed workflow still reads
+as undescribed in the row and on the page, in words that say the sentence is
+standing in. On the workflow page a step is silent unless it is not fine: its
+rail node is coloured and its note is shown, otherwise it is one line. Rare
+or destructive actions (Disable, Delete) sit behind the overflow menu; Remove
+step is revealed on hover and on focus, and always shown where nothing hovers.
+
 **A confirm raised from inside a modal `<dialog>` must itself be a `<dialog>`.**
 `showModal()` puts the asset viewer in the top layer and makes everything else
 inert. The dashboard's own confirm, drawn as a positioned div, rendered
