@@ -375,16 +375,53 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .menu .danger{color:var(--bad)}
   .menu .sub{padding-left:35px;margin-top:-4px;font-size:12px;color:var(--faint)}
   .menu hr{border:0;border-top:1px solid var(--line-2);margin:6px 4px}
-  .wl-group + .wl-group{margin-top:26px}
-  .wl-head{display:flex;align-items:baseline;gap:8px;margin:0 2px 9px;font-size:13px;
+  .wl-group + .wl-group{margin-top:30px}
+  .wl-head{display:flex;align-items:baseline;gap:8px;margin:0 2px 12px;font-size:13px;
     font-weight:600;color:var(--dim)}
   .wl-head span{font-weight:400;color:var(--faint);font-variant-numeric:tabular-nums}
-  .wl{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-  .wl-row{display:grid;grid-template-columns:10px minmax(0,1fr) 150px 120px;gap:0 18px;
-    align-items:center;padding:15px 20px;border-top:1px solid var(--line-2);cursor:pointer}
-  .wl-row:first-child{border-top:0}
-  .wl-row:hover{background:var(--sunk)}
-  .wl-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:0}
+  .wl{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+  @media (min-width:1180px){ .wl{grid-template-columns:repeat(2,minmax(0,1fr))} }
+
+  /* A card is a monogram tile that carries the state, a name, what it is for
+     in at most two lines, and a footer of facts. The tile's tint is the only
+     colour on a healthy card; an exception adds a pill and nothing else. */
+  .wl-row{position:relative;display:flex;flex-direction:column;gap:14px;padding:20px 20px 16px;
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;cursor:pointer;
+    transition:border-color .15s,transform .15s var(--ease),box-shadow .15s}
+  .wl-row:hover{border-color:var(--faint);transform:translateY(-2px);
+    box-shadow:0 10px 26px rgb(0 0 0/16%)}
+  .wl-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:16px}
+  @media (prefers-reduced-motion:reduce){ .wl-row,.wl-row:hover{transition:none;transform:none} }
+  .wl-top{display:flex;align-items:center;gap:14px}
+  .mono-tile{flex:none;width:44px;height:44px;border-radius:13px;display:grid;place-items:center;
+    font-family:var(--serif);font-size:22px;font-weight:600;background:var(--sunk);color:var(--dim)}
+  .mono-tile.ok{background:var(--ok-soft);color:var(--ok)}
+  .mono-tile.degraded{background:var(--warn-soft);color:var(--warn)}
+  .mono-tile.fragile{background:var(--bad-soft);color:var(--bad)}
+  .mono-tile.pending{background:var(--accent-soft);color:var(--accent)}
+  .mono-tile.lg{width:56px;height:56px;border-radius:16px;font-size:28px}
+  .wl-main{min-width:0;flex:1}
+  .wl-name{display:block;font-size:16px;font-weight:600;letter-spacing:-.005em;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .wl-site{display:block;margin-top:1px;font-size:12px;color:var(--faint);overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .wl-row.off .wl-name{color:var(--dim);font-weight:500}
+  .wl-row.off .mono-tile{opacity:.7}
+  .pill{flex:none;font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:99px;
+    background:var(--sunk);color:var(--dim)}
+  .pill.go{background:var(--accent-soft);color:var(--accent)}
+  .pill.warn{background:var(--warn-soft);color:var(--warn)}
+  .pill.bad{background:var(--bad-soft);color:var(--bad)}
+  .wl-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+    min-height:2.9em;margin:0;font-size:13px;line-height:1.45;color:var(--dim)}
+  /* An absent description reads as absent. A generated sentence in the same
+     voice as a written one is how a library ends up looking documented. */
+  .wl-desc.none{color:var(--faint);font-style:italic}
+  .wl-foot{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:13px;
+    border-top:1px solid var(--line-2);font-size:12px;color:var(--faint)}
+  .wl-foot .chip{padding:2px 8px;border-radius:6px;background:var(--sunk);color:var(--dim);
+    white-space:nowrap}
+  .wl-foot .when{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .wl-dot{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:none;display:inline-block}
   .wl-dot.ok{background:var(--ok)} .wl-dot.degraded{background:var(--warn)}
   .wl-dot.fragile{background:var(--bad)}
@@ -392,27 +429,6 @@ export const dashboardHtml = (version: string) => `<!doctype html>
      from "healthy" in shape as well as colour. */
   .wl-dot.pending{background:transparent;box-shadow:inset 0 0 0 2px var(--accent)}
   .wl-dot.off{background:transparent;box-shadow:inset 0 0 0 2px var(--faint)}
-  .wl-main{min-width:0}
-  .wl-name{display:block;font-size:14.5px;font-weight:600;overflow:hidden;
-    text-overflow:ellipsis;white-space:nowrap}
-  .wl-row.off .wl-name{color:var(--dim);font-weight:500}
-  .wl-desc{display:block;margin-top:3px;font-size:12.5px;color:var(--dim);overflow:hidden;
-    text-overflow:ellipsis;white-space:nowrap}
-  /* An absent description reads as absent. A generated sentence in the same
-     voice as a written one is how a library ends up looking documented. */
-  .wl-desc.none{color:var(--faint);font-style:italic}
-  .wl-cell{min-width:0;font-size:12.5px;color:var(--dim)}
-  .wl-cell b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .wl-cell small{display:block;margin-top:2px;font-size:11.5px;color:var(--faint)}
-  .wl-cell.end{text-align:right}
-  .wl-cell.end b{font-weight:600}
-  .wl-cell.end b.go{color:var(--accent)} .wl-cell.end b.warn{color:var(--warn)}
-  .wl-cell.end b.bad{color:var(--bad)} .wl-cell.end b.quiet{color:var(--faint);font-weight:500}
-  @media (max-width:760px){
-    .wl-row{grid-template-columns:10px minmax(0,1fr) auto;padding:14px 16px}
-    .wl-cell.site{display:none}
-    #wf-filter{width:100%}
-  }
 
   /* ------------------------------------------------- one workflow ----- */
   /*
@@ -421,42 +437,49 @@ export const dashboardHtml = (version: string) => `<!doctype html>
    * colour carries weight, and only on a step that is not fine: a step that
    * matches on what it was recorded with has nothing to say.
    */
-  .wd{max-width:800px}
+  .wd{max-width:1180px}
+  .wd-body{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;margin-top:26px;align-items:start}
+  @media (min-width:1040px){ .wd-body{grid-template-columns:minmax(0,1fr) 300px;gap:36px} }
+  .wd-aside{display:flex;flex-direction:column;gap:18px;padding:22px;background:var(--panel);
+    border:1px solid var(--line);border-radius:16px}
+  @media (min-width:1040px){ .wd-aside{position:sticky;top:84px} }
+  .wd-title{display:flex;align-items:center;gap:16px;flex:1 1 260px;min-width:0}
   .back{all:unset;cursor:pointer;color:var(--faint);font-size:12.5px;margin-bottom:18px;
     display:inline-flex;align-items:center;gap:6px}
   .back:hover{color:var(--ink)}
   .wd-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px 20px;flex-wrap:wrap}
-  .wd-name{flex:1 1 260px;min-width:0;margin:0;font-family:var(--serif);font-size:31px;
+  .wd-name{min-width:0;margin:0;font-family:var(--serif);font-size:31px;
     font-weight:600;line-height:1.15;letter-spacing:-.012em;overflow-wrap:anywhere}
   .wd-actions{position:relative;display:flex;align-items:center;gap:8px;padding-top:3px}
   .btn.lg{padding:8px 16px;font-size:13px}
   .btn.icon{padding:8px 11px;font-size:15px;line-height:1;letter-spacing:.1em}
-  .wd-state{display:flex;align-items:baseline;gap:9px;margin:12px 0 0;font-size:13.5px;color:var(--dim)}
+  .wd-state{display:flex;align-items:baseline;gap:9px;margin:5px 0 0;font-size:13.5px;color:var(--dim)}
   .wd-state .wl-dot{transform:translateY(-1px)}
   .wd-state b{color:var(--ink);font-weight:600;margin-right:7px}
   .wd-runs{display:flex;gap:8px;align-items:center;margin:7px 0 0;font-size:12.5px;color:var(--faint)}
-  .wd-lede{margin:18px 0 0;max-width:64ch;font-size:15px;line-height:1.65}
+  .wd-lede{margin:0;max-width:68ch;font-size:15.5px;line-height:1.7}
   .wd-lede.none{color:var(--faint)}
   .linkbtn{all:unset;cursor:pointer;color:var(--faint);font-size:12.5px;
     text-decoration:underline;text-underline-offset:3px}
   .linkbtn:hover{color:var(--ink)}
   .linkbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .wd-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:20px 32px;
-    margin:28px 0 0;padding:20px 0;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2)}
+  .wd-facts{display:flex;flex-direction:column;gap:18px;margin:0}
   .wd-facts dt{margin:0 0 5px;font-size:12px;color:var(--faint)}
+  .wd-facts > div + div{padding-top:18px;border-top:1px solid var(--line-2)}
   .wd-facts dd{margin:0;font-size:13.5px;overflow-wrap:anywhere}
   .wd-facts code{font-family:var(--mono);font-size:12.5px;padding:2px 6px;border-radius:6px;background:var(--sunk)}
   .delay{display:flex;align-items:center;gap:8px}
   .delay input{width:62px;font:inherit;font-size:13px;padding:5px 8px;border-radius:8px;
     border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
   .delay input:focus{outline:2px solid var(--accent);outline-offset:-1px}
-  .wd-steps-head{display:flex;align-items:baseline;gap:8px;margin:32px 0 8px;font-size:15px;font-weight:600}
+  .wd-steps-head{display:flex;align-items:baseline;gap:8px;margin:30px 0 12px;font-size:15px;font-weight:600}
+  .steps-card{padding:14px 22px 14px 20px;background:var(--panel);border:1px solid var(--line);border-radius:16px}
   .wd-steps-head span{font-weight:400;font-size:13px;color:var(--faint)}
 
   .steps{list-style:none;margin:0;padding:0;position:relative}
   .steps::before{content:"";position:absolute;left:10px;top:22px;bottom:22px;width:2px;
     background:var(--line-2);border-radius:2px}
-  .steps li{position:relative;padding:9px 0 9px 40px}
+  .steps li{position:relative;padding:10px 0 10px 40px}
   .st-node{position:absolute;left:0;top:10px;width:22px;height:22px;border-radius:50%;
     display:grid;place-items:center;background:var(--page);box-shadow:inset 0 0 0 1.5px var(--line);
     font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--faint)}
@@ -1207,6 +1230,11 @@ function wlRunLine(runs) {
   return { head: head, tail: 'ran ' + ago(runs.lastAt) }
 }
 
+function monoOf(w) {
+  const o = (w.origins || [])[0]
+  return String((o ? hostOf(o).replace(/^www[.]/, '') : w.name).charAt(0) || '?').toUpperCase()
+}
+
 function wlRow(w) {
   const dot = toneFor(w) || (((w.health && w.health.state) === 'ok') ? 'ok' : '')
   const state = wlState(w)
@@ -1215,19 +1243,16 @@ function wlRow(w) {
   const site = origins.length ? hostOf(origins[0]) + (origins.length > 1 ? ' +' + (origins.length - 1) : '') : ''
   return '<div class="wl-row ' + (w.status === 'disabled' ? 'off' : '') + '" role="link" tabindex="0" data-open="' +
     esc(w.name) + '">' +
-    '<span class="wl-dot ' + dot + '" aria-hidden="true"></span>' +
+    '<div class="wl-top"><span class="mono-tile ' + dot + '" aria-hidden="true">' + esc(monoOf(w)) + '</span>' +
     '<div class="wl-main"><span class="wl-name">' + esc(w.name) + '</span>' +
+    (site ? '<span class="wl-site">' + esc(site) + '</span>' : '') + '</div>' +
+    (state ? '<span class="pill ' + state.tone + '">' + state.label + '</span>' : '') + '</div>' +
     (w.description
-      ? '<span class="wl-desc">' + esc(w.description) + '</span>'
-      : '<span class="wl-desc none">Not described yet</span>') +
-    '</div>' +
-    '<div class="wl-cell site"><b>' + esc(site) + '</b><small>' + plural(w.steps, 'step') +
-    (w.produces && w.produces !== 'none' ? ', ' + esc(w.produces) : '') + '</small></div>' +
-    '<div class="wl-cell end">' +
-    (state
-      ? '<b class="' + state.tone + '">' + state.label + '</b><small>' + (run.tail || run.head.toLowerCase()) + '</small>'
-      : '<b class="quiet">' + run.head + '</b><small>' + run.tail + '</small>') +
-    '</div></div>'
+      ? '<p class="wl-desc">' + esc(w.description) + '</p>'
+      : '<p class="wl-desc none">Not described yet</p>') +
+    '<div class="wl-foot"><span class="chip">' + plural(w.steps, 'step') + '</span>' +
+    (w.produces && w.produces !== 'none' ? '<span class="chip">' + esc(w.produces) + '</span>' : '') +
+    '<span class="when">' + (run.tail ? run.head + ' &middot; ' + run.tail : run.head) + '</span></div></div>'
 }
 
 let wfFilter = ''
@@ -1446,20 +1471,23 @@ function renderWorkflowPage() {
       '<button class="linkbtn" style="margin-top:8px" data-edit-desc="1">' +
       (w.description ? 'Edit description' : 'Add a description') + '</button>'
 
+  const tone = dot === 'ok' || dot === 'degraded' || dot === 'fragile' || dot === 'pending' ? dot : ''
   paint(host,
     '<div class="wd">' +
     '<button class="back" data-goto="workflows">&larr; Workflows</button>' +
-    '<div class="wd-top"><h2 class="wd-name">' + esc(w.name) + '</h2>' +
+    '<div class="wd-top"><div class="wd-title"><span class="mono-tile lg ' + tone + '" aria-hidden="true">' +
+    esc(monoOf(w)) + '</span><div style="min-width:0"><h2 class="wd-name">' + esc(w.name) + '</h2>' +
+    '<p class="wd-state">' + (dot ? '<span class="wl-dot ' + dot + '"></span>' : '') +
+    '<span><b>' + lead + '</b>' + (rest ? ' ' + esc(rest) : '') + '</span></p>' +
+    (w.runs && w.runs.total ? '<p class="wd-runs">' + runStrip(w.runs) + '</p>' : '') + '</div></div>' +
     '<div class="wd-actions">' + primary +
     '<button class="btn lg icon" data-menu="1" aria-haspopup="menu" aria-expanded="' + menuOpen +
     '" aria-label="More actions">&middot;&middot;&middot;</button>' + menu + '</div></div>' +
-    '<p class="wd-state">' + (dot ? '<span class="wl-dot ' + dot + '"></span>' : '') +
-    '<span><b>' + lead + '</b>' + (rest ? ' ' + esc(rest) : '') + '</span></p>' +
-    (w.runs && w.runs.total
-      ? '<p class="wd-runs">' + runStrip(w.runs) + '</p>'
-      : '') +
-    lede +
-    '<dl class="wd-facts">' +
+    '<div class="wd-body"><div class="wd-main">' + lede +
+    '<h3 class="wd-steps-head">Steps <span>' + list.length + '</span></h3>' +
+    (steps ? '<div class="steps-card"><ol class="steps">' + steps + '</ol></div>' : '<div class="empty">This workflow has no steps.</div>') +
+    '</div>' +
+    '<aside class="wd-aside"><dl class="wd-facts">' +
     '<div><dt>Runs on</dt><dd>' + esc((w.origins || []).join(', ')) + '</dd></div>' +
     '<div><dt>The agent passes</dt><dd>' + passes + '</dd></div>' +
     '<div><dt>Produces</dt><dd>' + esc(w.produces === 'none' ? 'Nothing' : w.produces) + '</dd></div>' +
@@ -1467,10 +1495,7 @@ function renderWorkflowPage() {
     '<div><dt>Pause between steps</dt><dd><span class="delay"><input id="wf-delay" type="number" min="1" step="0.5" value="' +
     ((w.stepDelayMs || 1000) / 1000) + '" aria-label="Seconds to pause between steps"><span>s</span>' +
     '<button class="btn" data-save-delay="' + esc(w.name) + '">Save</button></span></dd></div>' +
-    '</dl>' +
-    '<h3 class="wd-steps-head">Steps <span>' + list.length + '</span></h3>' +
-    (steps ? '<ol class="steps">' + steps + '</ol>' : '<div class="empty">This workflow has no steps.</div>') +
-    '</div>')
+    '</dl></aside></div></div>')
 }
 
 function stepValue(step) {
