@@ -819,31 +819,40 @@ test('a project holding work offers no delete button at all', skip, async () => 
   repo.setActiveProject(empty.id)
 
   const page = await open()
-  await page.evaluate(`location.hash = '#projects'`)
-  await page.waitForFunction(`document.querySelectorAll('#projects .wf').length > 0`, { timeout: 8000 })
+  await page.evaluate(`location.hash = '#project/${full.slug}'`)
+  await page.waitForSelector('#project-one .wd-name', { timeout: 8000 })
 
   assert.equal(
-    await page.evaluate(`!!document.querySelector('[data-delproj="${full.id}"]')`),
+    await page.evaluate(`!!document.querySelector('[data-delproj]')`),
     false,
     'the one holding work cannot be deleted, so it is not offered',
   )
-  // Nor the one you are standing in.
-  assert.equal(await page.evaluate(`!!document.querySelector('[data-delproj="${empty.id}"]')`), false)
+  assert.equal(await page.evaluate(`document.querySelector('.btn.danger.icon').disabled`), true)
+  assert.equal(await page.evaluate(`document.querySelector('.btn.danger.icon').dataset.tip`), 'Only an empty project can be deleted')
+
+  // Nor the one you are standing in, and the reason is on the button.
+  await page.evaluate(`location.hash = '#project/${empty.slug}'`)
+  await page.waitForFunction(`document.querySelector('#project-one .wd-name').textContent === 'Holds Nothing'`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`!!document.querySelector('[data-delproj]')`), false)
+  assert.match(await page.evaluate(`document.querySelector('.btn.danger.icon').dataset.tip`) as string, /Switch to another/)
   await page.close()
 })
 
 test('a project can be created from the page', skip, async () => {
   const page = await open()
   await page.evaluate(`location.hash = '#projects'`)
-  await page.waitForFunction(`document.querySelector('#proj-form')`, { timeout: 8000 })
+  await page.waitForSelector('#proj-new', { timeout: 8000 })
 
   const name = 'Made From The Page ' + Date.now()
-  await page.type('#proj-input', name)
-  await page.click('#proj-form button[type=submit]')
-  await new Promise((r) => setTimeout(r, 900))
+  await page.click('#proj-new')
+  await page.waitForSelector('#ask-input')
+  await page.type('#ask-input', name)
+  await page.click('#ask-go')
+  await page.waitForFunction(`location.hash.indexOf('#project/') === 0`, { timeout: 8000 })
 
   assert.ok(repo.listProjects().some((p) => p.name === name), 'it exists')
   assert.notEqual(repo.activeProject().name, name, 'and creating did not silently move you into it')
+  await page.waitForFunction(`document.querySelector('#project-one .wd-name') && document.querySelector('#project-one .wd-name').textContent === ${JSON.stringify(name)}`, { timeout: 6000 })
   await page.close()
 })
 
@@ -2001,5 +2010,144 @@ test('a selection can be tagged in one go', skip, async () => {
     `latest.assets.filter(x => [${JSON.stringify(a)}, ${JSON.stringify(b)}].indexOf(x.id) >= 0 && x.tags.indexOf('batch-tag') >= 0).length === 2`,
     { timeout: 8000 },
   )
+  await page.close()
+})
+
+/* ------------------------------------------------- projects: pages, export, import --- */
+
+test('the Projects page lists projects as cards and opens one on its own page', skip, async () => {
+  const mine = repo.createProject('Cards test', 'a note for the card')
+  const page = await open()
+  await page.evaluate(`location.hash = '#projects'`)
+  await page.waitForSelector(`[data-open-project="${mine.slug}"]`, { timeout: 8000 })
+  const card = (await page.evaluate(`document.querySelector('[data-open-project="${mine.slug}"]').innerText`)) as string
+  assert.match(card, /Cards test/)
+  assert.match(card, /a note for the card/)
+  assert.match(card, /Empty/)
+  assert.match(card, /Switch to/)
+  assert.equal(await page.evaluate(`document.querySelectorAll('#projects .wl-row .pill.go').length`), 1, 'one project is showing')
+  assert.equal(await page.evaluate(`!!document.getElementById('proj-form')`), false, 'the old form and its hint are gone')
+
+  // A card's own button does what it says and does not also open the card.
+  await page.click(`[data-open-project="${mine.slug}"]`)
+  await page.waitForFunction(`location.hash === '#project/${mine.slug}'`, { timeout: 4000 })
+  await page.waitForSelector('#project-one .wd-name', { timeout: 4000 })
+  assert.equal(await page.evaluate(`document.querySelector('#project-one .wd-name').textContent`), 'Cards test')
+  assert.equal(await page.evaluate(`document.getElementById('tab-projects').getAttribute('aria-selected')`), 'true')
+  // Empty: nothing to choose between, so no card of disabled boxes.
+  assert.match((await page.evaluate(`document.getElementById('project-one').innerText`)) as string, /Nothing to export yet/)
+  assert.equal(await page.evaluate(`document.querySelector('[data-delproj]') !== null`), true, 'an empty project that is not showing can be deleted')
+
+  await page.click('[data-goto="projects"]')
+  await page.waitForSelector('#projects .wl-row')
+  await page.close()
+})
+
+test('the project page names why it cannot be deleted, and a note is edited in place', skip, async () => {
+  const [a] = await seedView()
+  const page = await open()
+  const here = repo.activeProject()
+  await page.evaluate(`location.hash = '#project/${here.slug}'`)
+  await page.waitForSelector('#project-one .wd-name', { timeout: 8000 })
+  assert.equal(await page.evaluate(`document.querySelector('[data-tip^="Switch to another"]') !== null`), true)
+  assert.equal(await page.evaluate(`document.querySelector('[data-delproj]') === null`), true)
+
+  await page.click('[data-edit-note]')
+  await page.waitForSelector('#proj-note')
+  await page.evaluate(`document.getElementById('proj-note').value = 'Written on the page'`)
+  await page.click('[data-save-note]')
+  await page.waitForFunction(`document.querySelector('#project-one .wd-lede') && document.querySelector('#project-one .wd-lede').textContent === 'Written on the page'`, { timeout: 8000 })
+  assert.equal(repo.getProject(here.id)!.note, 'Written on the page')
+  void a
+  await page.close()
+})
+
+test('Download gives a zip of exactly what is ticked', skip, async () => {
+  await seedView()
+  const here = repo.activeProject()
+  const page = await open()
+  await page.evaluate(`location.hash = '#project/${here.slug}'`)
+  await page.waitForSelector('[data-xsel="assets"]', { timeout: 8000 })
+  // Catch the file the page offers instead of letting the browser save it.
+  await page.evaluate(`
+    window.__got = null
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download) {
+        const name = this.download
+        fetch(this.href).then(r => r.arrayBuffer()).then(b => { window.__got = { name, bytes: Array.from(new Uint8Array(b.slice(0, 4))), size: b.byteLength } })
+        return
+      }
+      return click.call(this)
+    }
+  `)
+  await page.click('[data-xsel="workflows"]')   // untick workflows
+  await page.waitForFunction(`!document.querySelector('[data-xsel="values"]')`, { timeout: 4000 })
+  await page.click('[data-xsel="stats"]')       // untick run history
+  await page.click('[data-export]')
+  await page.waitForFunction(`window.__got`, { timeout: 15000 })
+  const got = (await page.evaluate(`window.__got`)) as { name: string; bytes: number[]; size: number }
+  assert.match(got.name, /^atelier-.*\.zip$/)
+  assert.deepEqual(got.bytes, [0x50, 0x4b, 0x03, 0x04], 'not a zip')
+
+  // And what it holds is what was ticked: assets, no workflows, no stats.
+  const res = await fetch(`http://127.0.0.1:${PORT}/project.zip?project=${here.id}&assets=1`)
+  const { readZip } = await import('../src/core/zipread.ts')
+  const names = [...readZip(Buffer.from(await res.arrayBuffer())).keys()]
+  assert.ok(names.some((n) => n.startsWith('assets/')) && !names.some((n) => n.startsWith('workflows/') || n.startsWith('stats/')))
+  await page.evaluate(`PSEL.workflows = true; PSEL.stats = true; PSEL.values = false`)
+  await page.close()
+})
+
+test('Import reads the file, says what is in it, and lands on the new project', skip, async () => {
+  const [a] = await seedView()
+  const here = repo.activeProject()
+  const pack = await import('../src/core/projectpack.ts')
+  const { body } = pack.exportProject(here.id, { workflows: true, assets: true, stats: true, values: false }, { version: 'test' })
+  const { mkdtempSync: mk, writeFileSync: wr } = await import('node:fs')
+  const { tmpdir: td } = await import('node:os')
+  const { join: j } = await import('node:path')
+  const file = j(mk(j(td(), 'atelier-imp-')), 'project.zip')
+  wr(file, body)
+
+  const before = repo.listProjects().length
+  const page = await open()
+  await page.evaluate(`location.hash = '#projects'`)
+  await page.waitForSelector('#proj-file', { hidden: false } as any).catch(() => {})
+  const input = await page.$('#proj-file')
+  await input!.uploadFile(file)
+  await page.waitForSelector('#imp[open] #imp-go', { timeout: 8000 })
+
+  const dialog = (await page.evaluate(`document.getElementById('imp-card').innerText`)) as string
+  assert.match(dialog, /Import project/)
+  assert.match(dialog, /Workflows/)
+  assert.match(dialog, /Assets/)
+  assert.match(dialog, /without the text typed while recording/)
+  assert.equal(repo.listProjects().length, before, 'looking at a file must not write')
+  const suggested = (await page.evaluate(`document.getElementById('imp-name').value`)) as string
+  assert.match(suggested, /\(imported/, 'a taken name is suffixed, not refused')
+
+  // Run history follows the workflows: unticking them takes it off the list.
+  await page.evaluate(`document.querySelector('[data-isel="workflows"]').click()`)
+  assert.equal(await page.evaluate(`document.querySelector('[data-isel="stats"]').disabled`), true)
+  await page.evaluate(`document.querySelector('[data-isel="workflows"]').click()`)
+
+  await page.click('#imp-go')
+  await page.waitForFunction(`location.hash.indexOf('#project/') === 0 && location.hash !== '#project/${here.slug}'`, { timeout: 10000 })
+  assert.equal(repo.listProjects().length, before + 1)
+  assert.equal(repo.activeProject().id, here.id, 'importing must not switch projects')
+  await page.waitForSelector('#project-one .wd-name', { timeout: 6000 })
+  const made = repo.listProjects().find((p) => p.id !== here.id && p.name === suggested)!
+  assert.ok(made, 'the project was made with the name in the box')
+  assert.equal(repo.listAssets(1000, undefined, made.id).length >= 1, true)
+  void a
+
+  // A file that is not one of ours is explained and nothing is made.
+  const bad = j(mk(j(td(), 'atelier-imp-')), 'nope.zip')
+  wr(bad, 'not a zip at all')
+  await page.evaluate(`location.hash = '#projects'`)
+  await (await page.$('#proj-file'))!.uploadFile(bad)
+  await page.waitForFunction(`document.getElementById('ask').open && /not a zip/.test(document.getElementById('ask-card').innerText)`, { timeout: 6000 })
+  assert.equal(repo.listProjects().length, before + 1)
   await page.close()
 })

@@ -55,7 +55,7 @@ const rowToProject = (r: Record<string, unknown>): Project => ({
   createdAt: String(r.created_at),
 })
 
-const slugify = (name: string) =>
+export const slugify = (name: string) =>
   name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -191,6 +191,12 @@ export function renameProject(id: string, name: string): Project {
   if (clash && clash.id !== id) throw new Error(`a project called "${slug}" already exists`)
   // The id does not change, so nothing inside the project has to move.
   open().prepare(`UPDATE project SET name = ?, slug = ? WHERE id = ?`).run(trimmed, slug, id)
+  return getProject(id)!
+}
+
+export function setProjectNote(id: string, note: string): Project {
+  if (!getProject(id)) throw new Error(`no project ${id}`)
+  open().prepare(`UPDATE project SET note = ? WHERE id = ?`).run(nz(note.trim().slice(0, 500)), id)
   return getProject(id)!
 }
 
@@ -466,7 +472,13 @@ function rowToAsset(r: Record<string, unknown>): Asset {
   }
 }
 
-export function createAsset(a: Omit<Asset, 'id' | 'createdAt'>): Asset {
+export function createAsset(
+  a: Omit<Asset, 'id' | 'createdAt'>,
+  // For a file that already has a history: an imported asset belongs to the
+  // project it was brought into, not the one on screen, and keeps the date it
+  // was made — the Date filter would be meaningless if everything arrived today.
+  at: { projectId?: string; createdAt?: string } = {},
+): Asset {
   const id = randomUUID()
   open()
     .prepare(
@@ -477,7 +489,7 @@ export function createAsset(a: Omit<Asset, 'id' | 'createdAt'>): Asset {
       id,
       // An asset produced by a run belongs where the run does; one stored
       // directly belongs wherever we are standing.
-      (a.jobId ? getJob(a.jobId)?.projectId : null) ?? activeProject().id,
+      at.projectId ?? (a.jobId ? getJob(a.jobId)?.projectId : null) ?? activeProject().id,
       a.sha256,
       a.mime,
       a.bytes,
@@ -488,7 +500,7 @@ export function createAsset(a: Omit<Asset, 'id' | 'createdAt'>): Asset {
       nz(a.prompt),
       nz(a.description),
       JSON.stringify(a.tags),
-      nowIso(),
+      at.createdAt ?? nowIso(),
     )
   return getAsset(id)!
 }

@@ -31,6 +31,7 @@ import { Hub } from './ws/hub.ts'
 import { Runner } from './core/runner.ts'
 import { mutates, routes, type ApiDeps } from './http/api.ts'
 import { bundledVersion, extensionZip } from './http/extension.ts'
+import { PackError, exportProject, importPack, inspectPack, packCounts, MAX_IMPORT_BYTES } from './core/projectpack.ts'
 import { dashboardHtml } from './http/dashboard.ts'
 import type { ClientMsg } from './ws/protocol.ts'
 
@@ -150,7 +151,10 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       slug: p.slug,
       note: p.note,
       createdAt: p.createdAt,
-      contents: repo.projectContents(p.id),
+      contents: (() => {
+        const c = packCounts(p.id)
+        return { ...repo.projectContents(p.id), assetBytes: c.assetBytes, finishedRuns: c.runs }
+      })(),
     })),
     activeProject: (() => {
       const p = repo.activeProject()
@@ -370,6 +374,61 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     // The extension itself, so setting it up does not need a checkout — which a
     // container does not have. Not a secret: it is the same files a checkout
     // holds, and the CORS wildcard above is therefore harmless here.
+    // A project as a file. Unlike the extension this is secret — assets, and
+    // possibly text typed while recording — so it takes the same treatment as the
+    // MCP config: no CORS header, and a page in the browser cannot read it.
+    if (url.pathname === '/project.zip' && req.method === 'GET') {
+      res.removeHeader('access-control-allow-origin')
+      const asked = url.searchParams.get('project') ?? ''
+      const project = repo.getProject(asked) ?? repo.getProjectBySlug(asked)
+      if (!project) return json(res, 404, { error: 'no such project' })
+      const on = (k: string) => url.searchParams.get(k) === '1'
+      try {
+        const built = exportProject(
+          project.id,
+          { workflows: on('workflows'), assets: on('assets'), stats: on('stats'), values: on('values') },
+          { version: VERSION },
+        )
+        log(`export ${project.slug} ${built.body.length}b`)
+        res.writeHead(200, {
+          'content-type': 'application/zip',
+          'content-length': built.body.length,
+          'content-disposition': `attachment; filename="${built.filename}"`,
+          'cache-control': 'no-store',
+        })
+        return res.end(built.body)
+      } catch (e) {
+        return json(res, e instanceof PackError ? 400 : 500, { error: (e as Error).message })
+      }
+    }
+
+    // A project file coming in: the raw zip as the body. `inspect` reads it and
+    // says what is inside without writing a thing; `import` makes a new project.
+    // The custom header is the guard — it is not in the CORS allow-list above, so
+    // a page in the browser cannot get a preflight past it, and only this
+    // dashboard can send the request.
+    if (url.pathname === '/project-import' && req.method === 'POST') {
+      res.removeHeader('access-control-allow-origin')
+      if (req.headers['x-atelier-ui'] !== '1') return json(res, 403, { error: 'this must come from the dashboard' })
+      try {
+        const data = await readBuffer(req, MAX_IMPORT_BYTES)
+        if (url.searchParams.get('mode') === 'inspect') return json(res, 200, { pack: inspectPack(data) })
+        const on = (k: string) => url.searchParams.get(k) !== '0'
+        const result = importPack(data, {
+          workflows: on('workflows'), assets: on('assets'), stats: on('stats'),
+          name: url.searchParams.get('name') ?? undefined,
+        })
+        log(`import ${result.project.slug} ${JSON.stringify(result.imported)}`)
+        pushState()
+        return json(res, 200, {
+          project: { id: result.project.id, name: result.project.name, slug: result.project.slug },
+          imported: result.imported, needValues: result.needValues, notes: result.notes,
+        })
+      } catch (e) {
+        return json(res, e instanceof PackError ? 400 : 500, { error: (e as Error).message })
+      }
+    }
+
     if (url.pathname === '/extension.zip' && req.method === 'GET') {
       const built = extensionZip()
       if (!built) {
@@ -424,10 +483,17 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       const path = blobPath(asset.sha256)
       if (!existsSync(path)) return json(res, 404, { error: 'blob missing' })
       const bytes = readFileSync(path)
+      // A file that came from somewhere else — an upload, or a project file — is
+      // served from the dashboard's own origin, where a page could run script
+      // with the dashboard's reach. Sniffing is off, and anything that can carry
+      // script is sandboxed, which still lets an image or a PDF display.
+      const active = /^(text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml|text\/javascript|application\/javascript)/i
       res.writeHead(200, {
         'content-type': asset.mime,
         'content-length': bytes.byteLength,
         'cache-control': 'public, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+        ...(active.test(asset.mime) ? { 'content-security-policy': 'sandbox' } : {}),
       })
       return res.end(bytes)
     }

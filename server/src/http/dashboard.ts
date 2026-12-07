@@ -591,6 +591,33 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .newproj input{flex:1;min-width:180px;font:inherit;font-size:13px;padding:8px 12px;
     border-radius:9px;border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
   .hint{font-size:12px;color:var(--faint);margin:10px 0 0;line-height:1.55}
+  .wl-foot .btn.sm{margin-left:auto;height:28px;padding:0 12px;font-size:12px}
+  .wd-facts.rows > div{display:flex;justify-content:space-between;align-items:baseline;gap:14px}
+  .wd-facts.rows dt{margin:0}
+  .wd-facts.rows dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
+  .wd-facts.rows > div + div{padding-top:13px}
+  .wd-facts.rows{gap:13px}
+  .btn.lg.icon:disabled{opacity:.4;cursor:not-allowed}
+  /* The export card: what to take, one line each. A row with nothing behind it is
+     present but cannot be chosen, so the list is the same for every project. */
+  .xp{max-width:560px;padding:6px 20px 20px;background:var(--panel);border:1px solid var(--line);border-radius:16px}
+  .xp-row{display:grid;grid-template-columns:20px 1fr auto;column-gap:12px;align-items:baseline;
+    padding:15px 0;border-bottom:1px solid var(--line-2);cursor:pointer;font-size:14px}
+  .xp-row input{margin:0;accent-color:var(--accent);width:16px;height:16px;transform:translateY(3px)}
+  .xp-row .xp-n{font-size:12.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .xp-row.off{cursor:default;color:var(--faint)}
+  .xp-row.sub{grid-template-columns:20px 1fr;padding:11px 0 11px 32px;font-size:13px;color:var(--dim)}
+  .xp-warn{grid-column:2/-1;margin:3px 0 0;font-size:12px;color:var(--faint)}
+  .xp-foot{display:flex;align-items:center;gap:14px;padding-top:20px}
+  .xp-foot .btn.lg svg{width:16px;height:16px}
+  #imp{width:min(460px,100%);max-width:min(460px,94vw);padding:0;background:transparent}
+  #imp::backdrop{background:rgb(0 0 0/56%)}
+  .imp-file{display:flex;justify-content:space-between;gap:12px;font-size:12.5px;color:var(--dim)}
+  .imp-file span:last-child{color:var(--faint);font-variant-numeric:tabular-nums}
+  .imp-list{display:flex;flex-direction:column;margin:2px 0}
+  .imp-list .xp-row{padding:12px 0}
+  .imp-list .xp-row:last-child{border-bottom:0}
+  .imp-note{margin:0;font-size:12px;color:var(--faint)}
 
   /* --------------------------------------------------------- assets --- */
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:13px}
@@ -971,17 +998,17 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       </div>
 
       <div role="tabpanel" id="panel-projects" aria-labelledby="tab-projects" hidden>
-        <section class="card pad">
-          <div class="sec-head"><h2>New project</h2></div>
-          <form class="newproj" id="proj-form">
-            <input id="proj-input" placeholder="Acme redesign" autocomplete="off" aria-label="Project name">
-            <button class="btn primary" type="submit">Create</button>
-          </form>
-          <p class="hint">It gets its own MCP token, so connecting an agent to it is a copy rather
-            than a decision. Nothing moves into it, and neither this page nor an agent session
-            switches to it.</p>
-        </section>
+        <div class="wl-bar" id="proj-tools">
+          <span class="grow"></span>
+          <button class="btn" id="proj-import">Import</button>
+          <button class="btn primary" id="proj-new">New project</button>
+          <input type="file" id="proj-file" accept=".zip,application/zip" hidden>
+        </div>
         <div id="projects"></div>
+      </div>
+
+      <div role="tabpanel" id="panel-project" aria-labelledby="tab-projects" hidden>
+        <div id="project-one"></div>
       </div>
 
       <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect" hidden>
@@ -1068,6 +1095,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
 </dialog>
 
 <dialog id="ask"><div class="ask-card" id="ask-card"></div></dialog>
+<dialog id="imp"><div class="ask-card" id="imp-card"></div></dialog>
 
 <script>
 const $ = (id) => document.getElementById(id)
@@ -1113,13 +1141,14 @@ const tell = (title, body) => ask({ title, body, confirm: 'OK', quiet: true })
 
 /* -------------------------------------------------------------- tabs --- */
 
-const TABS = ['overview', 'workflows', 'runs', 'assets', 'projects', 'connect', 'workflow']
+const TABS = ['overview', 'workflows', 'runs', 'assets', 'projects', 'connect', 'workflow', 'project']
 const TITLES = {
   overview: ['Overview', 'A little of everything, so the first screen answers the question'],
   workflows: ['Workflows', 'What this project can do, and whether it still can'],
   runs: ['Runs', 'What has run, and how it went'],
   assets: ['Assets', 'What the workflows produced'],
-  projects: ['Projects', 'Separate bodies of work. Workflows, runs and assets belong to exactly one'],
+  projects: ['Projects', 'Each keeps its own workflows, runs and assets'],
+  project: ['Projects', 'What it holds, and how to take it with you'],
   connect: ['Connect', 'A browser to run in, and an agent to call it'],
   workflow: ['Workflows', 'Every step, in the order replay runs them'],
 }
@@ -1131,6 +1160,8 @@ let currentTab = 'overview'
 /* Which workflow the workflow tab is showing, by name — in the URL, so the
    extension popup can link straight to one. */
 let openWorkflow = null
+/* Likewise the project page, by slug. */
+let openProject = null
 let latest = null
 
 /* The .mcp.json is fetched rather than rendered into the page, so no token sits
@@ -1145,8 +1176,14 @@ function readHash() {
     openWorkflow = raw.slice('workflow/'.length)
     return 'workflow'
   }
+  if (raw.indexOf('project/') === 0) {
+    openProject = raw.slice('project/'.length)
+    openWorkflow = null
+    return 'project'
+  }
   openWorkflow = null
-  return TABS.indexOf(raw) >= 0 && raw !== 'workflow' ? raw : 'overview'
+  openProject = null
+  return TABS.indexOf(raw) >= 0 && raw !== 'workflow' && raw !== 'project' ? raw : 'overview'
 }
 
 function applyTab() {
@@ -1158,23 +1195,32 @@ function applyTab() {
     const tab = $('tab-' + t), panel = $('panel-' + t)
     if (panel) panel.hidden = t !== currentTab
     if (!tab) continue
-    const on = t === currentTab
+    // The page for one project belongs to the Projects link, which has no page of its own to be on.
+    const on = t === currentTab || (t === 'projects' && currentTab === 'project')
     tab.setAttribute('aria-selected', on ? 'true' : 'false')
     tab.tabIndex = on ? 0 : -1
   }
   $('page-title').textContent = TITLES[currentTab][0]
   $('page-sub').textContent = TITLES[currentTab][1]
   if (currentTab === 'workflow' && latest) renderWorkflowPage()
+  if (currentTab === 'project' && latest) renderProjectPage()
 }
 
 function goTab(t, opts) {
   if (TABS.indexOf(t) < 0) return
   currentTab = t
   if (t !== 'workflow') openWorkflow = null
-  const want = t === 'workflow' ? 'workflow/' + encodeURIComponent(openWorkflow) : t
+  if (t !== 'project') openProject = null
+  const want = t === 'workflow' ? 'workflow/' + encodeURIComponent(openWorkflow)
+    : t === 'project' ? 'project/' + encodeURIComponent(openProject) : t
   if (decodeURIComponent(location.hash.slice(1)) !== want) history.replaceState(null, '', '#' + want)
   applyTab()
   if (opts && opts.focus && $('tab-' + t)) $('tab-' + t).focus()
+}
+
+function goProject(slug) {
+  openProject = slug
+  goTab('project')
 }
 
 function goWorkflow(name) {
@@ -1208,7 +1254,13 @@ $('nav').addEventListener('keydown', (e) => {
   e.preventDefault()
 })
 
-window.addEventListener('hashchange', () => { currentTab = readHash(); applyTab() })
+window.addEventListener('hashchange', () => { currentTab = readHash(); editingNote = false; applyTab() })
+document.addEventListener('change', (e) => {
+  const x = e.target.closest && e.target.closest('[data-xsel]')
+  if (!x) return
+  PSEL[x.dataset.xsel] = x.checked
+  renderProjectPage()
+})
 currentTab = readHash()
 applyTab()
 
@@ -1520,6 +1572,7 @@ const SI = {
   manual: '<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11m0-.5V5a1.5 1.5 0 0 1 3 0v6m0-3a1.5 1.5 0 0 1 3 0v5.5a6.5 6.5 0 0 1-6.5 6.5h-.8a6 6 0 0 1-5-2.7l-2.4-3.7a1.5 1.5 0 0 1 2.5-1.6L8 14"/>',
   play: '<path d="M7 4.5v15l12-7.5z"/>',
   power: '<path d="M12 3v8M6.3 6.7a8 8 0 1 0 11.4 0"/>',
+  edit: '<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14 7 3 3"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'
 }
 const svg = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SI[k] || SI.click) + '</svg>'
@@ -1648,6 +1701,223 @@ function renderWorkflowPage() {
     '<div class="wd-body"><h3 class="wd-steps-head">Steps <span>' + list.length + '</span></h3>' +
     (steps ? '<div class="steps-card"><ol class="steps">' + steps + '</ol></div>' : '<div class="empty">This workflow has no steps.</div>') +
     '</div></div></div>')
+}
+
+/* ------------------------------------------------------- projects --- */
+
+function projChips(c) {
+  const parts = []
+  if (c.workflows) parts.push(plural(c.workflows, 'workflow'))
+  if (c.assets) parts.push(plural(c.assets, 'asset'))
+  if (c.jobs) parts.push(plural(c.jobs, 'run'))
+  return parts.length
+    ? parts.map(x => '<span class="chip">' + x + '</span>').join('')
+    : '<span class="chip">Empty</span>'
+}
+
+function projCard(p, here) {
+  const isHere = here && p.id === here.id
+  return '<div class="wl-row" role="link" tabindex="0" data-open-project="' + esc(p.slug) + '">' +
+    '<div class="wl-top"><span class="mono-tile ' + (isHere ? 'pending' : '') + '" aria-hidden="true">' +
+    esc(String(p.name.charAt(0) || '?').toUpperCase()) + '</span>' +
+    '<div class="wl-main"><span class="wl-name">' + esc(p.name) + '</span>' +
+    '<span class="wl-site">' + esc(p.slug) + '</span></div>' +
+    (isHere ? '<span class="pill go">Showing</span>' : '') + '</div>' +
+    (p.note ? '<p class="wl-desc">' + esc(p.note) + '</p>' : '<p class="wl-desc none">No note</p>') +
+    '<div class="wl-foot">' + projChips(p.contents) +
+    (isHere ? '' : '<button class="btn sm" data-switch="' + esc(p.id) + '">Switch to</button>') +
+    '</div></div>'
+}
+
+/** What is ticked on the export card. Held here because the page is redrawn
+ *  under it on every state frame. */
+const PSEL = { workflows: true, assets: true, stats: true, values: false }
+let exportingProject = null
+let editingNote = false
+
+function exportChoice(p) {
+  const c = p.contents
+  return {
+    workflows: PSEL.workflows && c.workflows > 0,
+    assets: PSEL.assets && c.assets > 0,
+    stats: PSEL.stats && c.finishedRuns > 0,
+  }
+}
+
+function renderProjectPage() {
+  const host = $('project-one')
+  const p = (latest.projects || []).filter(x => x.slug === openProject)[0]
+  if (!p) {
+    return paint(host, '<div class="empty"><b>No project called ' + esc(openProject || '') + '</b>' +
+      'It may have been deleted or renamed.</div>')
+  }
+  const here = latest.activeProject
+  const isHere = here && here.id === p.id
+  const c = p.contents
+  const empty = c.workflows + c.jobs + c.assets + c.drafts === 0
+  const canDelete = !isHere && empty && latest.projects.length > 1
+  const id = esc(p.id)
+  const sel = exportChoice(p)
+  const any = sel.workflows || sel.assets || sel.stats
+
+  const why = isHere ? 'Switch to another project to delete this one'
+    : !empty ? 'Only an empty project can be deleted' : 'Delete project'
+  const actions =
+    (isHere ? '' : '<button class="btn primary lg" data-switch="' + id + '">Switch to</button>') +
+    '<button class="btn lg icon" data-rename="' + id + '" data-tip="Rename" aria-label="Rename project">' + svg('edit') + '</button>' +
+    '<button class="btn lg icon danger" ' + (canDelete ? 'data-delproj="' + id + '"' : 'disabled aria-disabled="true"') +
+    ' data-tip="' + why + '" aria-label="Delete project">' + svg('trash') + '</button>'
+
+  const lede = editingNote
+    ? '<div class="field"><textarea id="proj-note" maxlength="500" placeholder="What this project is for">' + esc(p.note || '') + '</textarea></div>' +
+      '<div class="actions" style="display:flex;gap:8px;margin-top:10px">' +
+      '<button class="btn primary" data-save-note="' + id + '">Save</button>' +
+      '<button class="btn" data-cancel-note="1">Cancel</button></div>'
+    : (p.note ? '<p class="wd-lede wf-desc">' + esc(p.note) + '</p>' : '<p class="wd-lede wf-desc none">No note.</p>') +
+      '<button class="linkbtn" style="margin-top:8px" data-edit-note="1">' + (p.note ? 'Edit note' : 'Add a note') + '</button>'
+
+  const row = (key, label, n, detail) => {
+    const off = !n
+    return '<label class="xp-row' + (off ? ' off' : '') + '"><input type="checkbox" data-xsel="' + key + '"' +
+      (PSEL[key] && !off ? ' checked' : '') + (off ? ' disabled' : '') + '>' +
+      '<span>' + label + '</span><span class="xp-n">' + (off ? 'None' : detail) + '</span></label>'
+  }
+  const values = sel.workflows
+    ? '<label class="xp-row sub"><input type="checkbox" data-xsel="values"' + (PSEL.values ? ' checked' : '') + '>' +
+      '<span>Include typed text</span>' +
+      (PSEL.values ? '<span class="xp-warn">Passwords and keys typed while recording go into the file.</span>' : '') + '</label>'
+    : ''
+
+  const facts = [
+    ['Created', new Date(p.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })],
+    ['Workflows', c.workflows],
+    ['Runs', c.jobs],
+    ['Assets', c.assets + (c.assetBytes ? ' &middot; ' + kb(c.assetBytes) : '')],
+  ]
+  if (c.drafts) facts.push(['Recordings', c.drafts])
+
+  paint(host,
+    '<div class="wd">' +
+    '<button class="back" data-goto="projects">&larr; Projects</button>' +
+    '<div class="wd-grid"><div class="wd-hero">' +
+    '<div class="wd-top"><div class="wd-title"><span class="mono-tile lg ' + (isHere ? 'pending' : '') + '" aria-hidden="true">' +
+    esc(String(p.name.charAt(0) || '?').toUpperCase()) + '</span><div style="min-width:0"><h2 class="wd-name">' + esc(p.name) + '</h2>' +
+    '<p class="wd-state">' + (isHere ? '<span class="wl-dot pending"></span><span><b>Showing</b> The dashboard and the extension are on this project.</span>'
+      : '<span>' + esc(p.slug) + '</span>') + '</p></div></div>' +
+    '<div class="wd-actions">' + actions + '</div></div>' +
+    '<div style="margin-top:26px">' + lede + '</div></div>' +
+    '<aside class="wd-aside"><dl class="wd-facts rows">' +
+    facts.map(f => '<div><dt>' + f[0] + '</dt><dd>' + f[1] + '</dd></div>').join('') + '</dl></aside>' +
+    '<div class="wd-body"><h3 class="wd-steps-head">Export</h3>' +
+    (c.workflows + c.assets + (c.finishedRuns || 0) === 0
+      ? '<p class="wd-lede wf-desc none">Nothing to export yet.</p></div></div></div>'
+      : '<div class="xp">' +
+    row('workflows', 'Workflows', c.workflows, c.workflows) + values +
+    row('assets', 'Assets', c.assets, c.assets + ' &middot; ' + kb(c.assetBytes || 0)) +
+    row('stats', 'Run history', c.finishedRuns, plural(c.finishedRuns || 0, 'run')) +
+    '<div class="xp-foot"><button class="btn primary lg" data-export="' + id + '"' +
+    (any && exportingProject !== p.id ? '' : ' disabled') + '>' + svg('capture') +
+    (exportingProject === p.id ? 'Preparing' : 'Download') + '</button></div>' +
+    '</div></div></div></div>'))
+}
+
+async function downloadProject(id) {
+  const p = (latest.projects || []).filter(x => x.id === id)[0]
+  if (!p) return
+  const sel = exportChoice(p)
+  const q = new URLSearchParams({
+    project: p.id, workflows: sel.workflows ? '1' : '0', assets: sel.assets ? '1' : '0',
+    stats: sel.stats ? '1' : '0', values: sel.workflows && PSEL.values ? '1' : '0',
+  })
+  exportingProject = id
+  renderProjectPage()
+  try {
+    const res = await fetch('/project.zip?' + q)
+    if (!res.ok) {
+      let m = res.statusText
+      try { m = (await res.json()).error } catch (e) {}
+      return tell('Could not export', m)
+    }
+    const name = (/filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '') || [])[1] || 'atelier-project.zip'
+    const url = URL.createObjectURL(await res.blob())
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
+  } catch (err) {
+    tell('Could not export', err.message)
+  } finally {
+    exportingProject = null
+    renderProjectPage()
+  }
+}
+
+/* The import dialog: read the file first, say what is in it, then ask. */
+async function sendPack(file, mode, extra) {
+  const q = new URLSearchParams(Object.assign({ mode: mode }, extra || {}))
+  const res = await fetch('/project-import?' + q, { method: 'POST', body: file, headers: { 'x-atelier-ui': '1' } })
+  const out = await res.json()
+  if (!res.ok) throw new Error(out.error || res.statusText)
+  return out
+}
+
+async function openImport(file) {
+  let info
+  try { info = (await sendPack(file, 'inspect')).pack }
+  catch (err) { return tell('Could not read that file', err.message) }
+
+  const inc = info.includes, n = info.counts
+  const row = (key, label, have, detail) =>
+    '<label class="xp-row' + (have ? '' : ' off') + '"><input type="checkbox" data-isel="' + key + '"' +
+    (have ? ' checked' : ' disabled') + '><span>' + label + '</span><span class="xp-n">' + (have ? detail : 'Not in this file') + '</span></label>'
+  $('imp-card').innerHTML = '<h3>Import project</h3>' +
+    '<div class="imp-file"><span>' + esc(file.name) + '</span><span>' + kb(file.size) + '</span></div>' +
+    '<input id="imp-name" value="' + esc(info.suggestedName) + '" aria-label="Project name">' +
+    '<div class="imp-list">' +
+    row('workflows', 'Workflows', inc.workflows && n.workflows > 0, n.workflows) +
+    row('assets', 'Assets', inc.assets && n.assets > 0, n.assets + ' &middot; ' + kb(info.assetBytes)) +
+    row('stats', 'Run history', inc.stats && n.runs > 0, plural(n.runs, 'run')) + '</div>' +
+    (inc.workflows ? '<p class="imp-note">Workflows arrive as drafts' +
+      (info.includesRecordedValues ? ', with the text typed while recording.' : ', without the text typed while recording.') + '</p>' : '') +
+    (info.notes || []).map(x => '<p class="imp-note">' + esc(x) + '</p>').join('') +
+    '<div class="actions"><button class="btn primary" id="imp-go">Import</button>' +
+    '<button class="btn" id="imp-stop">Cancel</button></div>'
+  const checked = (k) => { const el = document.querySelector('[data-isel="' + k + '"]'); return !!el && el.checked && !el.disabled }
+  // Run history is a run of a workflow: without the workflows it has nowhere to go.
+  const sync = () => {
+    const st = document.querySelector('[data-isel="stats"]')
+    if (!st) return
+    const ok = inc.stats && n.runs > 0 && checked('workflows')
+    st.disabled = !ok
+    if (!ok) st.checked = false
+    st.closest('.xp-row').classList.toggle('off', !ok)
+  }
+  $('imp-card').onchange = sync
+  sync()
+  $('imp-stop').onclick = () => $('imp').close()
+  $('imp-go').onclick = async () => {
+    const w = checked('workflows'), a = checked('assets'), s = checked('stats')
+    if (!w && !a) return tell('Nothing to import', 'Choose workflows or assets.')
+    $('imp-go').disabled = true
+    $('imp-go').textContent = 'Importing'
+    try {
+      const r = await sendPack(file, 'import', {
+        workflows: w ? '1' : '0', assets: a ? '1' : '0', stats: s ? '1' : '0', name: $('imp-name').value.trim(),
+      })
+      $('imp').close()
+      goProject(r.project.slug)
+      const said = (r.needValues || []).map(v => v.workflow + ' needs a value for: ' + v.steps.join(', ') + '.').concat(r.notes || [])
+      if (said.length) tell('Imported', (w ? 'Workflows are drafts. Read each one, then activate it. ' : '') + said.join(' '))
+    } catch (err) {
+      $('imp-go').disabled = false
+      $('imp-go').textContent = 'Import'
+      tell('Could not import', err.message)
+    }
+  }
+  $('imp').showModal()
 }
 
 function stepValue(step) {
@@ -1825,30 +2095,8 @@ function render(d) {
     '<span class="meta">' + p.contents.workflows + ' workflows · ' + p.contents.assets + ' assets</span>' +
     '</button></li>').join('')
 
-  $('projects').innerHTML = projects.map(p => {
-    const c = p.contents
-    const isHere = here && p.id === here.id
-    const empty = c.workflows + c.jobs + c.assets + c.drafts === 0
-    return '<article class="wf' + (isHere ? ' pending' : '') + '"><div class="wf-top">' +
-      '<span class="wf-name" style="cursor:default">' + esc(p.slug) + '</span>' +
-      (isHere ? '<span class="tag go">showing</span>' : '') +
-      '<span class="wf-actions">' +
-      (isHere ? '' : '<button class="btn" data-switch="' + esc(p.id) + '">Switch to</button>') +
-      '<button class="btn" data-rename="' + esc(p.id) + '">Rename</button>' +
-      // Only offered when it is actually possible: a button that always
-      // refuses teaches people to ignore buttons.
-      (!isHere && empty && projects.length > 1
-        ? '<button class="btn danger" data-delproj="' + esc(p.id) + '">Delete</button>' : '') +
-      '</span></div>' +
-      '<p class="wf-desc">' + esc(p.name) + (p.note ? ' — ' + esc(p.note) : '') + '</p>' +
-      '<div class="wf-meta"><span>' + plural(c.workflows, 'workflow') + '</span>' +
-      '<span>' + plural(c.jobs, 'run') + '</span>' +
-      '<span>' + plural(c.assets, 'asset') + '</span>' +
-      '<span>' + plural(c.drafts, 'recording') + '</span></div>' +
-      (empty || isHere ? '' :
-        '<div class="note info">Holds work, so it cannot be deleted until that is moved or removed.</div>') +
-      '</article>'
-  }).join('')
+  paint($('projects'), '<div class="wl">' + projects.map(p => projCard(p, here)).join('') + '</div>')
+  if (currentTab === 'project') renderProjectPage()
 
   if ($('mcp-project')) $('mcp-project').textContent = here ? here.name : 'this project'
   // The config belongs to whichever project is on screen, so switching project
@@ -2434,16 +2682,21 @@ $('proj-btn').onclick = (e) => {
 document.addEventListener('click', () => closeMenu())
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu() })
 
-$('proj-form').onsubmit = async (e) => {
-  e.preventDefault()
-  const name = $('proj-input').value.trim()
-  if (!name) return
-  try {
-    await post('/api/projects.create', { name })
-    $('proj-input').value = ''
-  } catch (err) {
-    tell('Could not create it', err.message)
-  }
+$('proj-new').onclick = () => ask({
+  title: 'New project',
+  field: { placeholder: 'Acme redesign' },
+  confirm: 'Create',
+  onConfirm: async (name) => {
+    if (!name || !name.trim()) return
+    try { goProject((await post('/api/projects.create', { name: name.trim() })).project.slug) }
+    catch (err) { tell('Could not create it', err.message) }
+  },
+})
+$('proj-import').onclick = () => $('proj-file').click()
+$('proj-file').onchange = () => {
+  const f = $('proj-file').files[0]
+  $('proj-file').value = ''
+  if (f) openImport(f)
 }
 
 /* ----------------------------------------------------------- actions --- */
@@ -2602,13 +2855,15 @@ document.addEventListener('click', async (e) => {
     const current = (latest.projects.filter(p => p.id === rn.dataset.rename)[0] || {}).name || ''
     return ask({
       title: 'Rename this project',
-      body: 'Nothing inside it moves, and its token is unchanged.',
       field: { value: current },
       confirm: 'Rename',
       onConfirm: async (name) => {
         if (!name || name === current) return
-        try { await post('/api/projects.rename', { id: rn.dataset.rename, name }) }
-        catch (err) { tell('Could not rename it', err.message) }
+        try {
+          const r = await post('/api/projects.rename', { id: rn.dataset.rename, name })
+          // The page is addressed by slug, and a rename changes it.
+          if (currentTab === 'project') goProject(r.project.slug)
+        } catch (err) { tell('Could not rename it', err.message) }
       },
     })
   }
@@ -2622,14 +2877,32 @@ document.addEventListener('click', async (e) => {
       confirm: 'Delete it',
       danger: true,
       onConfirm: async () => {
-        try { await post('/api/projects.delete', { id: dp.dataset.delproj }) }
-        catch (err) { tell('Could not delete it', err.message) }
+        try {
+          await post('/api/projects.delete', { id: dp.dataset.delproj })
+          if (currentTab === 'project') goTab('projects')
+        } catch (err) { tell('Could not delete it', err.message) }
       },
     })
   }
 
+  if (e.target.closest('[data-edit-note]')) { editingNote = true; return renderProjectPage() }
+  if (e.target.closest('[data-cancel-note]')) { editingNote = false; return renderProjectPage() }
+  const sn = e.target.closest('[data-save-note]')
+  if (sn) {
+    try { await post('/api/projects.setNote', { id: sn.dataset.saveNote, note: $('proj-note').value }) }
+    catch (err) { return tell('Could not save the note', err.message) }
+    editingNote = false
+    return renderProjectPage()
+  }
+  const ex = e.target.closest('[data-export]')
+  if (ex) return downloadProject(ex.dataset.export)
+
   const goto = e.target.closest('[data-goto]')
   if (goto) return goTab(goto.dataset.goto)
+
+  // Last of the project handlers: a card holds buttons of its own, and they win.
+  const op = e.target.closest('[data-open-project]')
+  if (op) return goProject(op.dataset.openProject)
 
   const pick = e.target.closest('[data-pick]')
   if (pick) {

@@ -68,6 +68,10 @@ export const routes: Record<string, Handler> = {
     project: repo.renameProject(b?.id ?? missing('id'), b?.name ?? missing('name')),
   }),
 
+  '/api/projects.setNote': (b) => ({
+    project: repo.setProjectNote(b?.id ?? missing('id'), String(b?.note ?? '')),
+  }),
+
   /** The switch. Everything the dashboard and the extension show follows this. */
   '/api/projects.activate': (b) => ({ project: repo.setActiveProject(b?.id ?? missing('id')) }),
 

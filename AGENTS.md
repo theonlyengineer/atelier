@@ -473,6 +473,19 @@ it. Every asset action in the dashboard has an MCP tool (`list_assets`, `tag_ass
 `list_tags`, `delete_tag`, `describe_asset`, `delete_asset`), so an agent can manage
 what a person can.
 
+**A project leaves as a zip and comes back as a new project, never over an old one.**
+`core/projectpack.ts` writes and reads the file; `core/zipread.ts` reads zips without a
+dependency and never touches the filesystem. The file holds workflows, assets and run
+statistics as chosen, a manifest with a hash of every file, and nothing else: not the
+project's MCP token, not the browser profile a workflow was recorded in, not what was
+typed into a run, and not text typed while recording unless it was asked for. An import
+checks the whole file before it writes, does the database half in one transaction, never
+switches the active project, and brings workflows in as drafts. Run history attaches to
+workflows, so it only comes with them. The download is secret and the import is a write,
+so `/project.zip` sends no CORS header and `/project-import` needs `x-atelier-ui`, which
+the CORS allow-list does not offer to a page. Files served from `/asset/` are `nosniff`,
+and anything that can carry script is sandboxed, because an imported file is not trusted.
+
 **An imported workflow carries its sites and not the permission to use them.** A browser
 grants site access only to a click inside the extension, so the popup lists every site
 a non-disabled workflow acts on that this browser lacks, with one *Allow* button that
