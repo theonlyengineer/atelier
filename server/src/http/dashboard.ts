@@ -137,6 +137,9 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   *{box-sizing:border-box}
   [hidden]{display:none!important}
   html,body{height:100%}
+  /* Room for the scrollbar is always reserved, so a page that grows past the
+     window does not shove everything left by the width of one. */
+  html{scrollbar-gutter:stable}
   body{margin:0;background:var(--page);color:var(--ink);
     font:14px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
   h1,h2,h3,.kpi .big,.brand b{font-family:var(--serif)}
@@ -266,22 +269,34 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
   .pad{padding:18px 20px}
 
-  .connect{padding:20px 22px;max-width:760px}
-  .connect h2{margin:0 0 8px;font-size:15px}
-  .connect p{margin:0 0 14px;font-size:12.5px;line-height:1.65;color:var(--dim)}
+  .subtabs{display:inline-flex;gap:2px;padding:3px;margin:0 0 16px;background:var(--sunk);
+    border:1px solid var(--line-2);border-radius:11px}
+  .subtabs button{all:unset;cursor:pointer;padding:6px 18px;border-radius:8px;font-size:13px;
+    font-weight:550;color:var(--dim)}
+  .subtabs button:hover{color:var(--ink)}
+  .subtabs button[aria-selected="true"]{background:var(--panel);color:var(--ink);
+    box-shadow:0 0 0 1px var(--line)}
+  .subtabs button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .connect{padding:22px 24px;max-width:640px}
+  .connect[hidden]{display:none}
+  .connect p{margin:0 0 14px;font-size:13px;line-height:1.55;color:var(--dim)}
   .connect pre{background:var(--sunk);border:1px solid var(--line);border-radius:10px;
     padding:13px 15px;font-size:11.5px;line-height:1.6;overflow:auto;margin:0;
     font-family:var(--mono)}
-  .connect-actions{display:flex;align-items:center;gap:10px;margin:14px 0 0;flex-wrap:wrap}
+  .connect-actions{display:flex;align-items:center;gap:10px;margin:10px 0 0;flex-wrap:wrap}
   .connect-actions #mcp-said{font-size:11.5px;color:var(--ok)}
   .connect-actions #ext-said,.connect-actions #ext-version{font-size:11.5px;color:var(--faint)}
-  .ext-steps{margin:0 0 14px;padding-left:20px;font-size:12.5px;line-height:1.65;color:var(--dim)}
-  .ext-steps li{margin-bottom:12px}
+  .ext-steps{margin:0;padding:0;list-style:none;counter-reset:s;font-size:13.5px;color:var(--ink)}
+  .ext-steps li{counter-increment:s;position:relative;padding:0 0 20px 38px;min-height:30px}
+  .ext-steps li:last-child{padding-bottom:0}
+  .ext-steps li::before{content:counter(s);position:absolute;left:0;top:-1px;width:26px;height:26px;
+    border-radius:50%;display:grid;place-items:center;background:var(--sunk);color:var(--dim);
+    font-size:12px;font-weight:600}
+  .ext-steps li > span{display:block;padding-top:2px;line-height:1.5}
   .ext-steps code{font-size:12px}
-  #ext-status{margin:0 0 14px}
-  .connect + .connect{margin-top:14px}
-  .connect-warn{margin:16px 0 0!important;padding:11px 13px;border-radius:9px;
-    background:var(--warn-soft);color:var(--warn)}
+  #ext-status{margin:0 0 22px;padding-bottom:18px;border-bottom:1px solid var(--line-2)}
+  #ext-status .tag{margin-right:8px}
+  .connect-warn{margin:14px 0 0!important;font-size:12.5px!important;color:var(--faint)!important}
 
   /* ------------------------------------------------------------ kpi --- */
   .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(232px,1fr));gap:14px}
@@ -438,21 +453,46 @@ export const dashboardHtml = (version: string) => `<!doctype html>
    * matches on what it was recorded with has nothing to say.
    */
   .wd{max-width:1180px}
-  .wd-body{display:grid;grid-template-columns:minmax(0,1fr);gap:28px;margin-top:26px;align-items:start}
-  @media (min-width:1040px){ .wd-body{grid-template-columns:minmax(0,1fr) 300px;gap:36px} }
+  /* The facts panel sits beside the hero and runs down the page with it, so
+     the title, the actions and what the workflow is for are one block. Narrow
+     screens put it under the hero, before the script. */
+  .wd-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:26px;
+    grid-template-areas:"hero" "aside" "body"}
+  .wd-hero{grid-area:hero;min-width:0}
+  .wd-body{grid-area:body;min-width:0}
+  .wd-aside{grid-area:aside}
+  @media (min-width:1040px){
+    .wd-grid{grid-template-columns:minmax(0,1fr) 300px;column-gap:36px;row-gap:0;
+      grid-template-areas:"hero aside" "body aside"}
+    .wd-aside{align-self:start;position:sticky;top:84px}
+  }
   .wd-aside{display:flex;flex-direction:column;gap:18px;padding:22px;background:var(--panel);
     border:1px solid var(--line);border-radius:16px}
-  @media (min-width:1040px){ .wd-aside{position:sticky;top:84px} }
-  .wd-title{display:flex;align-items:center;gap:16px;flex:1 1 260px;min-width:0}
   .back{all:unset;cursor:pointer;color:var(--faint);font-size:12.5px;margin-bottom:18px;
     display:inline-flex;align-items:center;gap:6px}
   .back:hover{color:var(--ink)}
-  .wd-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px 20px;flex-wrap:wrap}
+  .back:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  .wd-title{display:flex;align-items:center;gap:16px;flex:1 1 0;min-width:0}
+  .wd-top{display:flex;align-items:center;justify-content:space-between;gap:14px 20px}
+  .wd-actions{flex:none}
+  @media (max-width:640px){ .wd-top{flex-wrap:wrap} .wd-title{flex-basis:100%} }
   .wd-name{min-width:0;margin:0;font-family:var(--serif);font-size:31px;
     font-weight:600;line-height:1.15;letter-spacing:-.012em;overflow-wrap:anywhere}
-  .wd-actions{position:relative;display:flex;align-items:center;gap:8px;padding-top:3px}
-  .btn.lg{padding:8px 16px;font-size:13px}
-  .btn.icon{padding:8px 11px;font-size:15px;line-height:1;letter-spacing:.1em}
+  .wd-actions{display:flex;align-items:center;gap:8px}
+  .btn.lg{display:inline-flex;align-items:center;gap:8px;height:38px;box-sizing:border-box;
+    padding:0 16px;font-size:13px}
+  .btn svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round}
+  .btn.lg.icon{position:relative;justify-content:center;width:38px;padding:0}
+  .btn.lg.icon svg{width:17px;height:17px}
+  .btn.icon.danger{border-color:var(--line)}
+  .btn.icon.danger:hover{border-color:var(--bad)}
+  /* A name for an icon, on hover and on keyboard focus. */
+  .btn[data-tip]::after{content:attr(data-tip);position:absolute;top:calc(100% + 8px);left:50%;
+    transform:translateX(-50%);padding:4px 9px;border-radius:7px;background:var(--ink);color:var(--page);
+    font-size:11.5px;font-weight:500;white-space:nowrap;pointer-events:none;opacity:0;
+    transition:opacity .12s;z-index:20}
+  .btn[data-tip]:hover::after,.btn[data-tip]:focus-visible::after{opacity:1}
   .wd-state{display:flex;align-items:baseline;gap:9px;margin:5px 0 0;font-size:13.5px;color:var(--dim)}
   .wd-state .wl-dot{transform:translateY(-1px)}
   .wd-state b{color:var(--ink);font-weight:600;margin-right:7px}
@@ -477,15 +517,17 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .wd-steps-head span{font-weight:400;font-size:13px;color:var(--faint)}
 
   .steps{list-style:none;margin:0;padding:0;position:relative}
-  .steps::before{content:"";position:absolute;left:10px;top:22px;bottom:22px;width:2px;
+  .steps::before{content:"";position:absolute;left:14px;top:26px;bottom:26px;width:2px;
     background:var(--line-2);border-radius:2px}
-  .steps li{position:relative;padding:10px 0 10px 40px}
-  .st-node{position:absolute;left:0;top:10px;width:22px;height:22px;border-radius:50%;
-    display:grid;place-items:center;background:var(--page);box-shadow:inset 0 0 0 1.5px var(--line);
-    font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--faint)}
-  .steps li.warn .st-node{background:var(--warn);box-shadow:none;color:#1A1206;font-weight:700}
-  .steps li.bad .st-node{background:var(--bad);box-shadow:none;color:#fff;font-weight:700}
-  .st-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-height:24px}
+  .steps li{position:relative;padding:9px 0 9px 48px}
+  .st-node{position:absolute;left:0;top:7px;width:30px;height:30px;border-radius:50%;
+    display:grid;place-items:center;background:var(--sunk);color:var(--dim);
+    box-shadow:0 0 0 3px var(--panel)}
+  .st-node svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round}
+  .steps li.warn .st-node{background:var(--warn-soft);color:var(--warn)}
+  .steps li.bad .st-node{background:var(--bad-soft);color:var(--bad)}
+  .st-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-height:30px;padding-top:4px}
   .st-verb{flex:none;font-size:13.5px;font-weight:600}
   .st-target{flex:1 1 12ch;min-width:0;font-size:13.5px;color:var(--dim);overflow-wrap:anywhere}
   .st-target i{font-style:normal;color:var(--faint)}
@@ -857,61 +899,46 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       </div>
 
       <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect" hidden>
-        <section class="card connect" id="ext-card">
-          <h2>Install the browser extension</h2>
-          <p id="ext-status"></p>
-          <ol class="ext-steps">
-            <li>
-              <b>Download it</b> and unzip it somewhere it can stay. Chrome reads that folder every
-              time it starts, so it should not be a place you tidy.
-              <div class="connect-actions">
-                <a class="btn primary" id="ext-download" href="/extension.zip" download>Download extension</a>
-                <span id="ext-version"></span>
-              </div>
-            </li>
-            <li>
-              <b>Open <code>chrome://extensions</code></b> in a new tab. A web page is not allowed to
-              open that address for you, so copy it and paste it into the address bar.
-              <div class="connect-actions">
-                <button class="btn" id="ext-copy">Copy address</button>
-                <span id="ext-said"></span>
-              </div>
-            </li>
-            <li>
-              Turn on <b>Developer mode</b> (top right), choose <b>Load unpacked</b>, and pick the
-              unzipped <code>atelier-extension</code> folder.
-            </li>
-            <li>
-              <b>Pin Atelier</b> from the puzzle-piece menu, then open any tab. The line at the top of
-              this card turns to Connected on its own.
-            </li>
-          </ol>
-          <p class="connect-warn">
-            It asks for no site access when you install it. Permission is requested for one site at a
-            time, at the moment you start recording on it.
-          </p>
+        <div class="subtabs" role="tablist" aria-label="Connect">
+          <button role="tab" id="ctab-browser" aria-selected="true" aria-controls="cpanel-browser" data-ctab="browser">Browser</button>
+          <button role="tab" id="ctab-agent" aria-selected="false" aria-controls="cpanel-agent" data-ctab="agent" tabindex="-1">Agent</button>
+        </div>
+
+        <section class="card connect" id="cpanel-browser" role="tabpanel" aria-labelledby="ctab-browser">
+          <div id="ext-card">
+            <p id="ext-status"></p>
+            <ol class="ext-steps">
+              <li>
+                <span>Download and unzip it</span>
+                <div class="connect-actions">
+                  <a class="btn primary" id="ext-download" href="/extension.zip" download>Download</a>
+                  <span id="ext-version"></span>
+                </div>
+              </li>
+              <li>
+                <span>Open <code>chrome://extensions</code></span>
+                <div class="connect-actions">
+                  <button class="btn" id="ext-copy">Copy address</button>
+                  <span id="ext-said"></span>
+                </div>
+              </li>
+              <li>
+                <span>Turn on <b>Developer mode</b>, choose <b>Load unpacked</b>, pick the <code>atelier-extension</code> folder</span>
+              </li>
+            </ol>
+          </div>
         </section>
 
-        <section class="card connect">
-          <h2>Point an agent at <span id="mcp-project">this project</span></h2>
-          <p>
-            Save this as <code>.mcp.json</code> beside a repository and Claude Code has these tools,
-            with no copy of Atelier on that machine and nothing to build. The token in it belongs to
-            this project alone, so the agent is working here from its first call and never has to be
-            told where it is.
-          </p>
+        <section class="card connect" id="cpanel-agent" role="tabpanel" aria-labelledby="ctab-agent" hidden>
+          <p>Save as <code>.mcp.json</code> in your repo. It works on <b id="mcp-project">this project</b>.</p>
           <pre id="mcp-json">…</pre>
           <div class="connect-actions">
             <button class="btn" id="mcp-copy">Copy</button>
             <a class="btn" id="mcp-download" href="/mcp.json" download=".mcp.json">Download</a>
-            <button class="btn danger" id="mcp-rotate">Issue a new token</button>
+            <button class="btn danger" id="mcp-rotate">New token</button>
             <span id="mcp-said"></span>
           </div>
-          <p class="connect-warn">
-            This token is the key to everything the daemon can do to a browser, inside this project.
-            Treat it the way you would treat a password — it does not belong in a repo.
-            Issuing a new one stops every config file carrying the old one from working.
-          </p>
+          <p class="connect-warn">The token is a password. Keep it out of git.</p>
         </section>
       </div>
     </main>
@@ -997,12 +1024,12 @@ const tell = (title, body) => ask({ title, body, confirm: 'OK', quiet: true })
 const TABS = ['overview', 'workflows', 'runs', 'assets', 'projects', 'connect', 'workflow']
 const TITLES = {
   overview: ['Overview', 'A little of everything, so the first screen answers the question'],
-  workflows: ['Workflows', ''],
+  workflows: ['Workflows', 'What this project can do, and whether it still can'],
   runs: ['Runs', 'What has run, and how it went'],
   assets: ['Assets', 'What the workflows produced'],
   projects: ['Projects', 'Separate bodies of work. Workflows, runs and assets belong to exactly one'],
-  connect: ['Connect', 'Point an agent at this project — the config, and the token in it'],
-  workflow: ['Workflows', ''],
+  connect: ['Connect', 'A browser to run in, and an agent to call it'],
+  workflow: ['Workflows', 'Every step, in the order replay runs them'],
 }
 
 /* Held outside render(), which runs on every state frame and every 25s
@@ -1369,7 +1396,25 @@ let editingStep = null
 let editingDesc = false
 /** Whether the page's overflow menu is open. Held here because the page is
  *  redrawn underneath it. */
-let menuOpen = false
+/* Line icons, one per kind of step and one per page action. */
+const SI = {
+  navigate: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  click: '<path d="m5 3 14 7-6 2-2 6z"/>',
+  type: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+  select: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="m8.5 11 3.5 3.5 3.5-3.5"/>',
+  check: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/>',
+  uncheck: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12h7"/>',
+  upload: '<path d="M12 16V4m0 0L8 8m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  key: '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>',
+  scroll: '<path d="M12 3v18m0-18L8.5 6.5M12 3l3.5 3.5M12 21l-3.5-3.5M12 21l3.5-3.5"/>',
+  wait: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  capture: '<path d="M12 4v11m0 0-4-4m4 4 4-4M4 19h16"/>',
+  manual: '<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11m0-.5V5a1.5 1.5 0 0 1 3 0v6m0-3a1.5 1.5 0 0 1 3 0v5.5a6.5 6.5 0 0 1-6.5 6.5h-.8a6 6 0 0 1-5-2.7l-2.4-3.7a1.5 1.5 0 0 1 2.5-1.6L8 14"/>',
+  play: '<path d="M7 4.5v15l12-7.5z"/>',
+  power: '<path d="M12 3v8M6.3 6.7a8 8 0 1 0 11.4 0"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'
+}
+const svg = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + (SI[k] || SI.click) + '</svg>'
 
 /* A step as the sentence it is: what it does, then what it does it to. */
 const STEP_VERBS = {
@@ -1428,7 +1473,7 @@ function renderWorkflowPage() {
     const note = tone
       ? '<p class="st-note ' + tone + '">' + esc(String(h.detail).split('. ')[0].split(' ').join(' ').replace(/[.]$/, '')) + '. Repoint it from the popup.</p>'
       : ''
-    return '<li class="' + tone + '"><span class="st-node">' + (i + 1) + '</span>' +
+    return '<li class="' + tone + '"><span class="st-node" aria-hidden="true">' + svg(step.kind) + '</span>' +
       '<div class="st-line">' + stepSentence(step) + drop + '</div>' + value + note + '</li>'
   }).join('')
 
@@ -1442,17 +1487,17 @@ function renderWorkflowPage() {
   else if (st === 'ok') { dot = 'ok'; lead = 'Healthy' }
   else { lead = 'Not run yet' }
 
-  const primary =
-    (w.status === 'draft' ? '<button class="btn primary lg" data-activate="' + esc(w.name) + '">Activate</button>' : '') +
-    (w.status === 'disabled' ? '<button class="btn primary lg" data-status="active" data-name="' + esc(w.name) + '">Enable</button>' : '') +
+  const name = esc(w.name)
+  const actions =
+    (w.status === 'draft' ? '<button class="btn primary lg" data-activate="' + name + '">Activate</button>' : '') +
+    (w.status === 'disabled' ? '<button class="btn primary lg" data-status="active" data-name="' + name + '">Enable</button>' : '') +
     (w.status !== 'disabled'
-      ? '<button class="btn lg' + (w.status === 'active' ? ' primary' : '') + '" data-test="' + esc(w.name) + '">Test run</button>'
-      : '')
-  const menu = menuOpen
-    ? '<div class="menu" role="menu">' +
-      (w.status === 'active' ? '<button role="menuitem" data-status="disabled" data-name="' + esc(w.name) + '">Disable</button>' : '') +
-      '<button role="menuitem" class="danger" data-delete="' + esc(w.name) + '">Delete workflow</button></div>'
-    : ''
+      ? '<button class="btn lg' + (w.status === 'active' ? ' primary' : '') + '" data-test="' + name + '">' + svg('play') + 'Test run</button>'
+      : '') +
+    (w.status === 'active'
+      ? '<button class="btn lg icon" data-status="disabled" data-name="' + name + '" data-tip="Disable" aria-label="Disable">' + svg('power') + '</button>'
+      : '') +
+    '<button class="btn lg icon danger" data-delete="' + name + '" data-tip="Delete" aria-label="Delete workflow">' + svg('trash') + '</button>'
 
   const passes = (w.inputs || []).length
     ? (w.inputs || []).map(i => '<code>' + esc(i.name) + '</code>').join(' ')
@@ -1475,18 +1520,14 @@ function renderWorkflowPage() {
   paint(host,
     '<div class="wd">' +
     '<button class="back" data-goto="workflows">&larr; Workflows</button>' +
+    '<div class="wd-grid"><div class="wd-hero">' +
     '<div class="wd-top"><div class="wd-title"><span class="mono-tile lg ' + tone + '" aria-hidden="true">' +
     esc(monoOf(w)) + '</span><div style="min-width:0"><h2 class="wd-name">' + esc(w.name) + '</h2>' +
     '<p class="wd-state">' + (dot ? '<span class="wl-dot ' + dot + '"></span>' : '') +
     '<span><b>' + lead + '</b>' + (rest ? ' ' + esc(rest) : '') + '</span></p>' +
     (w.runs && w.runs.total ? '<p class="wd-runs">' + runStrip(w.runs) + '</p>' : '') + '</div></div>' +
-    '<div class="wd-actions">' + primary +
-    '<button class="btn lg icon" data-menu="1" aria-haspopup="menu" aria-expanded="' + menuOpen +
-    '" aria-label="More actions">&middot;&middot;&middot;</button>' + menu + '</div></div>' +
-    '<div class="wd-body"><div class="wd-main">' + lede +
-    '<h3 class="wd-steps-head">Steps <span>' + list.length + '</span></h3>' +
-    (steps ? '<div class="steps-card"><ol class="steps">' + steps + '</ol></div>' : '<div class="empty">This workflow has no steps.</div>') +
-    '</div>' +
+    '<div class="wd-actions">' + actions + '</div></div>' +
+    '<div style="margin-top:26px">' + lede + '</div></div>' +
     '<aside class="wd-aside"><dl class="wd-facts">' +
     '<div><dt>Runs on</dt><dd>' + esc((w.origins || []).join(', ')) + '</dd></div>' +
     '<div><dt>The agent passes</dt><dd>' + passes + '</dd></div>' +
@@ -1495,7 +1536,10 @@ function renderWorkflowPage() {
     '<div><dt>Pause between steps</dt><dd><span class="delay"><input id="wf-delay" type="number" min="1" step="0.5" value="' +
     ((w.stepDelayMs || 1000) / 1000) + '" aria-label="Seconds to pause between steps"><span>s</span>' +
     '<button class="btn" data-save-delay="' + esc(w.name) + '">Save</button></span></dd></div>' +
-    '</dl></aside></div></div>')
+    '</dl></aside>' +
+    '<div class="wd-body"><h3 class="wd-steps-head">Steps <span>' + list.length + '</span></h3>' +
+    (steps ? '<div class="steps-card"><ol class="steps">' + steps + '</ol></div>' : '<div class="empty">This workflow has no steps.</div>') +
+    '</div></div></div>')
 }
 
 function stepValue(step) {
@@ -1959,19 +2003,15 @@ function renderExtension(d) {
 
   let line
   if (!bundled) {
-    line = '<span class="tag warn">not bundled</span> This daemon has no copy of the extension to ' +
-      'hand out. Run it from a checkout, or rebuild the image, then reload this page.'
+    line = '<span class="tag warn">not bundled</span> This daemon has no extension to hand out.'
   } else if (!browsers.length) {
-    line = '<span class="tag warn">not connected</span> No browser has the extension loaded yet. ' +
-      'Follow the steps below; this line updates by itself the moment it reaches the daemon.'
+    line = '<span class="tag warn">not connected</span> No browser yet.'
   } else {
     const stale = browsers.filter(b => b.version !== bundled)
     line = '<span class="tag ok">connected</span> ' +
       browsers.map(b => esc(b.label || 'a browser') + (b.version ? ' (v' + esc(b.version) + ')' : '')).join(', ') + '.'
     if (stale.length) {
-      line += ' <span class="tag warn">out of date</span> This daemon carries v' + esc(bundled) +
-        '. Download it again, replace the folder you loaded, then press the reload arrow on ' +
-        'chrome://extensions.'
+      line += ' <span class="tag warn">out of date</span> v' + esc(bundled) + ' is available. Download it, replace the folder, reload it.'
     }
   }
   $('ext-status').innerHTML = line
@@ -2086,10 +2126,31 @@ $('wf-import-file').addEventListener('change', (e) => {
   if (file) importWorkflows(file)
 })
 
+/* Connect's two tabs. Static markup, so nothing redraws them; the choice is a
+   variable only so a reload of the page does not matter. */
+function showConnectTab(which) {
+  for (const t of ['browser', 'agent']) {
+    $('cpanel-' + t).hidden = t !== which
+    const b = $('ctab-' + t)
+    b.setAttribute('aria-selected', String(t === which))
+    b.tabIndex = t === which ? 0 : -1
+  }
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-ctab]')
+  if (t) showConnectTab(t.dataset.ctab)
+})
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.closest && e.target.closest('[data-ctab]')) {
+    const next = e.target.dataset.ctab === 'browser' ? 'agent' : 'browser'
+    showConnectTab(next)
+    $('ctab-' + next).focus()
+  }
+})
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeExportMenu()
-    if (menuOpen) { menuOpen = false; renderWorkflowPage() }
   }
   // A row is a link in everything but the element it is drawn with.
   const row = e.target.closest && e.target.closest('.wl-row')
@@ -2100,17 +2161,8 @@ document.addEventListener('keydown', (e) => {
 })
 
 document.addEventListener('click', async (e) => {
-  // The two menus close on any click that lands outside them.
+  // The export menu closes on any click that lands outside it.
   if (!e.target.closest('.menu-wrap')) closeExportMenu()
-  if (menuOpen && !e.target.closest('.wd-actions')) { menuOpen = false; renderWorkflowPage() }
-  const toggle = e.target.closest('[data-menu]')
-  if (toggle) { menuOpen = !menuOpen; return renderWorkflowPage() }
-  // Choosing something from the page menu closes it first, so the redraw that
-  // follows the change does not bring it back.
-  if (e.target.closest('.wd-actions .menu [data-status], .wd-actions .menu [data-delete]')) {
-    menuOpen = false
-    renderWorkflowPage()
-  }
 
   const open = e.target.closest('[data-open]')
   if (open) return goWorkflow(open.dataset.open)

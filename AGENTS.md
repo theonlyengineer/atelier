@@ -458,8 +458,8 @@ page: Activate is on the workflow's own page, after its steps and origins
 have been read, and no list row offers it. An undescribed workflow still reads
 as undescribed in the row and on the page, in words that say the sentence is
 standing in. On the workflow page a step is silent unless it is not fine: its
-rail node is coloured and its note is shown, otherwise it is one line. Rare
-or destructive actions (Disable, Delete) sit behind the overflow menu; Remove
+rail node is coloured and its note is shown, otherwise it is one line. Disable
+and Delete are icon buttons beside the primary action, each with an `aria-label` and a tooltip; Remove
 step is revealed on hover and on focus, and always shown where nothing hovers.
 
 **A confirm raised from inside a modal `<dialog>` must itself be a `<dialog>`.**

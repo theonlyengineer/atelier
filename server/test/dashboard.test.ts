@@ -127,7 +127,7 @@ test('the dashboard opens on the overview, which shows a little of everything', 
   assert.ok(await page.evaluate(`!!document.querySelector('#chart-donut svg')`), 'an outcomes chart')
   assert.ok(await page.evaluate(`document.querySelectorAll('#ov-workflows .row').length > 0`), 'a workflow summary')
   assert.equal(
-    await page.evaluate(`[...document.querySelectorAll('[role="tabpanel"]')].filter(p => !p.hidden).length`),
+    await page.evaluate(`[...document.querySelectorAll('.main > [role="tabpanel"]')].filter(p => !p.hidden).length`),
     1,
   )
   await page.close()
@@ -321,7 +321,7 @@ test('an unknown hash falls back rather than showing nothing', skip, async () =>
   await page.waitForFunction(`document.querySelectorAll('.kpi').length > 0`, { timeout: 8000 })
   assert.equal(await selected(page), 'overview')
   assert.equal(
-    await page.evaluate(`[...document.querySelectorAll('[role="tabpanel"]')].filter(p => !p.hidden).length`),
+    await page.evaluate(`[...document.querySelectorAll('.main > [role="tabpanel"]')].filter(p => !p.hidden).length`),
     1,
   )
   await page.close()
@@ -459,7 +459,8 @@ test('the header runs from the sidebar to the far edge, with the drawer handle o
   })()`)) as Record<string, number>
 
   assert.ok(Math.abs(geometry.headLeft! - geometry.sideRight!) < 2, 'it starts where the menu ends')
-  assert.ok(Math.abs(geometry.headRight! - geometry.w!) < 2, 'and runs to the edge')
+  // The scrollbar's room is reserved (scrollbar-gutter), so the far edge is one gutter in.
+  assert.ok(geometry.w! - geometry.headRight! <= 20, 'and runs to the edge')
   assert.ok(geometry.handleLeft! - geometry.headLeft! < 40, 'the handle is its leftmost thing')
   assert.ok(geometry.rightLeft! > geometry.w! / 2, 'and the frame controls are at the other end')
   await page.close()
@@ -887,6 +888,7 @@ test('issuing a new token retires the old one, and asks before it does', skip, a
   await page.waitForFunction(`document.getElementById('mcp-json').textContent.includes('mcpServers')`, {
     timeout: 8000,
   })
+  await page.click('#ctab-agent')
   await page.click('#mcp-rotate')
   await page.waitForSelector('#ask[open]', { timeout: 4000 })
   await page.click('#ask-go')
@@ -1129,12 +1131,13 @@ test('the listing says which workflows nobody has explained', skip, async () => 
 test('a workflow can be turned off without being lost, and back on', skip, async () => {
   const page = await open()
   await page.evaluate(`location.hash = '#workflow/has-a-page'`)
-  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
-  // Disabling is rare, so it lives behind the overflow control.
-  assert.equal(await page.evaluate(`!!document.querySelector('#workflow-one [data-status="disabled"]')`), false)
-  await page.click('#workflow-one [data-menu]')
-  await page.waitForSelector('#workflow-one .menu [data-status="disabled"]', { timeout: 4000 })
-  await page.click('#workflow-one .menu [data-status="disabled"]')
+  await page.waitForSelector('#workflow-one [data-status="disabled"]', { timeout: 8000 })
+  // An icon, so it has to carry a name of its own.
+  assert.equal(
+    await page.evaluate(`document.querySelector('#workflow-one [data-status="disabled"]').getAttribute('aria-label')`),
+    'Disable',
+  )
+  await page.click('#workflow-one [data-status="disabled"]')
   await page.waitForFunction(`!!document.querySelector('#workflow-one [data-status="active"]')`, {
     timeout: 8000,
   })
@@ -1155,10 +1158,12 @@ test('a workflow can be turned off without being lost, and back on', skip, async
 test('deleting a workflow asks first, and says what disabling would do instead', skip, async () => {
   const page = await open()
   await page.evaluate(`location.hash = '#workflow/has-a-page'`)
-  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
-  await page.click('#workflow-one [data-menu]')
-  await page.waitForSelector('#workflow-one .menu [data-delete]', { timeout: 4000 })
-  await page.click('#workflow-one .menu [data-delete]')
+  await page.waitForSelector('#workflow-one [data-delete]', { timeout: 8000 })
+  assert.equal(
+    await page.evaluate(`document.querySelector('#workflow-one [data-delete]').getAttribute('aria-label')`),
+    'Delete workflow',
+  )
+  await page.click('#workflow-one [data-delete]')
   await page.waitForSelector('#ask[open]', { timeout: 4000 })
   const body = (await page.evaluate(`document.querySelector('#ask-card p').textContent`)) as string
   assert.match(body, /disable it instead/i)
@@ -1625,6 +1630,24 @@ test('Connect walks through installing the extension, and the download is offere
   await page.close()
 })
 
+test('Connect has two tabs, Browser first, and only the chosen one is shown', skip, async () => {
+  const page = await open()
+  await page.evaluate(`location.hash = '#connect'`)
+  await page.waitForSelector('#ctab-browser', { timeout: 8000 })
+  const shown = () => page.evaluate(
+    `['browser','agent'].filter(t => !document.getElementById('cpanel-' + t).hidden)`,
+  )
+  assert.deepEqual(await shown(), ['browser'])
+  await page.click('#ctab-agent')
+  assert.deepEqual(await shown(), ['agent'])
+  assert.equal(await page.evaluate(`document.getElementById('ctab-agent').getAttribute('aria-selected')`), 'true')
+  assert.ok(String(await page.evaluate(`document.getElementById('mcp-json').textContent`)).includes('mcpServers'))
+  await page.focus('#ctab-agent')
+  await page.keyboard.press('ArrowLeft')
+  assert.deepEqual(await shown(), ['browser'])
+  await page.close()
+})
+
 test('the card says not connected until a browser says hello, then says connected without a reload', skip, async () => {
   const { WebSocket } = await import('ws')
   const page = await open()
@@ -1744,15 +1767,7 @@ test('a state frame that changes nothing visible does not rebuild the list or cl
   )
 
   await page.evaluate(`location.hash = '#workflow/zz-fine'`)
-  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
-  await page.click('#workflow-one [data-menu]')
-  await page.waitForSelector('#workflow-one .menu', { timeout: 4000 })
-  await page.evaluate(`render(latest)`)
-  assert.equal(
-    await page.evaluate(`!!document.querySelector('#workflow-one .menu')`),
-    true,
-    'the open menu survives a frame',
-  )
+  await page.waitForSelector('#workflow-one #wf-delay', { timeout: 8000 })
   // Half-typed text survives one too.
   await page.evaluate(`document.getElementById('wf-delay').value = '3.5'`)
   await page.evaluate(`render(latest)`)
@@ -1760,20 +1775,27 @@ test('a state frame that changes nothing visible does not rebuild the list or cl
   await page.close()
 })
 
-test('the page menu closes on Escape and on a click elsewhere', skip, async () => {
+test('the facts panel sits beside the hero, and every step carries an icon', skip, async () => {
   listFixtures()
   const page = await open()
+  await page.setViewport({ width: 1440, height: 900 })
   await page.evaluate(`location.hash = '#workflow/zz-fine'`)
-  await page.waitForSelector('#workflow-one [data-menu]', { timeout: 8000 })
-  await page.click('#workflow-one [data-menu]')
-  await page.waitForSelector('#workflow-one .menu', { timeout: 4000 })
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(`!document.querySelector('#workflow-one .menu')`, { timeout: 4000 })
+  await page.waitForSelector('#workflow-one .wd-aside', { timeout: 8000 })
+  const box = (await page.evaluate(`(() => {
+    const r = (q) => document.querySelector('#workflow-one ' + q).getBoundingClientRect()
+    const a = r('.wd-aside'), t = r('.wd-title'), x = r('.wd-actions')
+    return { asideLeft: a.left, asideTop: a.top, titleRight: t.right, titleTop: t.top,
+             actionsRight: x.right, actionsTop: x.top, asideLeftEdge: a.left }
+  })()`)) as Record<string, number>
+  assert.ok(box.asideLeft > box.actionsRight, 'the panel is to the right of the actions, not under them')
+  assert.ok(Math.abs(box.asideTop - box.titleTop) < 24, 'and starts level with the hero')
+  assert.ok(box.actionsTop - box.titleTop < 40, 'the actions are on the title row')
 
-  await page.click('#workflow-one [data-menu]')
-  await page.waitForSelector('#workflow-one .menu', { timeout: 4000 })
-  await page.evaluate(`document.querySelector('#workflow-one .wd-name').click()`)
-  await page.waitForFunction(`!document.querySelector('#workflow-one .menu')`, { timeout: 4000 })
+  const missing = await page.evaluate(
+    `[...document.querySelectorAll('#workflow-one .steps li')].filter(li => !li.querySelector('.st-node svg path, .st-node svg circle, .st-node svg rect')).length`,
+  )
+  assert.equal(missing, 0, 'no step is without an icon')
+  assert.equal(await page.evaluate(`!!document.querySelector('#workflow-one [data-menu]')`), false, 'no overflow menu')
   await page.close()
 })
 
