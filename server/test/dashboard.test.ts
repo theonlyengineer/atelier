@@ -1799,7 +1799,7 @@ test('a draft is activated from its own page, and only a step that is not fine s
   )
   assert.match(
     await page.evaluate(`document.querySelector('#workflow-one .st-note').innerText`) as string,
-    /Repoint it from the Atelier popup/,
+    /Repoint it from the popup/,
   )
 
   await page.evaluate(`location.hash = '#workflow/zz-fine'`)

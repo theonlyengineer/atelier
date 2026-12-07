@@ -138,6 +138,6 @@ function summarise(steps: StepHealth[], degraded: StepHealth[], state: HealthSta
   const positional = degraded.filter((s) => s.matchedStrategy === 'xpath' || s.matchedStrategy === 'css').length
   const lead = `${degraded.length} of ${total} steps are matching on a weaker selector than recorded`
   return positional > 0
-    ? `${lead} — ${positional} of them on position in the page, which will break when the layout next changes.`
-    : `${lead}. Still working, but the page has moved under this workflow.`
+    ? `${lead}; ${positional} on page position, which breaks when the layout changes.`
+    : `${lead}. Still working, but the page has moved.`
 }

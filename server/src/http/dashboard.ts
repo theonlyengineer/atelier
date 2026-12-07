@@ -941,14 +941,6 @@ const ago = (iso) => {
 }
 const kb = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.round(n / 1024) + 'kB'
 
-/* What a workflow does, for when nobody has said what it is for. Composed here
-   rather than stored, so an undescribed workflow can be told apart from a
-   described one — which is the whole reason to ask. */
-const summarise = (w) =>
-  (w.produces === 'none' ? 'Runs' : 'Produces ' + w.produces) +
-  ((w.inputs || []).length ? ' from ' + w.inputs.map(i => i.name).join(', ') : '') +
-  ' by replaying ' + plural(w.steps, 'recorded step') + '.'
-
 /* --------------------------------------------------------------- ask --- */
 
 /**
@@ -1227,7 +1219,7 @@ function wlRow(w) {
     '<div class="wl-main"><span class="wl-name">' + esc(w.name) + '</span>' +
     (w.description
       ? '<span class="wl-desc">' + esc(w.description) + '</span>'
-      : '<span class="wl-desc none">Not described yet. ' + esc(summarise(w)) + '</span>') +
+      : '<span class="wl-desc none">Not described yet</span>') +
     '</div>' +
     '<div class="wl-cell site"><b>' + esc(site) + '</b><small>' + plural(w.steps, 'step') +
     (w.produces && w.produces !== 'none' ? ', ' + esc(w.produces) : '') + '</small></div>' +
@@ -1367,7 +1359,7 @@ function stepSentence(step) {
   let tail = ''
   if (step.kind === 'type' && step.valueMode === 'static' && step.sampleValue === '') verb = 'Clear'
   if (step.kind === 'wait') {
-    verb = step.note && step.note.indexOf('to go') > 0 ? 'Wait until it goes away:' : 'Wait until it appears:'
+    verb = step.note && step.note.indexOf('to go') > 0 ? 'Wait until it goes away' : 'Wait until it appears'
   }
   if (step.kind === 'capture') {
     const as = step.capture && step.capture.as
@@ -1409,7 +1401,7 @@ function renderWorkflowPage() {
     // Said only when there is something to say. A step that matches on what it
     // was recorded with is the normal case and does not announce itself.
     const note = tone
-      ? '<p class="st-note ' + tone + '">' + esc(h.detail) + ' Repoint it from the Atelier popup.</p>'
+      ? '<p class="st-note ' + tone + '">' + esc(String(h.detail).split('. ')[0].split(' ').join(' ').replace(/[.]$/, '')) + '. Repoint it from the popup.</p>'
       : ''
     return '<li class="' + tone + '"><span class="st-node">' + (i + 1) + '</span>' +
       '<div class="st-line">' + stepSentence(step) + drop + '</div>' + value + note + '</li>'
@@ -1450,9 +1442,9 @@ function renderWorkflowPage() {
       '<button class="btn" data-cancel-desc="1">Cancel</button></div>'
     : (w.description
         ? '<p class="wd-lede wf-desc">' + esc(w.description) + '</p>'
-        : '<p class="wd-lede wf-desc none">Not described yet. ' + esc(summarise(w)) + '</p>') +
+        : '<p class="wd-lede wf-desc none">Not described yet.</p>') +
       '<button class="linkbtn" style="margin-top:8px" data-edit-desc="1">' +
-      (w.description ? 'Edit description' : 'Say what it is for') + '</button>'
+      (w.description ? 'Edit description' : 'Add a description') + '</button>'
 
   paint(host,
     '<div class="wd">' +
@@ -1485,7 +1477,7 @@ function stepValue(step) {
   const edit = '<button class="linkbtn st-edit-link" data-edit="' + esc(step.id) + '">Edit value</button>'
   if (step.valueMode === 'dynamic') {
     return '<div class="step-val dyn"><code>{{' + esc(step.inputName || '') + '}}</code> is filled in by the agent</div>' +
-      '<p class="step-sample">A test run types: ' + esc(step.sampleValue || '(nothing)') + '</p>' + edit
+      (step.sampleValue ? '<p class="step-sample">Test runs type: ' + esc(step.sampleValue) + '</p>' : '') + edit
   }
   const body = step.sampleValue === undefined || step.sampleValue === null
     ? '<div class="step-val none">No value yet</div>'
