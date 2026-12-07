@@ -666,6 +666,17 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       </div>
 
       <div role="tabpanel" id="panel-workflows" aria-labelledby="tab-workflows" hidden>
+        <!-- Static on purpose: #workflows is redrawn on every state push, and a
+             checkbox or a file picker rebuilt under the pointer loses the click. -->
+        <div class="sec-head" id="wf-tools">
+          <button class="btn" id="wf-export">Export all</button>
+          <label style="font-size:12px;color:var(--faint);display:flex;align-items:center;gap:6px">
+            <input type="checkbox" id="wf-export-values">
+            Include the text typed while recording (may contain secrets)
+          </label>
+          <button class="btn more" id="wf-import">Import&hellip;</button>
+          <input type="file" id="wf-import-file" accept=".json,application/json" hidden>
+        </div>
         <div id="workflows"></div>
       </div>
 
@@ -1723,6 +1734,49 @@ async function post(path, body) {
   if (payload.ok === false) throw new Error(payload.error)
   return payload.result
 }
+
+function download(filename, content) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+async function exportWorkflows() {
+  const withValues = $('wf-export-values').checked
+  try {
+    const { bundle } = await post('/api/workflows.export', { includeValues: withValues })
+    const day = new Date().toISOString().slice(0, 10)
+    download('atelier-workflows-' + day + (withValues ? '-with-values' : '') + '.json',
+      JSON.stringify(bundle, null, 2))
+  } catch (err) { tell('Could not export', err.message) }
+}
+
+async function importWorkflows(file) {
+  let bundle
+  try { bundle = JSON.parse(await file.text()) }
+  catch { return tell('Could not import', file.name + ' is not valid JSON.') }
+  try {
+    const r = await post('/api/workflows.import', { bundle, onConflict: 'rename' })
+    const parts = [plural(r.imported.length, 'workflow') + ' imported as drafts. Read each one, then activate it.']
+    const renamed = r.imported.filter(i => i.name !== i.savedAs)
+    if (renamed.length) parts.push('Name already in use, saved as: ' + renamed.map(i => i.savedAs).join(', ') + '.')
+    for (const n of r.needValues) parts.push(n.workflow + ' needs a value for: ' + n.steps.join(', ') + '.')
+    tell('Imported', parts.join(' '))
+  } catch (err) { tell('Could not import', err.message) }
+}
+
+$('wf-export').addEventListener('click', exportWorkflows)
+$('wf-import').addEventListener('click', () => $('wf-import-file').click())
+$('wf-import-file').addEventListener('change', (e) => {
+  const file = e.target.files[0]
+  e.target.value = ''
+  if (file) importWorkflows(file)
+})
 
 document.addEventListener('click', async (e) => {
   const open = e.target.closest('[data-open]')

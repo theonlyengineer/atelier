@@ -233,3 +233,69 @@ test('daemon-host save retains project-token isolation for both allowed and deni
  const positive=await save(own.id,destination);assert.notEqual(positive.result.isError,true);assert.equal(readFileSync(destination).toString(),'own copied bytes')
  const negative=await save(foreign.id,denied);assert.equal(negative.result.isError,true);assert.match(negative.result.content[0].text,/no asset/);assert.equal(existsSync(denied),false)
 })
+
+/* ------------------------------------------------- export and import --- */
+
+async function callTool(sessionId: string, id: number, name: string, args: object) {
+  const res = await fetch(URL, {
+    method: 'POST',
+    headers: { ...HEADERS, 'mcp-session-id': sessionId },
+    body: rpc(id, 'tools/call', { name, arguments: args }),
+  })
+  return (await readResult(res)).result
+}
+
+test('an agent can export workflows but is never handed a static value', async () => {
+  repo.saveWorkflow({
+    projectId,
+    name: 'agent-export',
+    description: '',
+    status: 'active',
+    origins: ['https://e.test'],
+    profileId: null,
+    inputs: [],
+    produces: 'none',
+    steps: [
+      {
+        id: 'k', kind: 'type', target: 'API key', timeoutMs: 5000, valueMode: 'static',
+        value: 'sk-mcp-secret', sampleValue: 'sk-mcp-secret',
+        selectors: [{ strategy: 'id', value: '#k', score: 92 }],
+      },
+    ],
+  } as never)
+  const sessionId = await initialize()
+
+  // Even asking nicely: the tool has no switch for it, and extra arguments are
+  // not forwarded to the daemon.
+  const out = await callTool(sessionId, 10, 'export_workflows', { names: ['agent-export'], includeValues: true })
+  const text = out.content[0].text as string
+  assert.ok(!out.isError, text)
+  assert.ok(!text.includes('sk-mcp-secret'), 'a static value reached the agent')
+  const bundle = JSON.parse(text)
+  assert.equal(bundle.includesRecordedValues, false)
+  assert.equal(bundle.workflows[0].name, 'agent-export')
+})
+
+test('an agent can import a bundle, and it arrives as a draft a person must activate', async () => {
+  const sessionId = await initialize()
+  const exported = await callTool(sessionId, 11, 'export_workflows', { names: ['agent-export'] })
+  const out = await callTool(sessionId, 12, 'import_workflows', {
+    bundle: exported.content[0].text,
+    onConflict: 'rename',
+  })
+  const said = out.content[0].text as string
+  assert.ok(!out.isError, said)
+  assert.match(said, /Imported 1 as drafts/)
+  assert.match(said, /agent-export → agent-export \(imported\)/)
+  assert.match(said, /a person must set: API key/)
+  assert.equal(repo.getWorkflowByName('agent-export (imported)')!.status, 'draft')
+})
+
+test('a bad bundle through the tool is an error and imports nothing', async () => {
+  const sessionId = await initialize()
+  const before = repo.listWorkflows().length
+  const out = await callTool(sessionId, 13, 'import_workflows', { bundle: '{"format":"atelier.workflows","version":1,"workflows":[{"name":"x","origins":[],"steps":[]}]}' })
+  assert.equal(out.isError, true)
+  assert.match(out.content[0].text, /nothing was imported/)
+  assert.equal(repo.listWorkflows().length, before)
+})

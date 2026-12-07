@@ -11,6 +11,7 @@ import * as repo from '../db/repo.ts'
 import * as assets from '../core/assets.ts'
 import { assessWorkflow } from '../core/health.ts'
 import { proposeWorkflow, sampleInputs } from '../core/propose.ts'
+import { BundleError, exportBundle, missingValues, parseBundle, toWorkflow } from '../core/portable.ts'
 import type { Workflow, WorkflowStatus } from '../types.ts'
 
 export interface ApiDeps {
@@ -34,7 +35,7 @@ type Handler = (body: any, deps: ApiDeps) => unknown
  * dashboard sat on stale data until the 25-second heartbeat came round.
  * Read-only is the exception you have to opt into.
  */
-const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health'])
+const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health', 'export'])
 
 export function mutates(path: string): boolean {
   const verb = path.split('.').pop() ?? ''
@@ -251,6 +252,81 @@ export const routes: Record<string, Handler> = {
     const existing = repo.getWorkflowByName(w!.name)
     const saved = repo.saveWorkflow({ ...w!, ...(existing ? { id: existing.id } : {}) })
     return { workflow: saved }
+  },
+
+  /**
+   * Make a file of workflows that another install can take in.
+   *
+   * `includeValues` is the one switch that puts the text typed while recording
+   * into the file, and it is a human's to throw: the dashboard offers it, and
+   * the MCP tool does not pass it, so an agent can never be handed the static
+   * values it is deliberately not shown.
+   */
+  '/api/workflows.export': (b) => {
+    const all = repo.listWorkflows()
+    const wanted: string[] | null = Array.isArray(b?.names) && b.names.length ? b.names : null
+    const chosen = wanted
+      ? wanted.map((name) => {
+          const w = all.find((x) => x.name === name)
+          if (!w) throw new Error(`no workflow named ${name}`)
+          return w
+        })
+      : all
+    if (chosen.length === 0) throw new Error('this project has no workflows to export')
+    return {
+      bundle: exportBundle(chosen, { includeValues: b?.includeValues === true, now: new Date().toISOString() }),
+    }
+  },
+
+  /**
+   * Take workflows in from a file made by `workflows.export`.
+   *
+   * The whole file is checked before anything is saved, every workflow lands as
+   * a draft, and an existing workflow is never overwritten: a name already in
+   * use is skipped, or — with `onConflict: 'rename'` — the newcomer is saved
+   * under a free name beside it. Replacing a workflow somebody relies on is a
+   * decision, and a file is not the place to make it.
+   */
+  '/api/workflows.import': (b) => {
+    let bundle = b?.bundle ?? missing('bundle')
+    if (typeof bundle === 'string') {
+      try {
+        bundle = JSON.parse(bundle)
+      } catch {
+        throw new Error('the bundle is not valid JSON')
+      }
+    }
+    const onConflict: 'skip' | 'rename' = b?.onConflict === 'rename' ? 'rename' : 'skip'
+    let incoming
+    try {
+      incoming = parseBundle(bundle)
+    } catch (e) {
+      if (e instanceof BundleError) throw new Error(`nothing was imported — ${e.message}`)
+      throw e
+    }
+
+    const taken = new Set(repo.listWorkflows().map((w) => w.name))
+    const imported: Array<{ name: string; savedAs: string }> = []
+    const skipped: string[] = []
+    const needValues: Array<{ workflow: string; steps: string[] }> = []
+    for (const p of incoming) {
+      let name = p.name
+      if (taken.has(name)) {
+        if (onConflict === 'skip') {
+          skipped.push(name)
+          continue
+        }
+        let n = 1
+        name = `${p.name} (imported)`
+        while (taken.has(name)) name = `${p.name} (imported ${++n})`
+      }
+      taken.add(name)
+      const saved = repo.saveWorkflow({ ...toWorkflow(p), name, projectId: '' })
+      imported.push({ name: p.name, savedAs: saved.name })
+      const missingSteps = missingValues(p)
+      if (missingSteps.length) needValues.push({ workflow: saved.name, steps: missingSteps })
+    }
+    return { imported, skipped, needValues }
   },
 
   '/api/workflows.delete': (b) => {

@@ -5,7 +5,7 @@
 `AGENTS.md` is the **only** place rules, guidelines and project knowledge for agents live, in every repository of
 this workspace, and it is written **agent-agnostic**: it must read correctly for any coding agent (Claude Code,
 Codex, Antigravity, OpenCode, a person). Do not name one agent's tools, models, files or commands in a rule; anything
-specific to a particular agent goes in the wiki page `gtm/wiki/agent-specific-instructions.md`, and `AGENTS.md`
+specific to a particular agent goes in the workspace wiki's agent-specific-instructions page, and `AGENTS.md`
 refers to it. Do not write agent-specific rule files (`CLAUDE.md`, `GEMINI.md`, `.cursorrules` and the like) and do
 not keep a rule only in one agent's private memory: it is invisible to the other agents. No per-agent file is needed:
 every supported agent reads `AGENTS.md` (details and how each agent loads it: the wiki page above), and a leftover
@@ -30,6 +30,7 @@ server/         TypeScript, Node 22+, no native deps
     core/propose.ts a recording → a workflow. Pure, deterministic, heavily tested.
     core/inputs.ts  a workflow's signature, derived from its steps. Pure.
     core/health.ts  what each step is matching on now vs. as recorded
+    core/portable.ts  the export/import bundle: what travels, what is refused. Pure.
     core/assets.ts  content-addressed blob storage
     ws/             protocol + connection hub
     http/api.ts     the control API the MCP surface and the extension call
@@ -155,6 +156,21 @@ has never been explained. Do not put one back in `propose.ts`.
 **A static value is never shown to the agent.** It is absent from the workflow's
 inputs and no tool reports it. That is the point of marking one, and it is what
 makes it safe to type an API key into a settings field while recording.
+
+**A bundle never carries the text typed while recording unless a person asked
+for it on the dashboard, and nothing imported arrives active.** `core/portable.ts`
+decides what travels. Ids, project, browser profile, status, health and history
+are local to one install and stay behind. A static value is where an API key
+typed into a settings field ends up, so `workflows.export` only includes values
+when `includeValues` is passed — the dashboard's checkbox does, and the
+`export_workflows` tool deliberately has no such switch, because an agent that
+could ask for one would be shown what this tool exists to keep from it. Import
+checks the whole file before saving anything (all or nothing), holds the same
+non-empty `origins` rule as save and normalises each to a real http(s) origin,
+derives inputs from the steps instead of believing the file, saves every
+workflow as a draft, and never overwrites: a taken name is skipped, or saved
+beside the original under `rename`. Do not add an overwrite option to import;
+replacing a workflow somebody relies on is a decision, not a file's.
 
 **`blocked` is not a failure.** A job that hits a login wall or a captcha parks
 and resumes on the same step. Do not add automatic retries around it — the only

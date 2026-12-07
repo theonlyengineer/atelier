@@ -1490,3 +1490,110 @@ test('a pause below a second is refused by the floor, not by the form', skip, as
   assert.equal(repo.getWorkflowByName('pause-floor')!.stepDelayMs, 1000)
   await page.close()
 })
+
+/* ------------------------------------------------- export and import --- */
+
+const withStaticSecret = (name: string) =>
+  repo.saveWorkflow({
+    projectId: repo.activeProject().id,
+    name,
+    description: '',
+    status: 'active',
+    origins: ['https://c.test'],
+    profileId: null,
+    inputs: [],
+    produces: 'none',
+    steps: [
+      {
+        id: 'k', kind: 'type', target: 'API key', timeoutMs: 5000, valueMode: 'static',
+        value: 'sk-dash-secret', sampleValue: 'sk-dash-secret',
+        selectors: [{ strategy: 'id', value: '#k', score: 92 }],
+      },
+    ],
+  } as never)
+
+test('the export and import controls are not inside the list that is redrawn on every state push', skip, async () => {
+  // A checkbox or a file picker rebuilt under the pointer loses the click.
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#wf-export', { timeout: 8000 })
+  assert.equal(
+    await page.evaluate(`!!document.querySelector('#workflows #wf-export, #workflows #wf-import, #workflows #wf-export-values')`),
+    false,
+  )
+  await page.close()
+})
+
+test('Export downloads a file without typed text, and with it only when the box is ticked', skip, async () => {
+  withStaticSecret('dash-secret')
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#wf-export', { timeout: 8000 })
+  // Capture what would have been downloaded instead of fighting the browser's
+  // download shelf: the page's own function is a global and can be swapped.
+  await page.evaluate(`window.__dl = []; window.download = (n, c) => window.__dl.push({ n, c })`)
+
+  // Clicked from the page, not by coordinates: puppeteer scrolls the target to
+  // the top of the viewport, where the sticky header sits on top of it.
+  await page.evaluate(`document.getElementById('wf-export').click()`)
+  await page.waitForFunction(`window.__dl.length === 1`, { timeout: 8000 })
+  const plain = await page.evaluate(`window.__dl[0]`)
+  assert.match(plain.n, /^atelier-workflows-\d{4}-\d{2}-\d{2}\.json$/)
+  const plainBundle = JSON.parse(plain.c)
+  assert.equal(plainBundle.format, 'atelier.workflows')
+  assert.equal(plainBundle.includesRecordedValues, false)
+  assert.ok(!plain.c.includes('sk-dash-secret'), 'the secret must not be in a default export')
+  assert.ok(plainBundle.workflows.some((w: any) => w.name === 'dash-secret'))
+
+  await page.evaluate(`document.getElementById('wf-export-values').click()`)
+  await page.evaluate(`document.getElementById('wf-export').click()`)
+  await page.waitForFunction(`window.__dl.length === 2`, { timeout: 8000 })
+  const withValues = await page.evaluate(`window.__dl[1]`)
+  assert.match(withValues.n, /-with-values\.json$/, 'a file that holds secrets says so in its name')
+  assert.ok(withValues.c.includes('sk-dash-secret'))
+  assert.equal(JSON.parse(withValues.c).includesRecordedValues, true)
+  await page.close()
+})
+
+test('Import takes a file in as drafts and says what a person still has to do', skip, async () => {
+  withStaticSecret('dash-source')
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#wf-import', { timeout: 8000 })
+
+  const bundle = await page.evaluate(`
+    fetch('/api/workflows.export', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ names: ['dash-source'] }) }).then(r => r.json()).then(p => p.result.bundle)
+  `)
+  // Same name as one that exists, so the rename path is the one exercised.
+  await page.evaluate(
+    `window.importWorkflows({ name: 'bundle.json', text: async () => ${JSON.stringify(JSON.stringify(bundle))} })`,
+  )
+  await page.waitForSelector('#ask-card', { timeout: 8000 })
+  await page.waitForFunction(`/imported as drafts/.test(document.getElementById('ask-card').textContent)`, { timeout: 8000 })
+  const said = await page.evaluate(`document.getElementById('ask-card').textContent`)
+  assert.match(said, /dash-source \(imported\)/)
+  assert.match(said, /needs a value for: API key/)
+
+  const made = repo.getWorkflowByName('dash-source (imported)')!
+  assert.equal(made.status, 'draft')
+  assert.equal(made.steps[0]!.value, undefined)
+  assert.equal(repo.getWorkflowByName('dash-source')!.status, 'active', 'the original is untouched')
+  await page.close()
+})
+
+test('Import refuses a file that is not JSON, and one that is not a bundle, and saves nothing', skip, async () => {
+  const before = repo.listWorkflows().length
+  const page = await open()
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForSelector('#wf-import', { timeout: 8000 })
+
+  await page.evaluate(`window.importWorkflows({ name: 'x.json', text: async () => '{nope' })`)
+  await page.waitForFunction(`/not valid JSON/.test(document.getElementById('ask-card').textContent)`, { timeout: 8000 })
+  await page.evaluate(`document.getElementById('ask-go').click()`)
+
+  await page.evaluate(`window.importWorkflows({ name: 'y.json', text: async () => '{"hello": 1}' })`)
+  await page.waitForFunction(`/not an Atelier workflow bundle/.test(document.getElementById('ask-card').textContent)`, { timeout: 8000 })
+  assert.equal(repo.listWorkflows().length, before)
+  await page.close()
+})

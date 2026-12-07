@@ -67,6 +67,19 @@ means it is setup: replayed exactly, absent from the workflow's declared inputs,
 and not reported by any MCP tool. An API key typed once into a settings field
 stays between you and the site.
 
+**A bundle leaves recorded values behind unless a person asks.** Exporting
+workflows removes the text typed while recording — static values, and the sample
+typed into dynamic fields — so a file made by default is safe to hand to
+someone. The dashboard's *Include the text typed while recording* box puts it
+back, and names the file `-with-values`; the MCP `export_workflows` tool has no
+such switch, so an agent is never handed a value it is deliberately not shown.
+
+**An imported workflow is somebody else's recording until you read it.** Import
+validates the whole file, requires and normalises `origins` exactly as saving
+does, saves everything as a draft and never overwrites. The origins in a file
+say which sites the workflow may act on, so read them on its page before you
+activate it.
+
 **Assets stay local.** Blobs live under `~/.atelier` and only leave when
 `save_asset` copies one into a path you asked for.
 

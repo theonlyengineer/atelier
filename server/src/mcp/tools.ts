@@ -645,6 +645,68 @@ export function buildServer(session: Session): McpServer {
     },
   )
 
+  server.registerTool(
+    'export_workflows',
+    {
+      title: 'Export workflows to a bundle',
+      description:
+        'Return this project\'s workflows (or only the ones named) as a JSON bundle another Atelier install can import. Use it to back workflows up, move them to another machine, or hand them to someone. The bundle carries what each workflow does — steps, selectors, origins, inputs — and none of the text that was typed while recording: static values are setup you are deliberately never shown, so they are left out here and only a person can export them from the dashboard. Ids, status, browser profile and run history stay behind. Write the returned JSON to a file as-is; do not edit it.',
+      inputSchema: {
+        names: z
+          .array(z.string())
+          .optional()
+          .describe('Workflow names to export. Omit for every workflow in the project.'),
+      },
+    },
+    async ({ names }) => {
+      try {
+        const { bundle } = await call<{ bundle: unknown }>('/api/workflows.export', { names })
+        return text(JSON.stringify(bundle, null, 2))
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+    },
+  )
+
+  server.registerTool(
+    'import_workflows',
+    {
+      title: 'Import workflows from a bundle',
+      description:
+        'Add the workflows in a bundle made by export_workflows (or the dashboard) to this project. The whole file is checked first and nothing is imported if any part is invalid. Every workflow arrives as a draft: only a person activates one, after reading it on the dashboard. A workflow whose name is already taken is skipped, or saved beside the original with "(imported)" added when onConflict is "rename" — an existing workflow is never overwritten. The result lists steps that still need a typed value from a person, because a bundle made without recorded values leaves those fields empty.',
+      inputSchema: {
+        bundle: z.string().describe('The bundle, as the JSON text exactly as exported.'),
+        onConflict: z
+          .enum(['skip', 'rename'])
+          .default('skip')
+          .describe('What to do when a workflow with the same name already exists.'),
+      },
+    },
+    async ({ bundle, onConflict }) => {
+      try {
+        const r = await call<{
+          imported: Array<{ name: string; savedAs: string }>
+          skipped: string[]
+          needValues: Array<{ workflow: string; steps: string[] }>
+        }>('/api/workflows.import', { bundle, onConflict })
+        const lines = [
+          r.imported.length
+            ? `Imported ${r.imported.length} as drafts: ` +
+              r.imported.map((i) => (i.name === i.savedAs ? i.name : `${i.name} → ${i.savedAs}`)).join(', ') +
+              '. A person has to review and activate each one on the dashboard.'
+            : 'Imported nothing.',
+        ]
+        if (r.skipped.length) lines.push(`Skipped (name already in use): ${r.skipped.join(', ')}.`)
+        for (const n of r.needValues) {
+          lines.push(`"${n.workflow}" has fields with no recorded text — a person must set: ${n.steps.join(', ')}.`)
+        }
+        return text(lines.join('\n'))
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+    },
+  )
+
   /* --------------------------------------------------------------- health */
 
   server.registerTool(

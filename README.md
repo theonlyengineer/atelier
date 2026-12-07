@@ -252,6 +252,32 @@ not change project because somebody clicked a menu in another window.
 Workflow names are unique *per project*, so "the export workflow" is a name you
 can have once per client rather than once ever.
 
+## Moving workflows between installs
+
+A workflow is hours of someone's attention, so it can leave the database it was
+recorded in. On the **Workflows** tab, **Export all** downloads one JSON file and
+**Import…** takes one in. The same thing is available to an agent as
+`export_workflows` and `import_workflows`.
+
+- **What travels** is what a workflow does: its steps, selectors, origins,
+  inputs, what it produces and its pause between steps. Ids, project, browser
+  profile, status, health and run history stay behind.
+- **The text typed while recording stays behind by default.** A static value is
+  where an API key typed into a settings field ends up, so the file leaves it
+  out and the steps that needed one are listed when you import. Tick *Include
+  the text typed while recording* to put it in; the file name then ends
+  `-with-values`, and the file is to be treated like a password. An agent
+  cannot ask for values.
+- **Everything arrives as a draft.** Read each one on its page and activate it
+  yourself. The whole file is checked first, so a file with one bad workflow in
+  it imports none.
+- **Nothing is overwritten.** A name that is already taken is skipped, or — from
+  the dashboard, and with `onConflict: "rename"` from the tool — saved beside
+  the original as `name (imported)`.
+- A workflow is tied to the browser profile it was recorded in, so that link is
+  not carried over: the first run on the new install pairs it with whichever
+  profile is connected.
+
 ## Using it from Claude Code
 
 ```
