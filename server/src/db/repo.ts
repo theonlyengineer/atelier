@@ -227,6 +227,10 @@ export function deleteProject(id: string): boolean {
         `${held.assets} assets and ${held.drafts} recordings. Move or delete those first.`,
     )
   }
+  // What an agent opened to explore with is a record, not work: it should not be
+  // what stops an empty project from being deleted.
+  open().prepare(`DELETE FROM explore_tab WHERE project_id = ?`).run(id)
+  open().prepare(`DELETE FROM explore_group WHERE project_id = ?`).run(id)
   return open().prepare(`DELETE FROM project WHERE id = ?`).run(id).changes > 0
 }
 

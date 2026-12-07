@@ -54,6 +54,9 @@ export function store(
     description?: string | null
     tags?: string[]
   },
+  // For a caller that has waited on something: the project a request was scoped
+  // to is only in force until its first await, so it has to be carried.
+  projectId?: string,
 ): Asset {
   const sha256 = createHash('sha256').update(data).digest('hex')
   const path = blobPath(sha256)
@@ -73,7 +76,7 @@ export function store(
     prompt: meta.prompt ?? null,
     description: meta.description ?? null,
     tags: meta.tags ?? [],
-  })
+  }, projectId ? { projectId } : {})
 }
 
 export function read(asset: Asset): Buffer {

@@ -32,6 +32,18 @@
       <button id="access-allow" class="primary access-allow"></button>
     </section>
 
+    <!-- Exploring lets an agent open and drive pages of its own in tab groups.
+         It stays off until this button, which is the consent: the browser
+         shows its own prompt, and removing the permission turns it off. -->
+    <section id="explore-section">
+      <div class="explore-row">
+        <span id="explore-text" class="explore-text">Let your agent explore the web</span>
+        <button id="explore-allow" class="ghost">Allow</button>
+        <button id="explore-close" class="ghost" hidden>Close its tabs</button>
+        <button id="explore-off" class="ghost" hidden>Turn off</button>
+      </div>
+    </section>
+
     <!-- Needs you: first, because it is the only thing that is your move. -->
     <section id="blocked-section" hidden>
       <h2 class="label label-alert">Needs you</h2>

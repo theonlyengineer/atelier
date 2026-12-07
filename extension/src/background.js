@@ -12,6 +12,7 @@
  * watch them work and infer what they meant.
  */
 import { CANDIDATE_PORTS, MSG } from './protocol.js'
+import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, registerExploreListeners } from './explore.js'
 
 /** Breadcrumbs. An MV3 worker with a silent console is indistinguishable from a
  *  dead one, which is exactly the confusion this cost an afternoon. */
@@ -75,7 +76,9 @@ async function connect() {
 
   socket.addEventListener('open', () => {
     log('connected to daemon on', port)
-    send({ t: MSG.HELLO, profileId, label, browser: 'chrome', version: chrome.runtime.getManifest().version })
+    exploreAllowed().then((explore) =>
+      send({ t: MSG.HELLO, profileId, label, browser: 'chrome', version: chrome.runtime.getManifest().version, explore }),
+    )
     flushPendingDrafts()
     // Tell any open popup immediately, rather than making it wait for the
     // daemon's next state change — which, on an idle system, never comes.
@@ -190,6 +193,9 @@ async function handle(msg) {
     }
     case MSG.JOB_STEP:
       await runStep(msg)
+      break
+    case MSG.EXPLORE_CMD:
+      await handleExplore(msg, send)
       break
     case MSG.JOB_DONE:
     case MSG.JOB_CANCELLED:
@@ -762,6 +768,13 @@ async function route(msg, sendResponse) {
       })
       break
     }
+    case 'panel.explore.status':
+      sendResponse(await exploreSummary())
+      break
+    case 'panel.explore.closeAll':
+      await closeAllExplored(send)
+      sendResponse(await exploreSummary())
+      break
     case 'panel.resume':
       send({ t: MSG.JOB_RESUME, jobId: msg.jobId })
       sendResponse({ ok: true })
@@ -833,6 +846,7 @@ chrome.runtime.onInstalled.addListener(() => {
   connect()
 })
 chrome.runtime.onStartup.addListener(connect)
+registerExploreListeners(send)
 chrome.alarms.onAlarm.addListener(connect)
 
 connect()

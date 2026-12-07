@@ -321,6 +321,25 @@ list_drafts / get_draft        → the raw recording, for diagnosing a bad workf
 define_workflow / delete_workflow / promote_draft        → hand-write or replace one
 ```
 
+### Exploring
+
+Recorded workflows are for what is worth repeating. To look around a site the first
+time, an agent can open pages itself:
+
+```
+explore_open  url, group, tab    → a page in a tab group, kept under a name you choose
+explore_tabs                     → what you have open, with your notes — pick up where you left off
+explore_read / explore_text      → the page as a tree of refs you can act on, or as plain text
+explore_click / _type / _key / _fill / _scroll / _drag / _hover / _upload
+explore_screenshot  save         → a picture, optionally kept as an asset
+explore_console / _network / _eval / _wait / _dialog / _resize
+explore_navigate / _focus / _move / _group / _note / _close
+```
+
+Exploring is off until you turn it on: open the extension popup and choose **Allow**.
+It only ever touches tabs it opened itself, never yours, and **Turn off** closes them
+and removes the permission. It is available to an agent connected through `.mcp.json`.
+
 Check `atelier_status` before `run_workflow`: a workflow with no browser attached
 parks and waits for a human, which is slower than saying so up front.
 

@@ -18,6 +18,7 @@ export const MSG = {
   STATE: 'state',
   WORKFLOW_PROPOSED: 'workflow.proposed',
   HELLO_OK: 'hello.ok',
+  EXPLORE_CMD: 'explore.cmd',
   // us → daemon
   HELLO: 'hello',
   STEP_OK: 'step.ok',
@@ -27,5 +28,8 @@ export const MSG = {
   DRAFT_SAVE: 'draft.save',
   STEP_REPOINT: 'step.repoint',
   STATE_REQUEST: 'state.request',
+  EXPLORE_RESULT: 'explore.result',
+  EXPLORE_TAB: 'explore.tab',
+  EXPLORE_STATE: 'explore.state',
   PING: 'ping',
 }

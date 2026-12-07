@@ -151,3 +151,34 @@ CREATE TABLE IF NOT EXISTS step_health (
 -- added the columns. They cannot live here: this file runs first, and on an
 -- existing database CREATE TABLE IF NOT EXISTS is a no-op, so indexing a column
 -- the old table does not have yet fails the whole open.
+
+-- Tabs an agent opened to explore with, kept by a name the agent chose so it can
+-- come back to one on a later turn. The browser's own tab id is only good for as
+-- long as that tab lives; the handle and the last address are what survive.
+CREATE TABLE IF NOT EXISTS explore_tab (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES project(id),
+  handle     TEXT NOT NULL,
+  profile_id TEXT NOT NULL,
+  tab_id     INTEGER,
+  group_name TEXT,
+  url        TEXT NOT NULL DEFAULT '',
+  title      TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'open',
+  note       TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (project_id, handle)
+);
+
+CREATE TABLE IF NOT EXISTS explore_group (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES project(id),
+  name       TEXT NOT NULL,
+  color      TEXT NOT NULL DEFAULT 'blue',
+  collapsed  INTEGER NOT NULL DEFAULT 0,
+  profile_id TEXT,
+  group_id   INTEGER,
+  created_at TEXT NOT NULL,
+  UNIQUE (project_id, name)
+);

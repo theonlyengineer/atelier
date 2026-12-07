@@ -1,0 +1,320 @@
+/**
+ * An agent exploring the browser freely.
+ *
+ * Recorded workflows are what an agent can *repeat*; this is what it can do the
+ * first time. It opens pages in tab groups of its own, reads them, clicks and
+ * types, and comes back to the same tab on a later turn by the name it gave it.
+ *
+ * Three things are decided here, and the extension enforces the third a second
+ * time because it cannot trust a message to have been decided correctly:
+ *
+ *   • What the agent has open is a record in the daemon, kept by a name the agent
+ *     chose, so "go back to the pricing page" is a lookup and not a search.
+ *   • The browser only ever acts on tabs this feature opened. It is never handed
+ *     the person's own tabs, and there is no way to ask for one.
+ *   • It is off until the person turns it on in the browser. A daemon that asks
+ *     is told so, in words that say who has to do what.
+ */
+import * as repo from '../db/repo.ts'
+import * as store from '../db/exploreRepo.ts'
+import { RemoteError, type Client, type Hub } from '../ws/hub.ts'
+import * as assets from './assets.ts'
+
+export const COLORS = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange']
+
+export class ExploreError extends Error {
+  readonly code: string
+  constructor(message: string, code = 'failed') {
+    super(message)
+    this.name = 'ExploreError'
+    this.code = code
+  }
+}
+
+/** Tool name → what the browser is asked to do, for everything that happens in a tab. */
+const TAB_OPS: Record<string, string> = {
+  navigate: 'tab.navigate', focus: 'tab.focus',
+  read: 'page.read', text: 'page.text', find: 'page.find', click: 'page.click', hover: 'page.hover',
+  type: 'page.type', key: 'page.key', fill: 'page.fill', scroll: 'page.scroll', drag: 'page.drag',
+  screenshot: 'page.screenshot', eval: 'page.eval', console: 'page.console', network: 'page.network',
+  wait: 'page.wait', resize: 'page.resize', upload: 'page.upload', dialog: 'page.dialog',
+}
+
+/** Operations that wait on the page and so are given longer than the default. */
+const SLOW: Record<string, number> = { navigate: 70_000, wait: 130_000, screenshot: 40_000 }
+const MAX_UPLOAD = 8 * 1024 * 1024
+
+/* ---------------------------------------------------------------- helpers */
+
+export function normaliseUrl(raw: unknown): string {
+  let u = String(raw ?? '').trim()
+  if (!u) throw new ExploreError('a url is needed')
+  if (u === 'about:blank') return u
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u
+  let parsed: URL
+  try {
+    parsed = new URL(u)
+  } catch {
+    throw new ExploreError(`"${raw}" is not an address`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ExploreError('only http and https pages can be opened')
+  }
+  return parsed.href
+}
+
+const validHandle = (h: string): string => {
+  if (!/^[A-Za-z0-9._-]{1,40}$/.test(h)) throw new ExploreError('a tab name is letters, digits, dot, dash and underscore, up to 40')
+  return h
+}
+
+function freshHandle(projectId: string, url: string): string {
+  let base = 'tab'
+  try {
+    base = new URL(url).hostname.replace(/^www\./, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'tab'
+  } catch { /* about:blank */ }
+  let name = base
+  for (let i = 2; store.getTab(projectId, name); i++) name = `${base}-${i}`
+  return name
+}
+
+function clientFor(hub: Hub, profileId: string | null): Client {
+  if (profileId) {
+    const c = hub.connected().find((x) => x.profileId === profileId)
+    if (!c) throw new ExploreError('The browser that holds this tab is not connected. Open it again, or use explore_open to open the page afresh.', 'disconnected')
+    if (!c.explore) throw offError()
+    return c
+  }
+  const all = hub.connected()
+  if (!all.length) throw new ExploreError('No browser is connected. Load the Atelier extension in Chrome (dashboard → Connect → Browser).', 'no_browser')
+  const allowed = all.find((c) => c.explore)
+  if (!allowed) throw offError()
+  return allowed
+}
+const offError = () =>
+  new ExploreError('Exploring is off in this browser. Ask the person to open the Atelier popup and choose “Allow exploring”, then try again.', 'not_allowed')
+
+function ensureGroup(projectId: string, name: string, color?: string) {
+  const clean = name.trim().slice(0, 60)
+  if (!clean) throw new ExploreError('a group needs a name')
+  if (color && !COLORS.includes(color)) throw new ExploreError(`a colour is one of ${COLORS.join(', ')}`)
+  return store.getGroup(projectId, clean) ?? store.saveGroup({ projectId, name: clean, color: color ?? 'blue' })
+}
+
+const summary = (t: store.ExploreTab) => ({
+  tab: t.handle, status: t.status, group: t.groupName, url: t.url, title: t.title, note: t.note,
+})
+
+async function ask<T>(hub: Hub, client: Client, op: string, args: Record<string, unknown>, timeout?: number): Promise<T> {
+  try {
+    return await hub.request<T>(client, op, args, timeout)
+  } catch (e) {
+    if (e instanceof RemoteError) throw new ExploreError(e.message, e.code)
+    throw e
+  }
+}
+
+interface TabResult { tabId: number; groupId?: number | null; url?: string; title?: string }
+
+function record(projectId: string, handle: string, client: Client, r: TabResult, extra: Partial<store.ExploreTab> = {}) {
+  // A browser reuses tab ids across restarts. A record still holding this id is
+  // about a tab that no longer exists, and left open it would send the next
+  // command aimed at it to this one.
+  const stale = store.tabByBrowserId(client.profileId, r.tabId)
+  if (stale && !(stale.projectId === projectId && stale.handle === handle)) {
+    store.saveTab({ projectId: stale.projectId, handle: stale.handle, profileId: stale.profileId, status: 'closed', tabId: null })
+  }
+  return store.saveTab({
+    projectId, handle, profileId: client.profileId, tabId: r.tabId, status: 'open',
+    ...(r.url !== undefined ? { url: r.url } : {}), ...(r.title !== undefined ? { title: r.title } : {}), ...extra,
+  })
+}
+
+function remember(projectId: string, name: string | null, client: Client, groupId: number | null | undefined) {
+  if (!name || groupId == null) return
+  const g = store.getGroup(projectId, name)
+  if (g) store.saveGroup({ projectId, name: g.name, profileId: client.profileId, groupId })
+}
+
+/* ------------------------------------------------------------- operations */
+
+export async function runExplore(hub: Hub, projectId: string, op: string, a: Record<string, any>): Promise<unknown> {
+  switch (op) {
+    case 'tabs':
+      return {
+        tabs: store.listTabs(projectId).map(summary),
+        groups: store.listGroups(projectId).map((g) => ({
+          group: g.name, color: g.color, collapsed: g.collapsed,
+          tabs: store.listTabs(projectId, false).filter((t) => t.groupName?.toLowerCase() === g.name.toLowerCase()).map((t) => t.handle),
+        })),
+      }
+
+    case 'note': {
+      const t = need(projectId, a.tab)
+      return summary(store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, note: String(a.note ?? '').slice(0, 500) || null }))
+    }
+
+    case 'open': {
+      const url = normaliseUrl(a.url)
+      const existing = a.tab ? store.getTab(projectId, validHandle(String(a.tab))) : null
+      const handle = a.tab ? validHandle(String(a.tab)) : freshHandle(projectId, url)
+      const groupName = a.group ? String(a.group).trim() : (existing?.groupName ?? null)
+      const group = groupName ? ensureGroup(projectId, groupName, a.color) : null
+      const note = a.note !== undefined ? String(a.note).slice(0, 500) : undefined
+
+      // A name that is already open means "go there": navigate the tab that has it.
+      if (existing?.status === 'open' && existing.tabId != null) {
+        try {
+          const client = clientFor(hub, existing.profileId)
+          const r = await ask<TabResult>(hub, client, 'tab.navigate', { tabId: existing.tabId, url, focus: a.focus === true }, SLOW.navigate)
+          return { ...summary(record(projectId, handle, client, r, { groupName, ...(note !== undefined ? { note } : {}) })), reused: true }
+        } catch (e) {
+          if (!(e instanceof ExploreError) || e.code !== 'tab_gone') throw e
+        }
+      }
+
+      const client = clientFor(hub, null)
+      const live = group && group.profileId === client.profileId ? group.groupId : null
+      const r = await ask<TabResult>(hub, client, 'tab.open', {
+        url, focus: a.focus === true, group: group ? { name: group.name, color: group.color, groupId: live } : null,
+      }, SLOW.navigate)
+      remember(projectId, groupName, client, r.groupId)
+      return summary(record(projectId, handle, client, r, { groupName, ...(note !== undefined ? { note } : {}) }))
+    }
+
+    case 'close': {
+      const handles: string[] = [...(Array.isArray(a.tabs) ? a.tabs : []), ...(a.tab ? [a.tab] : [])]
+      if (a.group) {
+        const g = String(a.group).toLowerCase()
+        for (const t of store.listTabs(projectId, false)) if (t.groupName?.toLowerCase() === g) handles.push(t.handle)
+      }
+      if (!handles.length) throw new ExploreError('name the tabs to close, or a group')
+      const closed: string[] = []
+      for (const h of [...new Set(handles)]) {
+        const t = need(projectId, h)
+        if (t.status === 'open' && t.tabId != null) {
+          try {
+            await ask(hub, clientFor(hub, t.profileId), 'tab.close', { tabId: t.tabId })
+          } catch (e) {
+            if (!(e instanceof ExploreError) || (e.code !== 'tab_gone' && e.code !== 'disconnected')) throw e
+          }
+        }
+        store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, status: 'closed', tabId: null })
+        closed.push(t.handle)
+      }
+      return { closed }
+    }
+
+    case 'group': {
+      const name = String(a.name ?? '').trim()
+      const was = store.getGroup(projectId, name)
+      if (a.color && !COLORS.includes(a.color)) throw new ExploreError(`a colour is one of ${COLORS.join(', ')}`)
+      let g = was ?? ensureGroup(projectId, name, a.color)
+      if (a.rename && String(a.rename).trim() !== g.name) {
+        const to = String(a.rename).trim()
+        if (store.getGroup(projectId, to)) throw new ExploreError(`there is already a group called "${to}"`)
+        store.renameGroup(projectId, g.name, to)
+        g = store.getGroup(projectId, to)!
+      }
+      g = store.saveGroup({
+        projectId, name: g.name, ...(a.color ? { color: a.color } : {}),
+        ...(typeof a.collapsed === 'boolean' ? { collapsed: a.collapsed } : {}),
+      })
+      // If the browser has it on screen, change it there too.
+      if (g.groupId != null && g.profileId) {
+        try {
+          await ask(hub, clientFor(hub, g.profileId), 'group.update', { groupId: g.groupId, title: g.name, color: g.color, collapsed: g.collapsed })
+        } catch (e) {
+          if (!(e instanceof ExploreError) || !['tab_gone', 'group_gone', 'disconnected'].includes(e.code)) throw e
+        }
+      }
+      return { group: g.name, color: g.color, collapsed: g.collapsed, shown: g.groupId != null }
+    }
+
+    case 'move': {
+      const t = need(projectId, a.tab)
+      if (t.status !== 'open' || t.tabId == null) throw new ExploreError(`"${t.handle}" is closed`, 'closed')
+      const client = clientFor(hub, t.profileId)
+      const group = a.group ? ensureGroup(projectId, String(a.group)) : null
+      const live = group && group.profileId === client.profileId ? group.groupId : null
+      const r = await ask<{ groupId: number | null }>(hub, client, 'tab.move', {
+        tabId: t.tabId, group: group ? { name: group.name, color: group.color, groupId: live } : null,
+      })
+      remember(projectId, group?.name ?? null, client, r.groupId)
+      return summary(store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, groupName: group?.name ?? null }))
+    }
+  }
+
+  // Everything else is something to do inside one tab.
+  const extOp = TAB_OPS[op]
+  if (!extOp) throw new ExploreError(`no such explore operation: ${op}`)
+  const t = need(projectId, a.tab)
+  if (t.status !== 'open' || t.tabId == null) {
+    throw new ExploreError(`"${t.handle}" was closed. Use explore_open with tab "${t.handle}" to open it again${t.url ? ` at ${t.url}` : ''}.`, 'closed')
+  }
+  const client = clientFor(hub, t.profileId)
+  const { tab: _ignored, ...args } = a
+  if (op === 'navigate') {
+    if (args.url) args.url = normaliseUrl(args.url)
+    else if (!['back', 'forward', 'reload'].includes(String(args.action))) throw new ExploreError('give a url, or action back, forward or reload')
+  }
+  if (op === 'upload') {
+    const asset = repo.getProjectAsset(String(args.asset ?? ''), projectId)
+    if (!asset) throw new ExploreError('that asset is not in this project — explore_upload takes an asset id from list_assets')
+    if (asset.bytes > MAX_UPLOAD) throw new ExploreError(`that asset is ${Math.round(asset.bytes / 1024 ** 2)} MB; uploads are limited to ${MAX_UPLOAD / 1024 ** 2} MB`)
+    const ext = (asset.mime.split('/')[1] ?? 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin'
+    args.file = { name: `${asset.id.slice(0, 8)}.${ext}`, mime: asset.mime, base64: assets.read(asset).toString('base64') }
+    delete args.asset
+  }
+
+  let data: any
+  try {
+    data = await ask<any>(hub, client, extOp, { tabId: t.tabId, ...args }, SLOW[op])
+  } catch (e) {
+    if (e instanceof ExploreError && e.code === 'tab_gone') {
+      store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, status: 'closed', tabId: null })
+      throw new ExploreError(`"${t.handle}" was closed in the browser. Use explore_open with tab "${t.handle}" to open it again${t.url ? ` at ${t.url}` : ''}.`, 'closed')
+    }
+    throw e
+  }
+  if (data?.tab) store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, url: data.tab.url, title: data.tab.title })
+
+  if (op === 'screenshot' && data?.base64) {
+    let assetId: string | undefined
+    if (a.save) {
+      const saved = assets.store(Buffer.from(data.base64, 'base64'), {
+        mime: data.mime, description: a.description ? String(a.description) : `Screenshot of ${data.tab?.title || t.title || t.url}`,
+      }, projectId)
+      assetId = saved.id
+    }
+    return { ...data, assetId }
+  }
+  return data
+}
+
+function need(projectId: string, handle: unknown): store.ExploreTab {
+  const h = String(handle ?? '')
+  if (!h) throw new ExploreError('say which tab — its name from explore_tabs')
+  const t = store.getTab(projectId, h)
+  if (!t) {
+    const names = store.listTabs(projectId).map((x) => x.handle)
+    throw new ExploreError(`No tab called "${h}".${names.length ? ` This project has: ${names.join(', ')}.` : ' Open one with explore_open.'}`, 'no_tab')
+  }
+  return t
+}
+
+/** Keep the record true when the person closes or navigates a tab themselves. */
+export function watchExplore(hub: Hub): void {
+  hub.onMessage((msg, client) => {
+    if (msg.t !== 'explore.tab') return
+    const t = store.tabByBrowserId(client.profileId, msg.tabId)
+    if (!t) return
+    if (msg.gone) store.saveTab({ projectId: t.projectId, handle: t.handle, profileId: t.profileId, status: 'closed', tabId: null })
+    else {
+      store.saveTab({
+        projectId: t.projectId, handle: t.handle, profileId: t.profileId,
+        ...(msg.url !== undefined ? { url: msg.url } : {}), ...(msg.title !== undefined ? { title: msg.title } : {}),
+      })
+    }
+  })
+}

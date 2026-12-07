@@ -30,6 +30,9 @@ export type ServerMsg =
    *  confirmation; nothing runs until a human activates it. */
   | { t: 'workflow.proposed'; name: string; steps: number; inputs: string[]; produces: string }
   | { t: 'hello.ok'; serverVersion: string }
+  /** One thing for the browser to do on behalf of an agent that is exploring.
+   *  Answered with explore.result carrying the same id. */
+  | { t: 'explore.cmd'; id: string; op: string; args: Record<string, unknown> }
 
 /* extension → daemon */
 export type ClientMsg =
@@ -44,6 +47,9 @@ export type ClientMsg =
       /** The extension's own manifest version, so the dashboard can say when the
        *  copy in the browser is older than the one this daemon carries. */
       version?: string
+      /** Whether this browser has been told, by its person, that an agent may
+       *  open and drive tabs of its own. Off until they say so. */
+      explore?: boolean
     }
   | {
       t: 'step.ok'
@@ -74,4 +80,9 @@ export type ClientMsg =
    *  the daemon only pushes on change, so without this a panel opened during a
    *  quiet period renders whatever the service worker last happened to cache. */
   | { t: 'state.request' }
+  | { t: 'explore.state'; enabled: boolean }
+  | { t: 'explore.result'; id: string; ok: boolean; data?: unknown; error?: string; code?: string }
+  /** A tab the agent opened changed or went away without the agent doing it —
+   *  the person navigated it, or closed it — so the daemon's record stays true. */
+  | { t: 'explore.tab'; tabId: number; url?: string; title?: string; gone?: boolean }
   | { t: 'ping' }

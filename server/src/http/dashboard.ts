@@ -2648,6 +2648,12 @@ function renderExtension(d) {
     if (stale.length) {
       line += ' <span class="tag warn">out of date</span> v' + esc(bundled) + ' is available. Download it, replace the folder, reload it.'
     }
+    // Exploring is the person's to allow, in the popup. The dashboard only says
+    // which way it is, so an agent that is told it is off is not a mystery.
+    const open = d.exploring ? d.exploring.tabs : 0
+    line += browsers.some(b => b.explore)
+      ? ' <span class="tag ok">exploring on</span>' + (open ? ' ' + open + (open === 1 ? ' tab' : ' tabs') + ' open.' : '')
+      : ' <span class="tag warn">exploring off</span> Allow it in the extension popup to let an agent browse.'
   }
   $('ext-status').innerHTML = line
 }

@@ -63,7 +63,7 @@ export function createMcpEndpoint(
     // transport is the SDK's own and satisfies its own interface at runtime.
     const session = createSession(directCall(deps))
     session.bindProject(project)
-    await buildServer(session).connect(transport as SdkTransport)
+    await buildServer(session, { explore: true }).connect(transport as SdkTransport)
     return transport
   }
 

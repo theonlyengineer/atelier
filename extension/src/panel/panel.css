@@ -321,4 +321,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 .access-allow { width: 100%; margin-top: 8px; }
+.explore-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.explore-text { flex: 1 1 auto; color: var(--muted, #6b7280); font-size: 12px; }
+.explore-row .ghost { flex: 0 0 auto; }
 #access li { padding: 4px 0; font-size: 13px; }

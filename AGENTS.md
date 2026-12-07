@@ -486,6 +486,20 @@ so `/project.zip` sends no CORS header and `/project-import` needs `x-atelier-ui
 the CORS allow-list does not offer to a page. Files served from `/asset/` are `nosniff`,
 and anything that can carry script is sandboxed, because an imported file is not trusted.
 
+**Exploring is off until the person allows it, touches only tabs it opened, and is
+reachable only through a project's token.** An agent opens pages in tab groups of its own
+(`core/explore.ts`, `extension/src/explore.js`) and keeps them under names in
+`explore_tab`, so a later turn finds the same tab by name. The debugger and tab-group
+permissions are optional and requested from the popup click; with them absent
+`chrome.debugger` does not exist, so nothing in the extension may touch it at load —
+a service worker that throws on start takes recording and replay with it. The wiring
+is lazy, in `attach()`, and `explore.default.chrome.test.ts` loads an unmodified
+extension to keep it so. The extension refuses any tab id it did not record as opened
+by exploring, whatever the daemon says. The route is in `agentRoutes`, not `routes`:
+the HTTP API answers any web page on the machine (a `text/plain` POST is not
+preflighted), and exploring drives tabs that hold the person's sessions. Screenshots
+and scrolls avoid input events a background tab never acknowledges.
+
 **An imported workflow carries its sites and not the permission to use them.** A browser
 grants site access only to a click inside the extension, so the popup lists every site
 a non-disabled workflow acts on that this browser lacks, with one *Allow* button that

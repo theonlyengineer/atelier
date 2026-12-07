@@ -7,7 +7,18 @@
  */
 import type { WebSocket } from 'ws'
 import type { ClientMsg, ServerMsg } from './protocol.ts'
+import { randomUUID } from 'node:crypto'
 import * as repo from '../db/repo.ts'
+
+/** What the browser said went wrong, with a machine-readable code beside the words. */
+export class RemoteError extends Error {
+  readonly code: string
+  constructor(message: string, code = 'failed') {
+    super(message)
+    this.name = 'RemoteError'
+    this.code = code
+  }
+}
 
 export interface Client {
   socket: WebSocket
@@ -17,6 +28,8 @@ export interface Client {
   /** The extension's version, when it said. Older builds do not. */
   version: string | null
   connectedAt: number
+  /** Whether this browser has allowed exploring. */
+  explore: boolean
 }
 
 type Handler = (msg: ClientMsg, client: Client) => void
@@ -24,6 +37,7 @@ type Handler = (msg: ClientMsg, client: Client) => void
 export class Hub {
   private byProfile = new Map<string, Client>()
   private handlers: Handler[] = []
+  private pending = new Map<string, { client: Client; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>()
 
   onMessage(h: Handler): void {
     this.handlers.push(h)
@@ -46,6 +60,7 @@ export class Hub {
       browser: hello.browser,
       version: typeof hello.version === 'string' ? hello.version : null,
       connectedAt: Date.now(),
+      explore: hello.explore === true,
     }
     this.byProfile.set(hello.profileId, client)
     repo.upsertProfile(hello.profileId, hello.label)
@@ -56,9 +71,52 @@ export class Hub {
     for (const [id, c] of this.byProfile) {
       if (c.socket === socket) this.byProfile.delete(id)
     }
+    for (const [id, p] of this.pending) {
+      if (p.client.socket === socket) {
+        clearTimeout(p.timer)
+        this.pending.delete(id)
+        p.reject(new RemoteError('the browser disconnected before it answered', 'disconnected'))
+      }
+    }
+  }
+
+  /**
+   * Ask a browser to do one thing and wait for its answer.
+   *
+   * Everything an exploring agent does is one of these, so the failure modes are
+   * handled once: a browser that never answers, one that goes away mid-command,
+   * and one that answers with an error.
+   */
+  request<T = unknown>(client: Client, op: string, args: Record<string, unknown>, timeoutMs = 45_000): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      if (client.socket.readyState !== client.socket.OPEN) {
+        return reject(new RemoteError('the browser is not connected', 'disconnected'))
+      }
+      const id = randomUUID()
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new RemoteError(`the browser did not answer ${op} within ${Math.round(timeoutMs / 1000)}s`, 'timeout'))
+      }, timeoutMs)
+      this.pending.set(id, { client, resolve: resolve as (v: unknown) => void, reject, timer })
+      this.send(client, { t: 'explore.cmd', id, op, args })
+    })
   }
 
   dispatch(msg: ClientMsg, client: Client): void {
+    if (msg.t === 'explore.state') {
+      client.explore = msg.enabled === true
+      return
+    }
+    if (msg.t === 'explore.result') {
+      const p = this.pending.get(msg.id)
+      // Only the browser that was asked may answer, and only once.
+      if (!p || p.client !== client) return
+      clearTimeout(p.timer)
+      this.pending.delete(msg.id)
+      if (msg.ok) p.resolve(msg.data)
+      else p.reject(new RemoteError(msg.error ?? 'the browser could not do that', msg.code ?? 'failed'))
+      return
+    }
     for (const h of this.handlers) h(msg, client)
   }
 

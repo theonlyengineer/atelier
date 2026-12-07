@@ -15,6 +15,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { NeedsProject, type Session } from './session.ts'
 import { summarise } from '../core/propose.ts'
+import { registerExploreTools } from './explore-tools.ts'
 import type { Asset, Job, Workflow } from '../types.ts'
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] })
@@ -30,7 +31,7 @@ const askForProject = (choices: Array<{ slug: string; name: string }>) =>
       choices.map((p) => `  • ${p.slug} — ${p.name}`).join('\n'),
   )
 
-export function buildServer(session: Session): McpServer {
+export function buildServer(session: Session, options: { explore?: boolean } = {}): McpServer {
   // Named exactly as the tools below already call them, so the tool bodies are
   // untouched by the move from module scope to a per-session factory.
   const { call, boundProject, bindProject } = session
@@ -1085,6 +1086,11 @@ export function buildServer(session: Session): McpServer {
       }
     },
   )
+
+  // Only where the daemon serves the session itself, behind a project token: the
+  // spawned stdio process reaches the daemon over the HTTP API, which does not
+  // carry exploring (see agentRoutes).
+  if (options.explore) registerExploreTools(server, session)
 
   return server
 }

@@ -31,6 +31,8 @@ import { Hub } from './ws/hub.ts'
 import { Runner } from './core/runner.ts'
 import { mutates, routes, type ApiDeps } from './http/api.ts'
 import { bundledVersion, extensionZip } from './http/extension.ts'
+import { watchExplore } from './core/explore.ts'
+import { openTabCount } from './db/exploreRepo.ts'
 import { PackError, exportProject, importPack, inspectPack, packCounts, MAX_IMPORT_BYTES } from './core/projectpack.ts'
 import { dashboardHtml } from './http/dashboard.ts'
 import type { ClientMsg } from './ws/protocol.ts'
@@ -128,6 +130,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
   open()
 
   const hub = new Hub()
+  watchExplore(hub)
   let deps: ApiDeps
   const startedAt = Date.now()
 
@@ -168,10 +171,13 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       label: c.label,
       browser: c.browser,
       version: c.version,
+      explore: c.explore,
     })),
     // What this daemon can hand out, so the dashboard can offer the download
     // and notice a browser running an older copy.
     extension: { version: bundledVersion() },
+    // What an agent has open for exploring, in the project on screen.
+    exploring: { tabs: openTabCount(repo.activeProject().id) },
     jobs: repo.listJobs(['queued', 'running', 'blocked'], 20),
     recent: repo.listJobs(['done', 'failed', 'cancelled'], 8),
     workflows: (() => {
@@ -537,7 +543,9 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
         // A caller may name the project it means — an agent session bound
         // somewhere other than where the dashboard is pointed. Absent that, the
         // daemon's active project is the scope.
-        const result = repo.withProject((body as any)?.projectId, () => route(body, deps))
+        // Awaited: a route may be asynchronous (exploring waits on a browser). Its
+        // project is read before its first await, so the scope ending here is fine.
+        const result = await repo.withProject((body as any)?.projectId, () => route(body, deps))
         // Anything that changed state has to reach the dashboard and the side
         // panel now, not on the next heartbeat.
         if (mutates(url.pathname)) pushState()
@@ -574,6 +582,11 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       if (msg.t === 'ping') return
       if (!client) return // everything else requires a hello first
       if (msg.t === 'state.request') {
+        pushState()
+        return
+      }
+      if (msg.t === 'explore.state') {
+        hub.dispatch(msg, client)
         pushState()
         return
       }

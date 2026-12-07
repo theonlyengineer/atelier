@@ -13,6 +13,7 @@ import { queryAssets } from '../core/assetquery.ts'
 import { assessWorkflow } from '../core/health.ts'
 import { proposeWorkflow, sampleInputs } from '../core/propose.ts'
 import { BundleError, exportBundle, missingValues, parseBundle, toWorkflow } from '../core/portable.ts'
+import { runExplore, ExploreError } from '../core/explore.ts'
 import type { Workflow, WorkflowStatus } from '../types.ts'
 
 export interface ApiDeps {
@@ -491,5 +492,29 @@ export const routes: Record<string, Handler> = {
     })
     repo.markDraftReviewed(draft.id)
     return { workflow: saved }
+  },
+}
+
+/**
+ * Routes that are reachable only from inside the daemon, by an MCP session that
+ * presented a project's token — never over the HTTP API.
+ *
+ * The HTTP API answers any web page that can reach loopback (it has to: the
+ * extension is a chrome-extension:// origin, and a text/plain POST is not even
+ * preflighted). Exploring drives tabs that carry the person's own sessions, so it
+ * must not be one of those routes. The token on /mcp is the gate, and it is
+ * withheld from CORS on purpose.
+ */
+export const agentRoutes: Record<string, Handler> = {
+  /**
+   * One door for everything an agent does with a browser it is exploring. The
+   * project is read here, before the first await, because the scope a request
+   * runs in ends when this returns its promise.
+   */
+  '/api/explore.run': (b, d) => {
+    const projectId = repo.activeProject().id
+    const { op, projectId: _scope, ...args } = b ?? {}
+    if (!op) throw new ExploreError('op is required')
+    return runExplore(d.hub, projectId, String(op), args)
   },
 }
