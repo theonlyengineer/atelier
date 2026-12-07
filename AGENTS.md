@@ -486,8 +486,8 @@ so `/project.zip` sends no CORS header and `/project-import` needs `x-atelier-ui
 the CORS allow-list does not offer to a page. Files served from `/asset/` are `nosniff`,
 and anything that can carry script is sandboxed, because an imported file is not trusted.
 
-**Exploring is off until the person allows it, touches only tabs it opened, and is
-reachable only through a project's token.** An agent opens pages in tab groups of its own
+**Exploring is off until the person allows it, touches only tabs it opened or was handed,
+and is reachable only through a project's token.** An agent opens pages in tab groups of its own
 (`core/explore.ts`, `extension/src/explore.js`) and keeps them under names in
 `explore_tab`, so a later turn finds the same tab by name. Chrome does not allow
 `debugger` as an optional permission ("cannot be listed as optional"; it is dropped, so
@@ -496,11 +496,31 @@ install-time warning, and the consent is a setting the extension keeps (`explore
 written by the popup's Allow button. Nothing acts on a page while it is off.
 `explore.default.chrome.test.ts` loads the manifest as shipped; a test that edits the
 manifest to get around a permission prompt is how this went unseen once. The extension
-refuses any tab id it did not record as opened by exploring, whatever the daemon says.
+refuses any tab id it did not record as owned, whatever the daemon says. A tab is owned
+three ways, recorded in `exploreOwned` with its kind: opened by exploring; a popup that
+an owned page opened (`webNavigation.onCreatedNavigationTarget`, not `tabs.onCreated`,
+whose opener is the tab in front rather than the page that opened it); or **handed over**
+by the person, one tab at a time, with a click in the popup (2026-12-07; this replaces
+"only tabs it opened" and is why `webNavigation` was added). A daemon request can never
+adopt a tab. A handed-over tab is released, never closed, by `explore_close`, Turn off and
+Close its tabs.
 The route is in `agentRoutes`, not `routes`: the HTTP API answers any web page on the
 machine (a `text/plain` POST is not preflighted), and exploring drives tabs that hold the
 person's sessions. Screenshots and scrolls avoid input events a background tab never
-acknowledges.
+acknowledges, and pointer events are sent with a bounded wait (a hidden tab acknowledges a
+`mouseMoved` only when the next event arrives, so an awaited drag deadlocked; a hover is
+two moves). `Emulation` resize is per tab and does not touch the person's window; after a
+reset a hidden tab keeps an override at its original size, because clearing it there
+re-applies the old emulated size.
+
+Frames: `Target.setAutoAttach` (flat) attaches cross-site iframes as sessions, same-site
+frames are asked for by frame id, and a ref remembers its session. Input to a cross-site
+frame goes to that session in the frame's own pixels, because a hidden tab has no
+compositor hit-test data to route a click through the page. This needs Chrome 125. A tab
+recording (`explore_gif`) takes a picture after each action in the extension and draws
+the overlays there (the daemon has no fonts or canvas); `core/gif.ts` decodes the PNGs,
+quantizes and writes the GIF with no dependencies, and `test/gifkit.ts` is an independent
+reader that checks it against the format. Captions name the element, never typed text.
 A workflow is built from names, not positions: `explore_selectors` returns Atelier's own
 candidates for an element (the recorder's strategies and scores, checked against the live
 page for how many elements each matches), so an agent writing a workflow does not guess

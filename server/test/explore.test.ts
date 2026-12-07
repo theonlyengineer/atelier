@@ -265,3 +265,42 @@ test('a browser that reuses a tab id does not leave a stale name pointing at the
   const old = await tool('explore_read', { tab: 'before-restart' })
   assert.match(old.text, /was closed/)
 })
+
+test('with two browsers connected, one is chosen by name, listed, and a tab stays in the one that opened it', async () => {
+  await connect(true)
+  const second = new WebSocket(`ws://127.0.0.1:${PORT}/ws`)
+  const askedSecond: Array<{ op: string; args: any }> = []
+  await new Promise<void>((ok, bad) => {
+    second.on('open', () => second.send(JSON.stringify({ t: 'hello', profileId: 'p2', label: 'laptop', browser: 'chrome', explore: true })))
+    second.on('message', (raw) => {
+      const m = JSON.parse(String(raw))
+      if (m.t === 'hello.ok') ok()
+      if (m.t !== 'explore.cmd') return
+      askedSecond.push({ op: m.op, args: m.args })
+      second.send(JSON.stringify({ t: 'explore.result', id: m.id, ok: true, data: { tabId: 777, url: m.args.url, title: 'Laptop page' } }))
+    })
+    second.on('error', bad)
+  })
+  await new Promise((r) => setTimeout(r, 100))
+
+  const list = await tool('explore_browsers')
+  assert.match(list.text, /laptop {2}id: p2/)
+  assert.match(list.text, /test {2}id: p1/)
+
+  const before = asked.length
+  const opened = await tool('explore_open', { url: 'example.com/l', tab: 'on-laptop', browser: 'laptop' })
+  assert.equal(opened.error, false, opened.text)
+  assert.equal(asked.length, before, 'the first browser was not asked')
+  assert.equal(askedSecond.at(-1)?.op, 'tab.open')
+
+  const missing = await tool('explore_open', { url: 'example.com', browser: 'nonesuch' })
+  assert.equal(missing.error, true)
+  assert.match(missing.text, /No connected browser is called "nonesuch".*"laptop"/)
+
+  // Acting on the tab goes to the laptop, not to whichever browser is first.
+  await tool('explore_text', { tab: 'on-laptop' })
+  assert.equal(askedSecond.at(-1)?.op, 'page.text')
+  assert.equal(asked.length, before)
+  second.close()
+})
+

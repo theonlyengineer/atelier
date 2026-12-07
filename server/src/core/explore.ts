@@ -36,12 +36,13 @@ const TAB_OPS: Record<string, string> = {
   navigate: 'tab.navigate', focus: 'tab.focus',
   read: 'page.read', text: 'page.text', find: 'page.find', selectors: 'page.selectors', click: 'page.click', hover: 'page.hover',
   type: 'page.type', key: 'page.key', fill: 'page.fill', scroll: 'page.scroll', drag: 'page.drag',
-  screenshot: 'page.screenshot', eval: 'page.eval', console: 'page.console', network: 'page.network',
+  screenshot: 'page.screenshot', eval: 'page.eval', console: 'page.console', network: 'page.network', networkbody: 'page.networkBody', download: 'page.download',
+  gifstart: 'gif.start', gifstop: 'gif.stop', giftake: 'gif.take', gifclear: 'gif.clear',
   wait: 'page.wait', resize: 'page.resize', upload: 'page.upload', dialog: 'page.dialog',
 }
 
 /** Operations that wait on the page and so are given longer than the default. */
-const SLOW: Record<string, number> = { navigate: 70_000, wait: 130_000, screenshot: 40_000 }
+const SLOW: Record<string, number> = { navigate: 70_000, wait: 130_000, screenshot: 40_000, giftake: 120_000 }
 const MAX_UPLOAD = 8 * 1024 * 1024
 
 /* ---------------------------------------------------------------- helpers */
@@ -78,7 +79,7 @@ function freshHandle(projectId: string, url: string): string {
   return name
 }
 
-function clientFor(hub: Hub, profileId: string | null): Client {
+function clientFor(hub: Hub, profileId: string | null, want?: string): Client {
   if (profileId) {
     const c = hub.connected().find((x) => x.profileId === profileId)
     if (!c) throw new ExploreError('The browser that holds this tab is not connected. Open it again, or use explore_open to open the page afresh.', 'disconnected')
@@ -87,6 +88,16 @@ function clientFor(hub: Hub, profileId: string | null): Client {
   }
   const all = hub.connected()
   if (!all.length) throw new ExploreError('No browser is connected. Load the Atelier extension in Chrome (dashboard → Connect → Browser).', 'no_browser')
+  if (want) {
+    const w = want.trim().toLowerCase()
+    const named = all.filter((c) => c.profileId.toLowerCase() === w || c.label.toLowerCase() === w)
+    if (!named.length) {
+      throw new ExploreError(`No connected browser is called "${want}". Connected: ${all.map((c) => `"${c.label}"`).join(', ')} (explore_browsers lists them).`, 'no_browser')
+    }
+    if (named.length > 1) throw new ExploreError(`More than one browser is called "${want}"; use its id from explore_browsers.`, 'no_browser')
+    if (!named[0]!.explore) throw new ExploreError(`Exploring is off in "${named[0]!.label}". The person has to allow it in that browser's Atelier popup.`, 'not_allowed')
+    return named[0]!
+  }
   const allowed = all.find((c) => c.explore)
   if (!allowed) throw offError()
   return allowed
@@ -149,6 +160,16 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
         })),
       }
 
+    case 'browsers': {
+      const open = store.listTabs(projectId, false).filter((t) => t.status === 'open')
+      return {
+        browsers: hub.connected().map((c) => ({
+          id: c.profileId, label: c.label, browser: c.browser, version: c.version, explore: c.explore,
+          tabs: open.filter((t) => t.profileId === c.profileId).length,
+        })),
+      }
+    }
+
     case 'note': {
       const t = need(projectId, a.tab)
       return summary(store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, note: String(a.note ?? '').slice(0, 500) || null }))
@@ -173,7 +194,7 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
         }
       }
 
-      const client = clientFor(hub, null)
+      const client = clientFor(hub, null, a.browser ? String(a.browser) : undefined)
       const live = group && group.profileId === client.profileId ? group.groupId : null
       const r = await ask<TabResult>(hub, client, 'tab.open', {
         url, focus: a.focus === true, group: group ? { name: group.name, color: group.color, groupId: live } : null,
@@ -190,11 +211,13 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
       }
       if (!handles.length) throw new ExploreError('name the tabs to close, or a group')
       const closed: string[] = []
+      const released: string[] = []
       for (const h of [...new Set(handles)]) {
         const t = need(projectId, h)
         if (t.status === 'open' && t.tabId != null) {
           try {
-            await ask(hub, clientFor(hub, t.profileId), 'tab.close', { tabId: t.tabId })
+            const res = await ask<{ released?: boolean }>(hub, clientFor(hub, t.profileId), 'tab.close', { tabId: t.tabId })
+            if (res?.released) released.push(t.handle)
           } catch (e) {
             if (!(e instanceof ExploreError) || (e.code !== 'tab_gone' && e.code !== 'disconnected')) throw e
           }
@@ -202,7 +225,7 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
         store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, status: 'closed', tabId: null })
         closed.push(t.handle)
       }
-      return { closed }
+      return { closed, released }
     }
 
     case 'group': {
@@ -254,17 +277,28 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
   }
   const client = clientFor(hub, t.profileId)
   const { tab: _ignored, ...args } = a
+  if (op === 'download') args.url = normaliseUrl(args.url)
   if (op === 'navigate') {
     if (args.url) args.url = normaliseUrl(args.url)
     else if (!['back', 'forward', 'reload'].includes(String(args.action))) throw new ExploreError('give a url, or action back, forward or reload')
   }
   if (op === 'upload') {
-    const asset = repo.getProjectAsset(String(args.asset ?? ''), projectId)
-    if (!asset) throw new ExploreError('that asset is not in this project — explore_upload takes an asset id from list_assets')
-    if (asset.bytes > MAX_UPLOAD) throw new ExploreError(`that asset is ${Math.round(asset.bytes / 1024 ** 2)} MB; uploads are limited to ${MAX_UPLOAD / 1024 ** 2} MB`)
-    const ext = (asset.mime.split('/')[1] ?? 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin'
-    args.file = { name: `${asset.id.slice(0, 8)}.${ext}`, mime: asset.mime, base64: assets.read(asset).toString('base64') }
+    const ids: string[] = Array.isArray(args.assets) ? args.assets.map(String) : args.asset ? [String(args.asset)] : []
+    if (!ids.length) throw new ExploreError('give asset (an id from list_assets) or assets (several)')
+    if (ids.length > 10) throw new ExploreError('up to 10 files at once')
+    let total = 0
+    args.files = ids.map((id) => {
+      const asset = repo.getProjectAsset(id, projectId)
+      if (!asset) throw new ExploreError(`asset ${id} is not in this project — explore_upload takes ids from list_assets`)
+      total += asset.bytes
+      if (asset.bytes > MAX_UPLOAD || total > MAX_UPLOAD * 3) {
+        throw new ExploreError(`uploads are limited to ${MAX_UPLOAD / 1024 ** 2} MB a file and ${(MAX_UPLOAD * 3) / 1024 ** 2} MB together`)
+      }
+      const ext = (asset.mime.split('/')[1] ?? 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'bin'
+      return { name: `${asset.id.slice(0, 8)}.${ext}`, mime: asset.mime, base64: assets.read(asset).toString('base64') }
+    })
     delete args.asset
+    delete args.assets
   }
 
   let data: any
@@ -278,6 +312,24 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
     throw e
   }
   if (data?.tab) store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, url: data.tab.url, title: data.tab.title })
+
+  if (op === 'giftake' && data?.frames) {
+    const { encodeGif } = await import('./gif.ts')
+    const out = encodeGif(data.frames.map((f: { png: string }) => Buffer.from(f.png, 'base64')), {
+      frameMs: Math.min(Math.max(Number(a.frame_ms) || 800, 100), 5000),
+    })
+    const saved = assets.store(out.gif, {
+      mime: 'image/gif', description: a.description ? String(a.description) : `Recording of ${t.title || t.url || t.handle}`,
+    }, projectId)
+    return { assetId: saved.id, frames: out.frames, width: out.width, height: out.height, bytes: out.gif.length, full: data.full, skipped: data.skipped }
+  }
+
+  if (op === 'download' && data?.base64) {
+    const saved = assets.store(Buffer.from(data.base64, 'base64'), {
+      mime: data.mime, description: a.description ? String(a.description) : `Downloaded from ${String(args.url).slice(0, 200)}`,
+    }, projectId)
+    return { assetId: saved.id, mime: data.mime, size: data.size, status: data.status }
+  }
 
   if (op === 'screenshot' && data?.base64) {
     let assetId: string | undefined
@@ -307,6 +359,31 @@ function need(projectId: string, handle: unknown): store.ExploreTab {
 export function watchExplore(hub: Hub): void {
   hub.onMessage((msg, client) => {
     if (msg.t !== 'explore.tab') return
+
+    // The browser says a page the agent is on opened another one. It joins the
+    // opener's project and group under a name of its own.
+    if (msg.opener != null) {
+      const parent = store.tabByBrowserId(client.profileId, msg.opener)
+      if (!parent) return
+      let handle = `${parent.handle}-popup`
+      for (let i = 2; store.getTab(parent.projectId, handle); i++) handle = `${parent.handle}-popup-${i}`
+      store.saveTab({
+        projectId: parent.projectId, handle, profileId: client.profileId, tabId: msg.tabId, status: 'open',
+        groupName: parent.groupName, url: msg.url ?? '', title: msg.title ?? '', note: `opened by ${parent.handle}`,
+      })
+      return
+    }
+    // The person handed over a tab of their own, from the popup. It goes into the
+    // project on screen, ungrouped, and is the agent's to use until taken back.
+    if (msg.adopted) {
+      const projectId = repo.activeProject().id
+      const handle = freshHandle(projectId, msg.url ?? '')
+      store.saveTab({
+        projectId, handle, profileId: client.profileId, tabId: msg.tabId, status: 'open',
+        url: msg.url ?? '', title: msg.title ?? '', note: 'handed over from your browser',
+      })
+      return
+    }
     const t = store.tabByBrowserId(client.profileId, msg.tabId)
     if (!t) return
     if (msg.gone) store.saveTab({ projectId: t.projectId, handle: t.handle, profileId: t.profileId, status: 'closed', tabId: null })

@@ -328,16 +328,22 @@ time, an agent can open pages itself:
 
 ```
 explore_open  url, group, tab    → a page in a tab group, kept under a name you choose
-explore_tabs                     → what you have open, with your notes — pick up where you left off
-explore_read / explore_text      → the page as a tree of refs you can act on, or as plain text
-explore_click / _type / _key / _fill / _scroll / _drag / _hover / _upload
-explore_screenshot  save         → a picture, optionally kept as an asset
-explore_console / _network / _eval / _wait / _dialog / _resize
+explore_tabs / _browsers         → what you have open, with your notes; which browsers are connected
+explore_read / explore_text      → the page as a tree of refs (iframes included), or as plain text
+explore_find / explore_selectors → locate an element; the selectors a workflow would use for it
+explore_click / _type / _key / _fill / _scroll / _drag / _hover / _upload (several files, or a drop)
+explore_batch                    → several of the above in one call, stopping at the first failure
+explore_screenshot  save, scale, region → a picture, a zoomed region, or a whole page, optionally kept
+explore_gif  start / stop / export → record what you do as an animated GIF
+explore_console / _network (with response bodies) / _eval / _wait / _dialog / _resize / _download
 explore_navigate / _focus / _move / _group / _note / _close
 ```
 
 Exploring is off until you turn it on: open the extension popup and choose **Allow**.
-It only ever touches tabs it opened itself, never yours, and **Turn off** closes them.
+It touches only tabs it opened, pages those open, and tabs you hand it one at a time with
+**Let the agent use this tab** in the popup (**Take it back** returns it). **Turn off**
+closes the ones it opened and lets go of yours.
+Cross-site iframes need Chrome 125 or later.
 Chrome shows its "debugging this browser" bar on a tab while it is driven. The extension
 declares the debugger permission outright, because Chrome will not let it be optional,
 so installing 0.6.0 shows a permission warning that earlier versions did not. It is available to an agent connected through `.mcp.json`.

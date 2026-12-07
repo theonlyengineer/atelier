@@ -84,5 +84,5 @@ export type ClientMsg =
   | { t: 'explore.result'; id: string; ok: boolean; data?: unknown; error?: string; code?: string }
   /** A tab the agent opened changed or went away without the agent doing it —
    *  the person navigated it, or closed it — so the daemon's record stays true. */
-  | { t: 'explore.tab'; tabId: number; url?: string; title?: string; gone?: boolean }
+  | { t: 'explore.tab'; tabId: number; url?: string; title?: string; gone?: boolean; opener?: number; adopted?: boolean }
   | { t: 'ping' }

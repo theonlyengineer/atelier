@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Atelier",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Build a browser workflow step by step, then let your coding agent replay it.",
-  "minimum_chrome_version": "116",
+  "minimum_chrome_version": "125",
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
@@ -19,7 +19,8 @@
     "notifications",
     "alarms",
     "debugger",
-    "tabGroups"
+    "tabGroups",
+    "webNavigation"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"

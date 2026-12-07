@@ -1389,7 +1389,7 @@ test('the manifest asks for nothing the browser does not have', skip, async () =
     'activeTab', 'downloads', 'clipboardWrite', 'unlimitedStorage', 'offscreen',
     // Exploring. Chrome refuses "debugger" as an optional permission and drops it,
     // so it has to be here, and it is the reason 0.6.0 shows an install warning.
-    'debugger', 'tabGroups',
+    'debugger', 'tabGroups', 'webNavigation',
   ])
   const manifest = JSON.parse(
     readFileSync(join(HERE, '..', '..', 'extension', 'manifest.json'), 'utf-8'),

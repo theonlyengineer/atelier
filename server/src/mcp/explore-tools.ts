@@ -26,10 +26,35 @@ export function registerExploreTools(server: McpServer, session: Session): void 
   const run = <T = any>(op: string, args: Record<string, unknown> = {}) =>
     session.call<T>('/api/explore.run', { op, ...args })
 
+  // Every tool is remembered by name as well as registered, so explore_batch can
+  // run them one after another without a round trip each.
+  const handlers = new Map<string, (a: any) => Promise<any>>()
+  const reg = ((name: string, config: any, handler: (a: any) => Promise<any>) => {
+    handlers.set(name, handler)
+    return (server as any).registerTool(name, config, handler)
+  }) as (name: string, config: any, handler: (a: any) => Promise<any>) => void
+
   /** One tab's address and title, in a line. */
   const where = (t: { tab?: string; url?: string; title?: string }) => `${t.title ? `“${t.title}” ` : ''}${t.url ?? ''}`.trim()
 
-  server.registerTool(
+  reg(
+    'explore_browsers',
+    {
+      title: 'List the connected browsers',
+      description: 'Which browsers are connected to Atelier, whether each allows exploring, and how many of this project\'s tabs are open in it. Only needed when more than one is connected and it matters which one to use; pass its name as browser to explore_open.',
+      inputSchema: {},
+    },
+    async () => {
+      const r = await run('browsers', {})
+      return text(
+        r.browsers.length
+          ? r.browsers.map((b: any) => `• ${b.label}  id: ${b.id}  ${b.browser}${b.version ? ' ext ' + b.version : ''}  exploring ${b.explore ? 'on' : 'off'}  ${b.tabs} tab${b.tabs === 1 ? '' : 's'} open`).join('\n')
+          : 'No browser is connected.',
+      )
+    },
+  )
+
+  reg(
     'explore_open',
     {
       title: 'Open a page in a tab you can come back to',
@@ -46,6 +71,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
         note: z.string().optional().describe('A line to your later self about why this tab is open.'),
         color: z.enum(['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange']).optional().describe('Colour of the group when it is first made.'),
         focus: z.boolean().optional().describe('Bring it to the front. Default false; the person is probably doing something else.'),
+        browser: z.string().optional().describe('Which connected browser, by its name or id from explore_browsers. Default: the first that allows exploring. A tab stays in the browser it was opened in.'),
       },
     },
     async (a) => {
@@ -54,7 +80,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_tabs',
     {
       title: 'List the tabs and groups you have open',
@@ -70,7 +96,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_navigate',
     {
       title: 'Go to an address, or back, forward or reload',
@@ -79,12 +105,17 @@ export function registerExploreTools(server: McpServer, session: Session): void 
         tab,
         url: z.string().optional(),
         action: z.enum(['back', 'forward', 'reload']).optional(),
+        force: z.boolean().optional().describe('Leave even if the page asks "leave this page?".'),
       },
     },
-    async (a) => text(`Now at ${where(await run('navigate', a))}`),
+    async (a) => {
+      const r = await run('navigate', a)
+      if (r.blocked) return { isError: true, content: [{ type: 'text' as const, text: `The page is asking to confirm leaving (“${r.blocked}”). Answer it with explore_dialog, or call again with force.` }] }
+      return text(`Now at ${where(r)}`)
+    },
   )
 
-  server.registerTool(
+  reg(
     'explore_focus',
     {
       title: 'Bring a tab to the front',
@@ -94,7 +125,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     async (a) => (await run('focus', a), text(`${a.tab} is in front.`)),
   )
 
-  server.registerTool(
+  reg(
     'explore_close',
     {
       title: 'Close tabs',
@@ -104,10 +135,15 @@ export function registerExploreTools(server: McpServer, session: Session): void 
         group: z.string().optional().describe('Close every open tab in this group.'),
       },
     },
-    async (a) => text(`Closed: ${(await run('close', a)).closed.join(', ') || 'nothing'}`),
+    async (a) => {
+      const r = await run('close', a)
+      const gave = r.released?.length ? ` ${r.released.join(', ')} ${r.released.length === 1 ? 'was' : 'were'} the person's own, so handed back and left open.` : ''
+      const closed = r.closed.filter((h: string) => !(r.released ?? []).includes(h))
+      return text(`Closed: ${closed.join(', ') || 'nothing'}.${gave}`)
+    },
   )
 
-  server.registerTool(
+  reg(
     'explore_group',
     {
       title: 'Create or change a tab group',
@@ -125,7 +161,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_move',
     {
       title: 'Move a tab to another group, or out of its group',
@@ -138,7 +174,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_note',
     {
       title: 'Leave yourself a note on a tab',
@@ -150,28 +186,29 @@ export function registerExploreTools(server: McpServer, session: Session): void 
 
   /* ---------------------------------------------------------- looking */
 
-  server.registerTool(
+  reg(
     'explore_read',
     {
       title: 'Read a page as its accessibility tree',
       description:
         'The page as a tree of what is on it — headings, links, buttons, fields, with their names — where everything you can act on has a ref such as e12. ' +
         'Use the refs with explore_click, explore_type, explore_fill and the rest. Refs last until the next read of this tab or until the page changes; if one stops working, read again. ' +
-        'filter "interactive" (default) shows only what you can act on, plus headings for orientation; "all" shows the text too. Pass ref to read just one part of the page.',
+        'filter "interactive" (default) shows only what you can act on, plus headings for orientation; "all" shows the text too. Pass ref to read just one part of the page. Content inside iframes is included, under an iframe line, and its refs work like any other.',
       inputSchema: {
         tab,
         filter: z.enum(['interactive', 'all']).optional(),
         ref: ref.optional(),
+        depth: z.number().int().min(1).max(30).optional().describe('How many levels deep to read. Smaller for a big page.'),
         max_chars: z.number().int().min(500).max(100000).optional(),
       },
     },
     async (a) => {
-      const r = await run('read', { tab: a.tab, filter: a.filter, ref: a.ref })
+      const r = await run('read', { tab: a.tab, filter: a.filter, ref: a.ref, depth: a.depth })
       return text(cut(`${where(r.tab)}\n\n${r.tree}`, a.max_chars ?? 20_000))
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_text',
     {
       title: 'Get the visible text of a page',
@@ -184,7 +221,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_find',
     {
       title: 'Find elements on a page',
@@ -193,11 +230,11 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
     async (a) => {
       const r = await run('find', a)
-      return text(r.matches.length ? r.matches.map((m: any) => `${m.ref}  ${m.role} “${m.name}”`).join('\n') : `Nothing matches “${a.query}”. Try explore_read to see what is there.`)
+      return text(r.matches.length ? r.matches.map((m: any) => `${m.ref}  ${m.role} “${m.name}”`).join('\n') + (r.more ? '\nThere are more matches than this. Make the query more specific, or raise limit.' : '') : `Nothing matches “${a.query}”. Try explore_read to see what is there.`)
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_selectors',
     {
       title: 'How a workflow could find an element again',
@@ -218,13 +255,19 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_screenshot',
     {
       title: 'Take a screenshot of a tab',
-      description: 'A picture of the tab. Use it when layout, colour or an image is what matters; for reading use explore_text. save: true keeps it as an asset in this project so it can be listed, tagged and reused later.',
+      description:
+        'A picture of the tab. Use it when layout, colour or an image is what matters; to read or act, explore_read and explore_text cost far less. ' +
+        'Positions read off the picture are the x,y that explore_click and the other pointer tools take: the image is in the viewport\'s own pixels, and the reply says how big the viewport is. ' +
+        'scale below 1 gives a smaller picture for a fraction of the cost (0.5 is about a quarter) without changing those positions. region zooms into a part of the viewport. ' +
+        'save: true keeps it as an asset in this project so it can be listed, tagged, reused and uploaded later.',
       inputSchema: {
         tab,
+        scale: z.number().min(0.1).max(1).optional().describe('0.1 to 1, default 1. Cheaper when smaller.'),
+        region: z.array(z.number()).length(4).optional().describe('[x0, y0, x1, y1] in viewport pixels: draw just this part, larger, to read small text or icons.'),
         full_page: z.boolean().optional().describe('The whole scrollable page rather than what is in view.'),
         ref: ref.optional().describe('Just this element.'),
         format: z.enum(['png', 'jpeg']).optional(),
@@ -237,13 +280,13 @@ export function registerExploreTools(server: McpServer, session: Session): void 
       return {
         content: [
           { type: 'image' as const, data: r.base64, mimeType: r.mime },
-          { type: 'text' as const, text: `${where(r.tab)}${r.assetId ? `\nSaved as asset ${r.assetId}` : ''}` },
+          { type: 'text' as const, text: `${where(r.tab)}\n${r.view ? `Image ${r.width}×${r.height}px of ${r.what}; the viewport is ${r.view.width}×${r.view.height}, and positions are in viewport pixels.` : ''}${r.assetId ? `\nSaved as asset ${r.assetId}` : ''}` },
         ],
       }
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_console',
     {
       title: 'Read a tab\'s console messages',
@@ -256,22 +299,80 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_network',
     {
       title: 'Read a tab\'s network requests',
-      description: 'The requests the page has made since it was opened: address, method, status, and whether it failed. Use url_pattern (a regular expression) to find the one you mean, for example an API call behind a button.',
-      inputSchema: { tab, url_pattern: z.string().optional(), limit: z.number().int().min(1).max(500).optional(), clear: z.boolean().optional() },
+      description: 'The requests the page has made since it was opened: number, address, method, status, and whether it failed. Use url_pattern (a regular expression) to find the one you mean, for example an API call behind a button. Pass body with a request number to read what that response said (text only).',
+      inputSchema: {
+        tab, url_pattern: z.string().optional(), limit: z.number().int().min(1).max(500).optional(), clear: z.boolean().optional(),
+        body: z.number().int().optional().describe('A request number from the list: return its response body instead.'),
+        max_chars: z.number().int().min(200).max(100000).optional(),
+      },
     },
     async (a) => {
+      if (a.body != null) {
+        const r = await run('networkbody', { tab: a.tab, n: a.body, max_chars: a.max_chars })
+        if (r.binary) return text(`#${r.n} is ${r.mime ?? 'binary'}, not text.`)
+        return text(`#${r.n} ${r.status} ${r.mime ?? ''}\n${r.body}${r.cut ? `\n… cut, ${r.cut} characters in all` : ''}`)
+      }
       const r = await run('network', a)
-      return text(r.entries.length ? cut(r.entries.map((e: any) => `${e.method} ${e.status ?? (e.failed ? 'FAILED ' + e.failed : '…')} ${e.url}`).join('\n')) : 'No requests recorded.')
+      return text(r.entries.length ? cut(r.entries.map((e: any) => `#${e.n} ${e.method} ${e.status ?? (e.failed ? 'FAILED ' + e.failed : '…')} ${e.url}`).join('\n')) : 'No requests recorded.')
+    },
+  )
+
+  reg(
+    'explore_download',
+    {
+      title: 'Save a file from an address as an asset',
+      description: 'Fetch a file (an image, a PDF, a CSV, anything up to 25 MB) the way this tab would, with its sign-in and without the page\'s cross-origin limits, and keep it as an asset in this project. Use it for a link you cannot or should not click, or one that opens in the browser rather than downloading. Returns the asset id.',
+      inputSchema: { tab, url: z.string(), description: z.string().max(500).optional() },
+    },
+    async (a) => {
+      const r = await run('download', a)
+      return text(`Saved as asset ${r.assetId} (${r.mime}, ${r.size} bytes).`)
+    },
+  )
+
+  reg(
+    'explore_gif',
+    {
+      title: 'Record what you do as an animated GIF',
+      description:
+        'Make a GIF of a stretch of work in one tab, to show a person what happened. start begins recording (a picture is taken after each click, key press, fill, scroll, drag and navigation); do the work; stop ends it; export draws the clicks, a caption and a progress bar on the pictures, joins them into a GIF and keeps it as an asset; clear throws the recording away. ' +
+        'The caption names the element acted on, never what was typed into it.',
+      inputSchema: {
+        tab,
+        action: z.enum(['start', 'stop', 'export', 'clear']),
+        max_frames: z.number().int().min(2).max(100).optional().describe('start: the most pictures to keep. Default 40.'),
+        frame_ms: z.number().int().min(100).max(5000).optional().describe('export: how long each picture shows. Default 800.'),
+        clicks: z.boolean().optional().describe('export: ring the place that was clicked. Default true.'),
+        labels: z.boolean().optional().describe('export: caption each picture. Default true.'),
+        progress: z.boolean().optional().describe('export: a progress bar along the bottom. Default true.'),
+        description: z.string().max(500).optional(),
+      },
+    },
+    async (a) => {
+      if (a.action === 'start') {
+        const r = await run('gifstart', a)
+        return text(`Recording ${a.tab}: up to ${r.max} pictures. Act, then explore_gif stop.`)
+      }
+      if (a.action === 'stop') {
+        const r = await run('gifstop', a)
+        return text(`Stopped with ${r.frames} pictures${r.full ? ' (it filled up, so later actions were not kept)' : ''}${r.skipped ? `; ${r.skipped} could not be captured` : ''}. explore_gif export makes the file.`)
+      }
+      if (a.action === 'clear') {
+        await run('gifclear', a)
+        return text('Recording cleared.')
+      }
+      const r = await run('giftake', a)
+      return text(`Saved as asset ${r.assetId}: ${r.frames} pictures, ${r.width}×${r.height}, ${Math.round(r.bytes / 1024)} KB.`)
     },
   )
 
   /* ----------------------------------------------------------- acting */
 
-  server.registerTool(
+  reg(
     'explore_click',
     {
       title: 'Click, double-click or right-click',
@@ -288,7 +389,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_hover',
     {
       title: 'Move the pointer over an element',
@@ -298,7 +399,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     async (a) => text(`Hovering ${(await run('hover', a)).target}.`),
   )
 
-  server.registerTool(
+  reg(
     'explore_type',
     {
       title: 'Type text',
@@ -311,17 +412,17 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_key',
     {
       title: 'Press keys',
       description: 'Press one or more keys, separated by spaces: "Enter", "Tab", "Escape", "ArrowDown", "ctrl+a", "meta+k", "shift+Tab". Goes to the focused element, or to ref if given.',
-      inputSchema: { tab, keys: z.string(), ref: ref.optional() },
+      inputSchema: { tab, keys: z.string(), ref: ref.optional(), repeat: z.number().int().min(1).max(100).optional().describe('Press the whole sequence this many times. Default 1.') },
     },
-    async (a) => (await run('key', a), text(`Pressed ${a.keys}.`)),
+    async (a) => (await run('key', a), text(`Pressed ${a.keys}${a.repeat && a.repeat > 1 ? ` ×${a.repeat}` : ''}.`)),
   )
 
-  server.registerTool(
+  reg(
     'explore_fill',
     {
       title: 'Set a form field',
@@ -331,12 +432,16 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     async (a) => text(`Set ${(await run('fill', a)).target} to ${String(a.value)}.`),
   )
 
-  server.registerTool(
+  reg(
     'explore_scroll',
     {
       title: 'Scroll the page or an element',
-      description: 'Scroll up, down, left or right by an amount in pixels (default one screen), or scroll an element into view with ref.',
-      inputSchema: { tab, direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: z.number().optional(), ref: ref.optional() },
+      description: 'Scroll up, down, left or right by pixels or by wheel ticks (100 pixels each; default about one screen), or scroll an element into view with ref. Give x and y to scroll whatever scrollable area is under that point, such as a chat list inside the page.',
+      inputSchema: {
+        tab, direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: z.number().optional().describe('Pixels.'),
+        ticks: z.number().min(1).max(10).optional().describe('Wheel ticks, 100 pixels each. Ignored if amount is given.'),
+        x: z.number().optional(), y: z.number().optional(), ref: ref.optional(),
+      },
     },
     async (a) => {
       const r = await run('scroll', a)
@@ -344,7 +449,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_drag',
     {
       title: 'Drag from one place to another',
@@ -354,21 +459,31 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     async (a) => (await run('drag', a), text('Dragged.')),
   )
 
-  server.registerTool(
+  reg(
     'explore_upload',
     {
       title: 'Attach an asset to a file input',
-      description: 'Put an asset from this project (an id from list_assets) into a file input on the page, as if the person had chosen it. Up to 8 MB.',
-      inputSchema: { tab, ref, asset: z.string().describe('An asset id.') },
+      description: 'Put one or several assets from this project (ids from list_assets) onto the page as if the person had chosen them: into a file input given by ref, or dropped on whatever is at a ref or at x,y, which is how most upload areas work. Up to 8 MB a file.',
+      inputSchema: {
+        tab,
+        ref: z.string().optional().describe('A file input, or the area to drop on.'),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        asset: z.string().optional().describe('An asset id.'),
+        assets: z.array(z.string()).max(10).optional().describe('Several asset ids, for an input that takes more than one.'),
+      },
     },
-    async (a) => text(`Attached ${(await run('upload', a)).name}.`),
+    async (a) => {
+      const r = await run('upload', a)
+      return text(`${r.how === 'drop' ? 'Dropped' : 'Attached'} ${r.names.join(', ')}.`)
+    },
   )
 
-  server.registerTool(
+  reg(
     'explore_eval',
     {
       title: 'Run JavaScript in the page',
-      description: 'Evaluate an expression in the page and return its value (JSON). Use it to read what the accessibility tree does not show, or to call something on the page. Reading is the common use; be deliberate about anything that changes the page or sends data.',
+      description: 'Evaluate JavaScript in the page and return the value of the last expression (JSON). Top-level await works, so `await fetch(url).then(r => r.json())` is fine; write the expression, not `return ...`. Use it to read what the accessibility tree does not show, or to call something on the page. Reading is the common use; be deliberate about anything that changes the page or sends data.',
       inputSchema: { tab, expression: z.string().describe('For example document.title, or an async IIFE.') },
     },
     async (a) => {
@@ -377,7 +492,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_wait',
     {
       title: 'Wait for something',
@@ -395,20 +510,28 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_resize',
     {
       title: 'Resize the browser window',
-      description: 'Set the size of the window the tab is in, in pixels, to see how a page lays out. This changes the person\'s window, so put it back.',
-      inputSchema: { tab, width: z.number().int().min(200).max(4000), height: z.number().int().min(200).max(3000) },
+      description: 'Show the page at a size, in pixels, to see how it lays out (a phone, a narrow window). Only this tab is affected, not the person\'s window. Call again with reset to go back to normal. Pass window to resize the real browser window instead, which is the person\'s, so put it back.',
+      inputSchema: {
+        tab,
+        width: z.number().int().min(200).max(4000).optional(),
+        height: z.number().int().min(200).max(3000).optional(),
+        reset: z.boolean().optional(),
+        window: z.boolean().optional(),
+      },
     },
     async (a) => {
+      if (!a.reset && (a.width == null || a.height == null)) return { isError: true, content: [{ type: 'text' as const, text: 'give width and height, or reset' }] }
       const r = await run('resize', a)
-      return text(`Window is ${r.width}×${r.height}.`)
+      if (r.reset) return text('Back to the normal size.')
+      return text(`${r.window ? 'Window' : 'Page'} is ${r.width}×${r.height}.`)
     },
   )
 
-  server.registerTool(
+  reg(
     'explore_dialog',
     {
       title: 'Answer a JavaScript dialog',
@@ -416,5 +539,59 @@ export function registerExploreTools(server: McpServer, session: Session): void 
       inputSchema: { tab, accept: z.boolean().optional().describe('Default true.'), text: z.string().optional() },
     },
     async (a) => (await run('dialog', a), text(a.accept === false ? 'Dismissed.' : 'Accepted.')),
+  )
+
+  reg(
+    'explore_batch',
+    {
+      title: 'Do several things in one call',
+      description:
+        'Run a sequence of explore actions in one round trip, in order, stopping at the first one that fails. Use it whenever you can predict two or more steps: open a page, fill a field, press Enter, then look. ' +
+        'Each action is {tool, input}: the tool name without or with the explore_ prefix (click, type, key, fill, scroll, wait, read, text, screenshot, navigate, open and the rest) and exactly the input it takes on its own. ' +
+        'Refs and positions you write here refer to the page as it is BEFORE this call, so read or screenshot first; a click that changes the page makes later refs in the same batch stale, which is why a failed one stops the rest. ' +
+        'An action with no tab uses the tab of the one before it. Only the last action\'s full output comes back by default (earlier ones are one line each), which is what keeps this cheap: end the batch with the read or screenshot you actually want.',
+      inputSchema: {
+        actions: z.array(z.object({ tool: z.string(), input: z.record(z.string(), z.any()).optional() })).min(1).max(25),
+        output: z.enum(['last', 'all']).optional().describe('last (default): full output of the final action only. all: every action in full.'),
+      },
+    },
+    async (a: { actions: Array<{ tool: string; input?: Record<string, unknown> }>; output?: 'last' | 'all' }) => {
+      const out: any[] = []
+      let lastTab: string | undefined
+      for (let i = 0; i < a.actions.length; i++) {
+        const step = a.actions[i]!
+        const name = step.tool.startsWith('explore_') ? step.tool : `explore_${step.tool}`
+        const label = `${i + 1}/${a.actions.length} ${name.replace('explore_', '')}`
+        const handler = handlers.get(name)
+        if (!handler || name === 'explore_batch') {
+          out.push({ type: 'text', text: `${label}: no such tool. Stopped.` })
+          return { isError: true, content: out }
+        }
+        const input = { ...(step.input ?? {}) }
+        if (!('tab' in input) && lastTab && !['explore_tabs', 'explore_open', 'explore_group'].includes(name)) input.tab = lastTab
+        if (typeof input.tab === 'string') lastTab = input.tab
+        let result: any
+        try {
+          result = await handler(input)
+        } catch (e) {
+          out.push({ type: 'text', text: `${label}: ${(e as Error).message}\nStopped; the actions after it did not run.` })
+          return { isError: true, content: out }
+        }
+        const first = String(result.content?.find((c: any) => c.type === 'text')?.text ?? '')
+        const opened = /^tab: (\S+)/m.exec(first)
+        if (name === 'explore_open' && opened) lastTab = opened[1]
+        const final = i === a.actions.length - 1 || a.output === 'all'
+        if (result.isError) {
+          out.push({ type: 'text', text: `${label}: ${first}\nStopped; the actions after it did not run.` })
+          return { isError: true, content: out }
+        }
+        if (final) {
+          out.push({ type: 'text', text: `${label}:` }, ...result.content)
+        } else {
+          out.push({ type: 'text', text: `${label}: ${first.split('\n')[0]!.slice(0, 140)}` })
+        }
+      }
+      return { content: out }
+    },
   )
 }

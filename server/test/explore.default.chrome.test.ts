@@ -117,6 +117,47 @@ test('clicking Allow in the popup turns exploring on for the daemon, and Turn of
   await page.close()
 })
 
+test('a tab the person is looking at can be handed to the agent from the popup, and taken back', skip, async () => {
+  const toolCall = async (name: string, args: Record<string, unknown> = {}) => {
+    const { body } = await rpc('tools/call', { name, arguments: args }, sessionId)
+    return { error: body.result.isError === true, text: String(body.result.content?.[0]?.text ?? '') }
+  }
+  const theirs = await browser.newPage()
+  await theirs.goto(`http://127.0.0.1:${PORT}/?theirs`)
+  const setup = await browser.newPage()
+  await setup.goto(`chrome-extension://${extId}/src/panel/panel.html`)
+  const tabId = await setup.evaluate(async (u: string) => (await chrome.tabs.query({ url: u + '*' }))[0].id, `http://127.0.0.1:${PORT}/?theirs`)
+  await setup.close()
+  const page = await browser.newPage()
+  await page.goto(`chrome-extension://${extId}/src/panel/panel.html?tab=${tabId}`)
+  await page.waitForSelector('#explore-allow:not([hidden])')
+  await page.click('#explore-allow')
+  await page.waitForSelector('#explore-off:not([hidden])', { timeout: 5000 })
+  await page.waitForSelector('#explore-adopt:not([hidden])', { timeout: 5000 })
+  const shown = () => page.evaluate(() => ({
+    adopt: !document.getElementById('explore-adopt')!.hidden,
+    release: !document.getElementById('explore-release')!.hidden,
+    text: document.getElementById('explore-this-text')!.textContent,
+  }))
+  assert.deepEqual(await shown(), { adopt: true, release: false, text: '' })
+  await page.click('#explore-adopt')
+  await page.waitForSelector('#explore-release:not([hidden])', { timeout: 5000 })
+  assert.deepEqual(await shown(), { adopt: false, release: true, text: 'The agent is using this tab' })
+  let list = ''
+  for (let i = 0; i < 30 && !/handed over from your browser/.test(list); i++) {
+    await new Promise((r) => setTimeout(r, 150))
+    list = (await toolCall('explore_tabs')).text
+  }
+  assert.match(list, /handed over from your browser/)
+  await page.click('#explore-release')
+  await page.waitForSelector('#explore-adopt:not([hidden])', { timeout: 5000 })
+  assert.match((await toolCall('explore_tabs')).text, /\[closed\]/)
+  assert.ok((await browser.pages()).some((p: any) => p.url().includes('?theirs')), 'their tab is still open')
+  await page.click('#explore-off')
+  await theirs.close()
+  await page.close()
+})
+
 test('the popup draws the Allow button and nothing throws', skip, async () => {
   const page = await browser.newPage()
   const errors: string[] = []
@@ -140,6 +181,6 @@ test('recording still works without the debugger: the worker answers the popup',
   const hello = await page.evaluate(() => chrome.runtime.sendMessage({ t: 'panel.hello' }))
   assert.equal(hello.connected, true)
   const sum = await page.evaluate(() => chrome.runtime.sendMessage({ t: 'panel.explore.status' }))
-  assert.deepEqual(sum, { allowed: false, tabs: 0 })
+  assert.deepEqual(sum, { allowed: false, tabs: 0, current: null })
   await page.close()
 })

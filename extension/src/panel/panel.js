@@ -632,8 +632,9 @@ els.accessAllow.onclick = () => {
  * Exploring. Chrome will not make the debugger permission optional, so the
  * consent is a setting the extension keeps, off until this click.
  */
+let activeTab = null
 async function renderExplore() {
-  const sum = await worker({ t: 'panel.explore.status' })
+  const sum = await worker({ t: 'panel.explore.status', tabId: activeTab?.id })
   const on = sum?.allowed === true
   const tabs = sum?.tabs ?? 0
   $('explore-text').textContent = on
@@ -642,6 +643,22 @@ async function renderExplore() {
   $('explore-allow').hidden = on
   $('explore-off').hidden = !on
   $('explore-close').hidden = !on || tabs === 0
+  // The tab you are looking at: hand it over, or take it back. One at a time, here.
+  const web = /^https?:/i.test(activeTab?.url || '')
+  const cur = sum?.current
+  $('explore-this').hidden = !(on && web && cur)
+  $('explore-adopt').hidden = !(cur && !cur.owned)
+  $('explore-release').hidden = !(cur && cur.adopted)
+  $('explore-this-text').textContent = cur?.adopted ? 'The agent is using this tab' : cur?.owned ? 'The agent opened this tab' : ''
+}
+$('explore-adopt').onclick = async () => {
+  const r = await worker({ t: 'panel.explore.adopt', tabId: activeTab.id })
+  if (r && r.ok === false) tell('Could not hand it over', r.error)
+  renderExplore()
+}
+$('explore-release').onclick = async () => {
+  await worker({ t: 'panel.explore.release', tabId: activeTab.id })
+  renderExplore()
 }
 $('explore-allow').onclick = async () => {
   await worker({ t: 'panel.explore.set', on: true })
@@ -707,7 +724,11 @@ chrome.runtime.onMessage.addListener((msg) => {
 })
 
 ;(async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  // The tab in front, unless the page was opened for a particular one (?tab=<id>), which
+  // is how it is looked at outside the toolbar, and how it is tested.
+  const named = Number(new URLSearchParams(location.search).get('tab'))
+  const [tab] = named ? [await chrome.tabs.get(named).catch(() => null)] : await chrome.tabs.query({ active: true, currentWindow: true })
+  activeTab = tab ?? null
   here = originOf(tab?.url)
   const boot = await worker({ t: 'panel.hello' })
   recording = boot?.recording ?? null
