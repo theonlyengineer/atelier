@@ -70,7 +70,12 @@ export const httpCall: RawCall = async (path, body) => {
   const port = await ensureDaemon()
   const res = await fetch(`http://127.0.0.1:${port}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      // Once the daemon has accounts, a spawned process is let in by a project's
+      // token, the same one a .mcp.json carries.
+      ...(process.env.ATELIER_TOKEN ? { authorization: `Bearer ${process.env.ATELIER_TOKEN}` } : {}),
+    },
     body: JSON.stringify(body),
   })
   const payload = (await res.json()) as { ok?: boolean; result?: unknown; error?: string }

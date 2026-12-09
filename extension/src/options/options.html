@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atelier — Server</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Server</h1>
+      <p class="hint">
+        Which Atelier this browser works for. Leave it empty to use the one on this
+        computer (127.0.0.1), which is what almost everybody wants.
+      </p>
+      <label for="backend">Address</label>
+      <input id="backend" type="text" spellcheck="false" autocomplete="off" placeholder="127.0.0.1 (this computer)" />
+      <p class="hint">
+        For example <code>192.168.0.100:7717</code> or <code>https://atelier.example.com</code>.
+        Saving asks the browser for permission to reach it, and signs this browser out of the old server.
+      </p>
+      <div class="row">
+        <button id="save" class="primary">Save</button>
+        <button id="test" class="ghost">Test</button>
+        <button id="reset" class="ghost">Use this computer</button>
+      </div>
+      <p id="said" class="said" hidden></p>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

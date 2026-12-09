@@ -11,7 +11,8 @@
  * to append a step that the person composed, and we append it. We no longer
  * watch them work and infer what they meant.
  */
-import { CANDIDATE_PORTS, MSG } from './protocol.js'
+import { MSG } from './protocol.js'
+import { candidates, getBackend, probe, socketUrl } from './backend.js'
 import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, registerExploreListeners, setExplore, adoptTab, releaseTab } from './explore.js'
 
 /** Breadcrumbs. An MV3 worker with a silent console is indistinguishable from a
@@ -19,6 +20,7 @@ import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, regist
 const log = (...a) => console.log('[atelier]', ...a)
 
 let socket = null
+/** The origin of the daemon we are talking to, once found: `http://127.0.0.1:7717` or whatever was configured. */
 let port = null
 /** Latest daemon state, mirrored so the popup opens instantly. */
 let state = { jobs: [], drafts: 0, workflows: [] }
@@ -42,18 +44,82 @@ async function identity() {
   return { profileId, label }
 }
 
+/* -------------------------------------------------------------- session */
+
+/**
+ * Once the daemon has accounts, a browser is somebody's. The session token is
+ * what says whose; it lives in chrome.storage.local, which outlives the worker
+ * and the browser, and is sent as a header on every request and in the
+ * WebSocket hello (a WebSocket cannot carry headers).
+ */
+async function sessionToken() {
+  return (await chrome.storage.local.get('session')).session || ''
+}
+
+async function authHeaders() {
+  const token = await sessionToken()
+  return token ? { 'x-atelier-session': token } : {}
+}
+
+/** Sign in as a person. The token comes back in the body, because this is not a page and holds no cookie. */
+async function login(email, password) {
+  if (!port) port = await probePort()
+  if (!port) return { error: probeFailure || 'the Atelier daemon is not running' }
+  try {
+    const res = await fetch(`${port}/api/auth.login`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'content-type': 'application/json', 'x-atelier-client': 'extension' },
+      body: JSON.stringify({ email, password }),
+    })
+    const payload = await res.json()
+    if (!res.ok || payload.ok === false || !payload.result?.token) return { error: payload.error || `daemon returned ${res.status}` }
+    await chrome.storage.local.set({ session: payload.result.token })
+    await reconnect()
+    return { ok: true, name: payload.result.account?.name ?? '' }
+  } catch (e) {
+    return { error: String(e?.message || e) }
+  }
+}
+
+async function logout() {
+  const headers = { 'content-type': 'application/json', ...(await authHeaders()) }
+  if (port) await fetch(`${port}/api/auth.logout`, { credentials: 'omit', method: 'POST', headers, body: '{}' }).catch(() => {})
+  await chrome.storage.local.remove('session')
+  await reconnect()
+}
+
+/** A new backend is a new daemon: forget where the old one was and connect to the one now chosen. */
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.backend) {
+    port = null
+    reconnect()
+  }
+})
+
+/** Drop the socket and open one that carries the current session. */
+async function reconnect() {
+  const old = socket
+  socket = null
+  try {
+    old?.close()
+  } catch {
+    /* already closing */
+  }
+  await connect()
+}
+
 /* ----------------------------------------------------------- connection */
 
+/** Why the last probe failed, for whoever asks the worker why it is not connected. */
+let probeFailure = ''
+
 async function probePort() {
-  for (const candidate of CANDIDATE_PORTS) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${candidate}/health`, {
-        signal: AbortSignal.timeout(400),
-      })
-      if (res.ok) return candidate
-    } catch {
-      /* not this one */
-    }
+  probeFailure = ''
+  for (const candidate of candidates(await getBackend())) {
+    const found = await probe(candidate)
+    if (found.ok) return candidate
+    probeFailure = found.error
   }
   return null
 }
@@ -72,12 +138,13 @@ async function connect() {
   }
 
   const { profileId, label } = await identity()
-  socket = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+  const session = await sessionToken()
+  socket = new WebSocket(socketUrl(port))
 
   socket.addEventListener('open', () => {
     log('connected to daemon on', port)
     exploreAllowed().then((explore) =>
-      send({ t: MSG.HELLO, profileId, label, browser: 'chrome', version: chrome.runtime.getManifest().version, explore }),
+      send({ t: MSG.HELLO, profileId, label, browser: 'chrome', version: chrome.runtime.getManifest().version, explore, session }),
     )
     flushPendingDrafts()
     // Tell any open popup immediately, rather than making it wait for the
@@ -104,6 +171,10 @@ async function connect() {
       setBadge('', '')
       chrome.runtime.sendMessage({ t: 'panel.connection', connected: false }).catch(() => {})
     }
+    // 4001 is the daemon saying it wants a person: accounts are on and this
+    // browser has not signed in (or its session ended). The popup shows the
+    // form; nothing here retries faster than the keepalive already does.
+    if (e.code === 4001) chrome.runtime.sendMessage({ t: 'panel.connection', connected: false, signIn: true }).catch(() => {})
     log('socket closed', e.code || '')
   })
   socket.addEventListener('error', () => {
@@ -345,12 +416,14 @@ async function upload(jobId, workflowName, capture) {
     mime = blob.type || 'image/png'
   }
 
-  await fetch(`http://127.0.0.1:${port}/upload`, {
+  await fetch(`${port}/upload`, {
     method: 'POST',
+    credentials: 'omit',
     body: blob,
     headers: {
       'x-atelier-job': jobId,
       'x-atelier-mime': mime,
+      ...(await authHeaders()),
     },
   })
 }
@@ -385,15 +458,22 @@ async function hasOrigins(origins) {
  *  control API rather than the socket. */
 async function daemon(path, body) {
   if (!port) port = await probePort()
-  if (!port) return { error: 'the Atelier daemon is not running' }
+  if (!port) return { error: probeFailure || 'the Atelier daemon is not running' }
   try {
-    const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    // Never the dashboard's cookie. A person signed in to the dashboard in this
+    // same browser leaves one for this host, and an extension with host access
+    // sends it too; the daemon refuses a cookie-borne write that lacks the page
+    // header, so every call answered 403 and the popup said the daemon was down.
+    // The extension's own session is a header.
+    const res = await fetch(`${port}${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      credentials: 'omit',
+      headers: { 'content-type': 'application/json', ...(await authHeaders()) },
       body: JSON.stringify(body ?? {}),
     })
     const payload = await res.json()
-    if (!res.ok || payload.ok === false) return { error: payload.error || `daemon returned ${res.status}` }
+    // 401 is an answer, not a transport failure: the popup shows the sign-in form.
+    if (!res.ok || payload.ok === false) return { error: payload.error || `daemon returned ${res.status}`, signIn: res.status === 401 }
     return { ok: true, result: payload.result }
   } catch (e) {
     return { error: String(e?.message || e) }
@@ -845,6 +925,13 @@ async function route(msg, sendResponse) {
      */
     case 'panel.daemon':
       sendResponse(await daemon(msg.path, msg.body))
+      break
+    case 'panel.login':
+      sendResponse(await login(String(msg.email ?? ''), String(msg.password ?? '')))
+      break
+    case 'panel.logout':
+      await logout()
+      sendResponse({ ok: true })
       break
     case 'panel.workflow.activate':
       sendResponse(await daemon('/api/workflows.activate', { name: msg.name }))

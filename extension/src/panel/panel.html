@@ -17,6 +17,24 @@
       <button id="retry" class="ghost retry">Retry now</button>
     </div>
 
+    <!-- Once the daemon has accounts this browser has to be somebody's. Static
+         HTML, never redrawn: the poll runs every two seconds and would eat a
+         half-typed password. -->
+    <section id="signin-section" hidden>
+      <div id="signin-prompt">
+        <h2 class="label">You are signed out</h2>
+        <p class="hint">This Atelier needs you signed in before this browser can work for it.</p>
+        <button id="signin-show" class="primary">Sign in</button>
+      </div>
+      <div id="signin-form" hidden>
+        <h2 class="label">Sign in to Atelier</h2>
+        <input id="signin-email" type="email" placeholder="Email" autocomplete="username" />
+        <input id="signin-pass" type="password" placeholder="Password" autocomplete="current-password" />
+        <p id="signin-err" class="hint signin-err" role="alert"></p>
+        <button id="signin-go" class="primary">Sign in</button>
+      </div>
+    </section>
+
     <!-- What just happened, when something did. Empty and invisible the rest of
          the time: a popup with a permanent status line is a popup spending its
          one screen on reassurance. -->
@@ -84,6 +102,8 @@
 
     <p class="foot">
       <span id="elsewhere" class="muted"></span>
+      <span id="account" class="muted" hidden><span id="account-name"></span> · <a id="signout" href="#" class="quiet">Sign out</a></span>
+      <a id="settings-link" href="#" class="quiet">Server</a>
       <a id="dashboard-link" href="#" target="_blank" rel="noopener">Dashboard ↗</a>
     </p>
 

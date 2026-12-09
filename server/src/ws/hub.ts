@@ -30,6 +30,8 @@ export interface Client {
   connectedAt: number
   /** Whether this browser has allowed exploring. */
   explore: boolean
+  /** Whose browser this is, once accounts exist. Null before then. */
+  accountId: string | null
 }
 
 type Handler = (msg: ClientMsg, client: Client) => void
@@ -61,6 +63,7 @@ export class Hub {
       version: typeof hello.version === 'string' ? hello.version : null,
       connectedAt: Date.now(),
       explore: hello.explore === true,
+      accountId: null,
     }
     this.byProfile.set(hello.profileId, client)
     repo.upsertProfile(hello.profileId, hello.label)
@@ -122,9 +125,12 @@ export class Hub {
 
   /** The connection for a workflow's profile, or any connection if the workflow
    *  never recorded one (hand-written workflows, and the M1 skeleton). */
-  clientFor(profileId: string | null): Client | undefined {
-    if (profileId) return this.byProfile.get(profileId)
-    return this.byProfile.values().next().value
+  clientFor(profileId: string | null, keep: (c: Client) => boolean = () => true): Client | undefined {
+    if (profileId) {
+      const c = this.byProfile.get(profileId)
+      return c && keep(c) ? c : undefined
+    }
+    return [...this.byProfile.values()].find(keep)
   }
 
   send(client: Client, msg: ServerMsg): void {
@@ -139,5 +145,17 @@ export class Hub {
 
   connected(): Client[] {
     return [...this.byProfile.values()]
+  }
+
+  /**
+   * A view of this hub that can see only some of its browsers. Everything else is
+   * shared, so a request to one of them is answered through the same connection.
+   * Used so an agent in one project cannot drive the browser of a person who is
+   * not in it.
+   */
+  scoped(keep: (c: Client) => boolean): Hub {
+    const view = Object.create(this) as Hub
+    view.connected = () => this.connected().filter(keep)
+    return view
   }
 }

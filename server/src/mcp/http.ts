@@ -61,7 +61,7 @@ export function createMcpEndpoint(
     // the shape: the SDK declares `onclose?: () => void`, and under that flag an
     // absent property and one that may be undefined are different types. The
     // transport is the SDK's own and satisfies its own interface at runtime.
-    const session = createSession(directCall(deps))
+    const session = createSession(directCall(deps, project.id))
     session.bindProject(project)
     await buildServer(session, { explore: true }).connect(transport as SdkTransport)
     return transport

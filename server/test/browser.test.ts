@@ -705,7 +705,12 @@ test('nothing in the panel reaches for the browser’s own prompt, confirm or al
 
 const PANEL_DIR = join(HERE, '..', '..', 'extension', 'src', 'panel')
 const PANEL_HTML = readFileSync(join(PANEL_DIR, 'panel.html'), 'utf-8')
-const PANEL_JS = readFileSync(join(PANEL_DIR, 'panel.js'), 'utf-8')
+// The popup is a module in the extension and a plain script here, so its imports are
+// inlined: backend.js with its exports dropped, and the ports it takes from protocol.js.
+const BACKEND_JS = readFileSync(join(PANEL_DIR, '..', 'backend.js'), 'utf-8')
+  .replace(/^import .*$/m, 'const CANDIDATE_PORTS = [7717, 7718, 7719, 7720]')
+  .replace(/^export /gm, '')
+const PANEL_JS = BACKEND_JS + '\n' + readFileSync(join(PANEL_DIR, 'panel.js'), 'utf-8').replace(/^import .*backend\.js.*$/m, '')
 const PANEL_CSS = readFileSync(join(PANEL_DIR, 'panel.css'), 'utf-8')
 
 /**
@@ -720,7 +725,7 @@ async function popupWith(
   origin = 'https://example.test',
   /** Refuse every request the popup makes for itself, the way a browser that
    *  gates the loopback address space per document does. */
-  opts: { blockDirectFetch?: boolean; jobs?: unknown[]; denied?: string[] } = {},
+  opts: { blockDirectFetch?: boolean; jobs?: unknown[]; denied?: string[]; signedOut?: boolean } = {},
 ) {
   const page = await browser.newPage()
   await page.setContent(PANEL_HTML.replace(/<script[\s\S]*?<\/script>/, ''))
@@ -729,6 +734,7 @@ async function popupWith(
     window.__sent = []
     window.__daemonCalls = []
     window.__blocked = ${opts.blockDirectFetch ? 'true' : 'false'}
+    window.__signedOut = ${opts.signedOut ? 'true' : 'false'}
     window.__denied = ${JSON.stringify(opts.denied ?? [])}
     window.__requested = []
     const answer = (path) => path.indexOf('/health') >= 0
@@ -744,12 +750,18 @@ async function popupWith(
           // The worker's road is the one that still works.
           if (msg.t === 'panel.daemon') {
             window.__daemonCalls.push(msg.path)
+            if (window.__signedOut) return Promise.resolve({ error: 'sign in first', signIn: true })
             return Promise.resolve({ ok: true, result: answer(msg.path).result })
+          }
+          if (msg.t === 'panel.login') {
+            window.__signedOut = msg.password !== 'right'
+            return Promise.resolve(window.__signedOut ? { error: 'email or password is not right' } : { ok: true })
           }
           return Promise.resolve({ recording: null, state: {} })
         },
         onMessage: { addListener: () => {} },
       },
+      storage: { local: { get: async () => ({ session: window.__session || '' }) } },
       tabs: { query: async () => [{ id: 1, url: ${JSON.stringify(origin)} + '/somewhere' }], create: () => {} },
       permissions: {
         contains: async (q) => !q.origins.some((o) => window.__denied.includes(o)),
@@ -762,11 +774,17 @@ async function popupWith(
       const at = u.indexOf('/api/')
       if (at >= 0) window.__daemonCalls.push(u.slice(at))
       if (window.__blocked) throw new TypeError('Failed to fetch')
+      // The daemon answered, and the answer was: sign in.
+      if (window.__signedOut && at >= 0) return { ok: false, status: 401, json: async () => ({ ok: false, error: 'sign in first' }) }
       return { ok: true, json: async () => answer(u) }
     }
   `)
   await page.evaluate(PANEL_JS)
-  await page.waitForFunction(`document.querySelectorAll('#here li, #here-empty:not([hidden])').length > 0`)
+  await page.waitForFunction(
+    opts.signedOut
+      ? `!document.getElementById('signin-section').hidden`
+      : `document.querySelectorAll('#here li, #here-empty:not([hidden])').length > 0`,
+  )
   return page
 }
 
@@ -1343,6 +1361,24 @@ test('the popup still lists its workflows when its own requests are refused', sk
   // And it got there the only way left open to it.
   const asked = (await page.evaluate(`window.__sent.filter(m => m.t === 'panel.daemon').map(m => m.path)`)) as string[]
   assert.ok(asked.includes('/api/overview'))
+  await page.close()
+})
+
+test('a daemon that wants a person gets a sign-in form, not a claim that it is down', skip, async () => {
+  // The sibling of every test above that stubs a daemon which says yes: a popup
+  // that is refused a session must say so, and must not ask the worker as well.
+  const page = await popupWith([wf('generate-image', ['https://example.test'])], 'https://example.test', { signedOut: true })
+  assert.equal(await page.evaluate(`document.getElementById('offline').hidden`), true, 'not reported as offline')
+  assert.equal(await page.evaluate(`document.body.classList.contains('signedout')`), true)
+  assert.equal(await page.evaluate(`window.__sent.some(m => m.t === 'panel.daemon')`), false, 'a 401 is an answer, so there is no second opinion')
+  await page.click('#signin-show')
+  await page.type('#signin-email', 'ada@example.com')
+  await page.type('#signin-pass', 'wrong')
+  await page.click('#signin-go')
+  await page.waitForFunction(`document.getElementById('signin-err').textContent.length > 0`)
+  assert.match(await page.evaluate(`document.getElementById('signin-err').textContent`), /not right/)
+  const sent = (await page.evaluate(`window.__sent.filter(m => m.t === 'panel.login')`)) as any[]
+  assert.equal(sent[0].email, 'ada@example.com')
   await page.close()
 })
 

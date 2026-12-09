@@ -808,6 +808,33 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .ask-card{width:100%;padding:22px;border-radius:14px;background:var(--panel);
     border:1px solid var(--line);box-shadow:0 24px 70px rgb(0 0 0/45%);
     display:flex;flex-direction:column;gap:12px}
+  .who{font-size:12.5px;color:var(--dim);white-space:nowrap}
+  /* Sign-in and sign-up are pages, not a layer over the app: while one is up the
+     app is not drawn at all, so nothing about a project shows to a person who is
+     not in it, and there is nothing behind it to reach. */
+  #auth{display:none;min-height:100vh;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;box-sizing:border-box}
+  body.authing #auth{display:flex}
+  body.authing .app{display:none}
+  .auth-brand{display:flex;align-items:center;gap:10px}
+  .auth-brand .glyph{width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-family:var(--serif);font-weight:600}
+  .auth-brand b{font-family:var(--serif);font-size:20px;letter-spacing:-.01em}
+  .auth-card{width:min(400px,100%);padding:26px;border-radius:14px;background:var(--panel);
+    border:1px solid var(--line);display:flex;flex-direction:column;gap:12px;box-sizing:border-box}
+  .auth-card h3{margin:0;font-size:20px}
+  .auth-card p{margin:0;color:var(--dim)}
+  .auth-card .field{display:flex;flex-direction:column;gap:5px}
+  .gate-err{margin:0;font-size:12.5px;color:var(--bad,#e5484d)}
+  .gate-alt{font-size:12.5px;color:var(--dim);margin:0}
+  .ask-card .field{display:flex;flex-direction:column;gap:5px}
+  .pp{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+  .pp-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line,rgba(127,127,127,.2))}
+  .pp-row:first-child{border-top:0}
+  .pp-who{flex:1;min-width:0;display:flex;flex-direction:column}
+  .pp-who span{font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}
+  .pp-role{font:inherit;font-size:13px;padding:6px 8px;border-radius:8px;border:1px solid var(--line,rgba(127,127,127,.3));background:var(--panel);color:var(--ink)}
+  .pp-new{display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap}
+  .pp-link{margin-top:12px;padding:12px;border-radius:10px;border:1px dashed var(--line,rgba(127,127,127,.4));display:flex;flex-direction:column;gap:8px}
+  .pp-link code{font-size:12px;word-break:break-all}
   .ask-card h3{margin:0;font-size:16px}
   .ask-card p{margin:0;font-size:12.5px;line-height:1.6;color:var(--dim)}
   .ask-card .actions{display:flex;gap:8px;align-items:center}
@@ -817,7 +844,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body>
+<body class="authing">
 <div class="app">
   <aside class="side">
     <div class="brand">
@@ -862,6 +889,8 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       </div>
 
       <div class="head-right">
+        <span class="who" id="who" hidden></span>
+        <button class="hlink" id="signout" type="button" hidden><span>Sign out</span></button>
         <button class="hbtn" id="theme" type="button" aria-label="Switch between light and dark">
           <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
           <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M4.2 4.2l1.7 1.7M18.1 18.1l1.7 1.7M2 12h2.4M19.6 12H22M4.2 19.8l1.7-1.7M18.1 5.9l1.7-1.7"/></svg>
@@ -1096,6 +1125,8 @@ export const dashboardHtml = (version: string) => `<!doctype html>
 
 <dialog id="ask"><div class="ask-card" id="ask-card"></div></dialog>
 <dialog id="imp"><div class="ask-card" id="imp-card"></div></dialog>
+<!-- Sign in, sign up, accept an invite, and the empty state of a person who belongs to no project. Full pages that take the place of the app (body.authing hides it), not a layer over it. -->
+<main id="auth"><div class="auth-brand"><span class="glyph">A</span><b>Atelier</b></div><div class="auth-card" id="gate-card"></div></main>
 
 <script>
 const $ = (id) => document.getElementById(id)
@@ -1717,12 +1748,14 @@ function projChips(c) {
 
 function projCard(p, here) {
   const isHere = here && p.id === here.id
-  return '<div class="wl-row" role="link" tabindex="0" data-open-project="' + esc(p.slug) + '">' +
+  // Settings are an admin's: a user's card is a place to switch to, not a door to them.
+  const admin = p.role === 'admin'
+  return '<div class="wl-row"' + (admin ? ' role="link" tabindex="0" data-open-project="' + esc(p.slug) + '"' : '') + '>' +
     '<div class="wl-top"><span class="mono-tile ' + (isHere ? 'pending' : '') + '" aria-hidden="true">' +
     esc(String(p.name.charAt(0) || '?').toUpperCase()) + '</span>' +
     '<div class="wl-main"><span class="wl-name">' + esc(p.name) + '</span>' +
     '<span class="wl-site">' + esc(p.slug) + '</span></div>' +
-    (isHere ? '<span class="pill go">Showing</span>' : '') + '</div>' +
+    (isHere ? '<span class="pill go">Showing</span>' : '') + '<span class="chip">' + (admin ? 'Admin' : 'User') + '</span></div>' +
     (p.note ? '<p class="wl-desc">' + esc(p.note) + '</p>' : '<p class="wl-desc none">No note</p>') +
     '<div class="wl-foot">' + projChips(p.contents) +
     (isHere ? '' : '<button class="btn sm" data-switch="' + esc(p.id) + '">Switch to</button>') +
@@ -1751,6 +1784,13 @@ function renderProjectPage() {
     return paint(host, '<div class="empty"><b>No project called ' + esc(openProject || '') + '</b>' +
       'It may have been deleted or renamed.</div>')
   }
+  // Project settings are for admins. The daemon refuses every route behind this
+  // page as well; this only stops a user being shown a page of refusals.
+  if (p.role !== 'admin') {
+    return paint(host, '<div class="empty"><b>Project settings are for admins</b>' +
+      'You can use everything else in ' + esc(p.name) + '. Ask one of its admins if something here needs changing.</div>')
+  }
+  if (peopleFor !== p.id) { peopleFor = p.id; people = null; pendingInv = null; newInvite = null; loadPeople(p.id) }
   const here = latest.activeProject
   const isHere = here && here.id === p.id
   const c = p.contents
@@ -1810,7 +1850,7 @@ function renderProjectPage() {
     facts.map(f => '<div><dt>' + f[0] + '</dt><dd>' + f[1] + '</dd></div>').join('') + '</dl></aside>' +
     '<div class="wd-body"><h3 class="wd-steps-head">Export</h3>' +
     (c.workflows + c.assets + (c.finishedRuns || 0) === 0
-      ? '<p class="wd-lede wf-desc none">Nothing to export yet.</p></div></div></div>'
+      ? '<p class="wd-lede wf-desc none">Nothing to export yet.</p>'
       : '<div class="xp">' +
     row('workflows', 'Workflows', c.workflows, c.workflows) + values +
     row('assets', 'Assets', c.assets, c.assets + ' &middot; ' + kb(c.assetBytes || 0)) +
@@ -1818,7 +1858,72 @@ function renderProjectPage() {
     '<div class="xp-foot"><button class="btn primary lg" data-export="' + id + '"' +
     (any && exportingProject !== p.id ? '' : ' disabled') + '>' + svg('capture') +
     (exportingProject === p.id ? 'Preparing' : 'Download') + '</button></div>' +
-    '</div></div></div></div>'))
+    '</div>') +
+    peopleHtml(p) +
+    '</div></div></div>')
+}
+
+/* ---------------------------------------------------------- people --- */
+
+/* Held between renders: the page is redrawn under an open invite on every frame. */
+let peopleFor = null
+let people = null
+let pendingInv = null
+let newInvite = null
+let inviteRole = 'user'
+
+async function loadPeople(pid) {
+  try {
+    const m = await post('/api/members.list', { projectId: pid })
+    const i = await post('/api/invites.list', { projectId: pid })
+    if (peopleFor !== pid) return
+    people = m.members
+    pendingInv = i.invites
+  } catch (err) {
+    people = null
+    pendingInv = null
+  }
+  if (currentTab === 'project') renderProjectPage()
+}
+
+document.addEventListener('change', async (e) => {
+  if (e.target.id === 'invite-role') { inviteRole = e.target.value; return }
+  const sel = e.target.closest ? e.target.closest('[data-member-role]') : null
+  if (!sel) return
+  try {
+    await post('/api/members.setRole', { projectId: sel.dataset.project, accountId: sel.dataset.memberRole, role: sel.value })
+    said('Role changed')
+  } catch (err) { tell('Could not change it', err.message) }
+  // Whatever happened, show what is true now: a refused change must not leave the old choice looking made.
+  await loadPeople(sel.dataset.project)
+})
+
+function roleOptions(current) {
+  return ['admin', 'user'].map(r =>
+    '<option value="' + r + '"' + (r === current ? ' selected' : '') + '>' + (r === 'admin' ? 'Admin' : 'User') + '</option>').join('')
+}
+
+function peopleHtml(p) {
+  const head = '<h3 class="wd-steps-head" style="margin-top:34px">People <span>' + (people ? people.length : '') + '</span></h3>' +
+    '<p class="wd-lede wf-desc">Admins can open this page. Users can use everything else in the project.</p>'
+  if (!people) return head + '<p class="wd-lede wf-desc none">Loading</p>'
+  const me = latest.me ? latest.me.id : null
+  const rows = people.map(m =>
+    '<div class="pp-row"><div class="pp-who"><b>' + esc(m.name) + (m.id === me ? ' (you)' : '') + '</b><span>' + esc(m.email) + '</span></div>' +
+    '<select class="pp-role" data-member-role="' + esc(m.id) + '" data-project="' + esc(p.id) + '" aria-label="Role of ' + esc(m.name) + '">' + roleOptions(m.role) + '</select>' +
+    '<button class="btn sm danger" data-member-remove="' + esc(m.id) + '" data-member-name="' + esc(m.name) + '" data-project="' + esc(p.id) + '">Remove</button></div>').join('')
+  const pending = (pendingInv || []).map(i =>
+    '<div class="pp-row"><div class="pp-who"><b>Invite link for ' + (i.role === 'admin' ? 'an admin' : 'a user') + '</b>' +
+    '<span>Expires ' + new Date(i.expiresAt).toLocaleDateString() + (i.createdBy ? ' &middot; made by ' + esc(i.createdBy) : '') + '</span></div>' +
+    '<button class="btn sm" data-invite-revoke="' + esc(i.id) + '" data-project="' + esc(p.id) + '">Revoke</button></div>').join('')
+  const fresh = newInvite && newInvite.project === p.id
+    ? '<div class="pp-link"><span>Send this link. It works once, and it is not shown again.</span><code>' + esc(newInvite.url) + '</code>' +
+      '<div><button class="btn sm primary" data-invite-copy="1">Copy link</button> <button class="btn sm" data-invite-done="1">Done</button></div></div>'
+    : ''
+  return head + '<div class="pp">' + rows + '</div>' +
+    (pending ? '<h4 class="wd-steps-head" style="margin-top:22px;font-size:13px">Invites waiting</h4><div class="pp">' + pending + '</div>' : '') +
+    '<div class="pp-new"><select class="pp-role" id="invite-role" aria-label="Role for the invite">' + roleOptions(inviteRole) + '</select>' +
+    '<button class="btn" data-invite-new="' + esc(p.id) + '">Create invite link</button></div>' + fresh
 }
 
 async function downloadProject(id) {
@@ -1961,6 +2066,14 @@ function stepEditor(w, step) {
 
 function render(d) {
   latest = d
+  $('who').textContent = d.me ? d.me.name + (d.role ? ' · ' + d.role : '') : ''
+  $('who').hidden = !d.me
+  $('signout').hidden = !d.me
+  // A person who belongs to no project sees nothing of anyone's: only the way to make one.
+  if (d.noProject) { if (gateKind !== 'noproject') showNoProject(); return }
+  if (gateKind === 'noproject') closeGate()
+  // The credential and its revocation are the project's admins'; a user still copies and downloads the file.
+  $('mcp-rotate').hidden = d.role !== 'admin'
   const blocked = d.jobs.filter(j => j.status === 'blocked')
   const active = d.jobs.filter(j => j.status === 'running' || j.status === 'queued')
   const attached = d.browsers.length > 0
@@ -2709,8 +2822,15 @@ $('proj-file').onchange = () => {
 
 async function post(path, body) {
   const res = await fetch(path, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST',
+    // x-atelier-ui is what a page on another origin cannot send: it is how the
+    // daemon knows a write that carries the session cookie came from here.
+    headers: { 'content-type': 'application/json', 'x-atelier-ui': '1' },
+    body: JSON.stringify(body || {}),
   })
+  // Signed out underneath us (a restart, an expiry): say so and ask again,
+  // rather than failing every button with a message about JSON.
+  if (res.status === 401) { setTimeout(boot, 0); throw new Error('You are signed out') }
   const payload = await res.json()
   if (payload.ok === false) throw new Error(payload.error)
   return payload.result
@@ -2845,6 +2965,42 @@ document.addEventListener('click', async (e) => {
 
   const open = e.target.closest('[data-open]')
   if (open) return goWorkflow(open.dataset.open)
+
+  const mk = e.target.closest('[data-invite-new]')
+  if (mk) {
+    const pid = mk.dataset.inviteNew
+    try {
+      const made = await post('/api/invites.create', { projectId: pid, role: $('invite-role').value })
+      newInvite = { project: pid, url: location.origin + '/?invite=' + made.token }
+      await loadPeople(pid)
+    } catch (err) { tell('Could not make an invite', err.message) }
+    return
+  }
+  if (e.target.closest('[data-invite-copy]')) {
+    try { await navigator.clipboard.writeText(newInvite.url); said('Copied') }
+    catch (err) { said('Select the link and copy it') }
+    return
+  }
+  if (e.target.closest('[data-invite-done]')) { newInvite = null; return renderProjectPage() }
+  const rv = e.target.closest('[data-invite-revoke]')
+  if (rv) {
+    try { await post('/api/invites.revoke', { projectId: rv.dataset.project, id: rv.dataset.inviteRevoke }); await loadPeople(rv.dataset.project) }
+    catch (err) { tell('Could not revoke it', err.message) }
+    return
+  }
+  const rm = e.target.closest('[data-member-remove]')
+  if (rm) {
+    return ask({
+      title: 'Remove ' + rm.dataset.memberName + ' from this project?',
+      body: 'They lose access to its workflows, runs and assets straight away. Their account stays, and they can be invited again.',
+      confirm: 'Remove',
+      danger: true,
+      onConfirm: async () => {
+        try { await post('/api/members.remove', { projectId: rm.dataset.project, accountId: rm.dataset.memberRemove }); await loadPeople(rm.dataset.project) }
+        catch (err) { tell('Could not remove them', err.message) }
+      },
+    })
+  }
 
   const sw = e.target.closest('[data-switch]')
   if (sw) {
@@ -3061,8 +3217,147 @@ document.addEventListener('click', async (e) => {
   }
 })
 
-const source = new EventSource('/events')
-source.onmessage = (e) => { render(JSON.parse(e.data)) }
+/* ---------------------------------------------------------- accounts --- */
+
+let source = null
+let gateKind = null
+let inviteToken = new URLSearchParams(location.search).get('invite') || ''
+
+function openGate(kind, html) {
+  gateKind = kind
+  $('gate-card').innerHTML = html
+  document.body.classList.add('authing')
+  const first = $('gate-card').querySelector('input')
+  if (first) first.focus()
+}
+function closeGate() { gateKind = null; document.body.classList.remove('authing') }
+
+const field = (id, label, type, extra) =>
+  '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" ' + (extra || '') + '></div>'
+
+/* The routes that make a session need no session, and say so by being public. */
+async function authPost(path, body) {
+  const res = await fetch(path, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-atelier-ui': '1' }, body: JSON.stringify(body || {}),
+  })
+  const payload = await res.json()
+  if (payload.ok === false) throw new Error(payload.error)
+  return payload.result
+}
+
+/* One form, one submit, one place an error shows. */
+function gateForm(run) {
+  const go = $('gate-go')
+  const submit = async () => {
+    $('gate-err').textContent = ''
+    go.disabled = true
+    try { await run() } catch (err) { $('gate-err').textContent = err.message; go.disabled = false }
+  }
+  go.onclick = submit
+  $('gate-card').onkeydown = (e) => { if (e.key === 'Enter') submit() }
+}
+
+function showSetup() {
+  openGate('setup', '<h3>Create your account</h3>' +
+    '<p>This is the first account on this Atelier. It becomes admin of every project already here.</p>' +
+    field('g-name', 'Your name') +
+    field('g-email', 'Email', 'email', 'autocomplete="username"') +
+    field('g-pass', 'Password (10 characters or more)', 'password', 'autocomplete="new-password"') +
+    '<p class="gate-err" id="gate-err" role="alert"></p>' +
+    '<div class="actions"><button class="btn primary" id="gate-go">Create account</button></div>')
+  gateForm(async () => {
+    await authPost('/api/auth.setup', { name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
+    boot()
+  })
+}
+
+function showLogin(note) {
+  openGate('login', '<h3>Sign in</h3>' + (note ? '<p>' + esc(note) + '</p>' : '') +
+    field('g-email', 'Email', 'email', 'autocomplete="username"') +
+    field('g-pass', 'Password', 'password', 'autocomplete="current-password"') +
+    '<p class="gate-err" id="gate-err" role="alert"></p>' +
+    '<div class="actions"><button class="btn primary" id="gate-go">Sign in</button></div>' +
+    '<p class="gate-alt">New here? Ask an admin of a project for an invite link.</p>')
+  gateForm(async () => {
+    await authPost('/api/auth.login', { email: $('g-email').value, password: $('g-pass').value })
+    boot()
+  })
+}
+
+async function showInvite(status) {
+  let info
+  try { info = await authPost('/api/auth.inviteInfo', { token: inviteToken }) }
+  catch (err) {
+    openGate('invite', '<h3>This invite is not valid</h3><p>' + esc(err.message) + '</p>' +
+      '<div class="actions"><button class="btn primary" id="gate-go">Continue</button></div>')
+    $('gate-go').onclick = () => { inviteToken = ''; history.replaceState(null, '', location.pathname + location.hash); boot() }
+    return
+  }
+  const role = info.role === 'admin' ? 'an admin' : 'a user'
+  const done = () => { inviteToken = ''; history.replaceState(null, '', location.pathname + location.hash); boot() }
+  if (status.signedIn) {
+    openGate('invite', '<h3>Join ' + esc(info.project) + '</h3><p>You will be ' + role + ' of this project, as ' + esc(status.signedIn.email) + '.</p>' +
+      '<p class="gate-err" id="gate-err" role="alert"></p>' +
+      '<div class="actions"><button class="btn primary" id="gate-go">Join</button></div>')
+    return gateForm(async () => { await authPost('/api/auth.acceptInvite', { token: inviteToken }); done() })
+  }
+  openGate('invite', '<h3>Join ' + esc(info.project) + '</h3><p>You are invited as ' + role + '. Make an account to join.</p>' +
+    field('g-name', 'Your name') + field('g-email', 'Email', 'email', 'autocomplete="username"') +
+    field('g-pass', 'Password (10 characters or more)', 'password', 'autocomplete="new-password"') +
+    '<p class="gate-err" id="gate-err" role="alert"></p>' +
+    '<div class="actions"><button class="btn primary" id="gate-go">Create account and join</button></div>' +
+    '<p class="gate-alt">Already have an account? <button class="linkbtn" id="gate-signin">Sign in first</button></p>')
+  $('gate-signin').onclick = () => showLogin('Sign in, then you can join ' + info.project + '.')
+  gateForm(async () => {
+    await authPost('/api/auth.acceptInvite', { token: inviteToken, name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
+    done()
+  })
+}
+
+function showNoProject() {
+  openGate('noproject', '<h3>You are not in a project</h3>' +
+    '<p>Make one, or open an invite link an admin sent you.</p>' +
+    field('g-name', 'Project name') +
+    '<p class="gate-err" id="gate-err" role="alert"></p>' +
+    '<div class="actions"><button class="btn primary" id="gate-go">Create project</button>' +
+    '<button class="btn" id="gate-out">Sign out</button></div>')
+  $('gate-out').onclick = signOut
+  gateForm(async () => {
+    const made = await post('/api/projects.create', { name: $('g-name').value })
+    await post('/api/projects.activate', { id: made.project.id })
+  })
+}
+
+/* Where a page load, a sign-in and a lost session all end up: ask the daemon who
+   this is, and show whichever screen the answer calls for. */
+async function boot() {
+  let status
+  try { status = await authPost('/api/auth.status') }
+  catch (err) {
+    openGate('down', '<h3>Cannot reach Atelier</h3><p>' + esc(err.message) + '</p>')
+    return setTimeout(boot, 3000)
+  }
+  if (inviteToken) return showInvite(status)
+  if (!status.accounts) return showSetup()
+  if (!status.signedIn) return showLogin()
+  if (gateKind !== 'noproject') closeGate()
+  if (source) source.close()
+  source = new EventSource('/events')
+  source.onmessage = (e) => { render(JSON.parse(e.data)) }
+  // A refused stream does not retry on its own. Ask again who we are: still
+  // signed in, it reconnects; signed out, the sign-in screen appears.
+  source.onerror = () => { if (source.readyState === 2) setTimeout(boot, 2000) }
+}
+
+async function signOut() {
+  try { await post('/api/auth.logout') } catch (e) { /* already signed out */ }
+  if (source) { source.close(); source = null }
+  latest = null
+  boot()
+}
+$('signout').onclick = signOut
+
+boot()
 </script>
 </body>
 </html>`

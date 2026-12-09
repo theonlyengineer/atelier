@@ -35,6 +35,12 @@ import { watchExplore } from './core/explore.ts'
 import { openTabCount } from './db/exploreRepo.ts'
 import { PackError, exportProject, importPack, inspectPack, packCounts, MAX_IMPORT_BYTES } from './core/projectpack.ts'
 import { dashboardHtml } from './http/dashboard.ts'
+import * as accounts from './db/accounts.ts'
+import {
+  AccessError, accountRoutes, activeProjectFor, authorize, projectCards, roleFor, visibleBrowsers,
+  type Caller, type Ctx,
+} from './http/accounts.ts'
+import { SESSION_COOKIE, SESSION_DAYS, SESSION_HEADER, UI_HEADER, accessFor } from './core/auth.ts'
 import type { ClientMsg } from './ws/protocol.ts'
 
 export const VERSION = '0.1.0'
@@ -120,6 +126,15 @@ function readBuffer(req: IncomingMessage, limitBytes = 64 * 1024 * 1024): Promis
   })
 }
 
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const part of (header ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim()
+  }
+  return out
+}
+
 const json = (res: ServerResponse, code: number, body: unknown) => {
   const payload = JSON.stringify(body)
   res.writeHead(code, {
@@ -146,23 +161,35 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
    * list itself is the one exception, because choosing between them is the one
    * thing you cannot do from inside one.
    */
-  const overview = () => ({
+  const overview = (caller: Caller = { kind: 'open' }): unknown => {
+    // What is on screen is the caller's own project, never the daemon's. A person
+    // who belongs to none sees an empty frame and a way to make one.
+    const active = activeProjectFor(caller)
+    if (!active) return emptyFrame(caller)
+    return repo.withProject(active.id, () => frame(caller))
+  }
+
+  const me = (caller: Caller) =>
+    caller.kind === 'account' ? { id: caller.account.id, email: caller.account.email, name: caller.account.name } : null
+
+  const emptyFrame = (caller: Caller) => ({
+    version: VERSION, noProject: true, me: me(caller), role: null, accounts: accounts.accountsExist(),
+    projects: projectCards(caller), activeProject: null, port, home: HOME,
+    uptimeSeconds: Math.round((Date.now() - startedAt) / 1000), browsers: [], extension: { version: bundledVersion() },
+    exploring: { tabs: 0 }, jobs: [], recent: [], workflows: [], pendingActivation: [], unhealthy: [], assets: [],
+    tags: [], runsByDay: [], drafts: [], counts: { workflows: 0, disabled: 0, drafts: 0, assets: 0, jobs: 0 },
+  })
+
+  const frame = (caller: Caller) => ({
     version: VERSION,
+    me: me(caller),
+    accounts: accounts.accountsExist(),
+    role: roleFor(caller, repo.activeProject().id),
     // The token is deliberately not on the project rows: this payload is
     // streamed to every open dashboard tab, and a credential does not belong in
     // something that broad. The Connect tab fetches it for one project, when
     // somebody asks for it.
-    projects: repo.listProjects().map((p) => ({
-      id: p.id,
-      name: p.name,
-      slug: p.slug,
-      note: p.note,
-      createdAt: p.createdAt,
-      contents: (() => {
-        const c = packCounts(p.id)
-        return { ...repo.projectContents(p.id), assetBytes: c.assetBytes, finishedRuns: c.runs }
-      })(),
-    })),
+    projects: projectCards(caller),
     activeProject: (() => {
       const p = repo.activeProject()
       return { id: p.id, name: p.name, slug: p.slug, note: p.note }
@@ -170,7 +197,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     port,
     home: HOME,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
-    browsers: hub.connected().map((c) => ({
+    browsers: visibleBrowsers(hub.connected(), caller).map((c) => ({
       profileId: c.profileId,
       label: c.label,
       browser: c.browser,
@@ -266,30 +293,44 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
 
   /** Dashboard connections. Separate from the extension hub: these are
    *  read-only observers and must never be sent commands. */
-  const watchers = new Set<ServerResponse>()
+  // Each watcher is shown what its own person may see: the frame is built per
+  // watcher, from the project that person is looking at, never once for all.
+  const watchers = new Map<ServerResponse, Caller>()
 
   const pushOverview = () => {
-    if (!watchers.size) return
-    const frame = `data: ${JSON.stringify(overview())}\n\n`
-    for (const res of watchers) {
+    for (const [res, caller] of watchers) {
       try {
-        res.write(frame)
+        res.write(`data: ${JSON.stringify(overview(caller))}\n\n`)
       } catch {
         watchers.delete(res)
       }
     }
   }
 
+  /** The project a connected browser works in: its person's own once accounts
+   *  exist, else the daemon's. `'none'` is a person who belongs to no project. */
+  const clientScope = (c: { accountId: string | null }): string | undefined | 'none' => {
+    if (!accounts.accountsExist()) return undefined
+    return (c.accountId ? accounts.activeFor(c.accountId)?.id : undefined) ?? 'none'
+  }
+
   const pushState = () => {
     pushOverview()
-    hub.broadcast({
-      t: 'state',
-      jobs: repo.listJobs(['queued', 'running', 'blocked'], 20),
-      drafts: repo.listDrafts(true).length,
-      workflows: repo
-        .listWorkflows('active')
-        .map((w) => ({ name: w.name, produces: w.produces })),
-    })
+    for (const c of hub.connected()) {
+      const scope = clientScope(c)
+      if (scope === 'none') {
+        hub.send(c, { t: 'state', jobs: [], drafts: 0, workflows: [] })
+        continue
+      }
+      repo.withProject(scope, () =>
+        hub.send(c, {
+          t: 'state',
+          jobs: repo.listJobs(['queued', 'running', 'blocked'], 20),
+          drafts: repo.listDrafts(true).length,
+          workflows: repo.listWorkflows('active').map((w) => ({ name: w.name, produces: w.produces })),
+        }),
+      )
+    }
   }
 
   const runner = new Runner({
@@ -298,6 +339,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     notify: (title, body) => log(`NOTIFY ${title}: ${body}`),
   })
   deps = { hub, runner, version: VERSION, overview }
+  if (!accounts.accountsExist()) log('no accounts yet — open the dashboard and create the first one')
 
   // `deps` is assigned above but read lazily, because a session opened later
   // must see the same instances the rest of the daemon is using.
@@ -319,11 +361,16 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
 
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`)
 
+
     // The extension is a chrome-extension:// origin, so CORS has to allow it.
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,OPTIONS',
+        // A browser asks this of a request that crosses into a private network
+        // before it sends it. It grants nothing a page did not already have: the
+        // headers that carry a secret are still not on the allow-list below.
+        'access-control-allow-private-network': 'true',
         // `authorization` is deliberately absent. Only the extension needs CORS,
         // and it never sends the token — so a page in the browser cannot
         // preflight a token-bearing request at the daemon. Adding it here to
@@ -357,6 +404,46 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       return mcp.handle(req, res, project)
     }
 
+    /* ------------------------------------------------------------ who is this
+     *
+     * Until the first account exists the daemon is open, as it always was. From
+     * then on every path below is gated, and each says what it needs: a session
+     * (a cookie from the dashboard, a header from the extension), or for /api a
+     * project's token, which acts as a plain user of that one project.
+     */
+    const accountsOn = accounts.accountsExist()
+    const cookies = parseCookies(req.headers.cookie)
+    const headerSecret = String(req.headers[SESSION_HEADER] ?? '')
+    const sessionSecret = headerSecret || cookies[SESSION_COOKIE] || ''
+    const viaCookie = !headerSecret && Boolean(cookies[SESSION_COOKIE])
+    let caller: Caller | null = { kind: 'open' }
+    if (accountsOn) {
+      const account = accounts.accountForSession(sessionSecret)
+      const bearer = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+      const byToken = !account && bearer ? repo.projectByToken(bearer) : null
+      caller = account ? { kind: 'account', account } : byToken ? { kind: 'agent', projectId: byToken.id } : null
+    }
+    const isPublic =
+      url.pathname === '/' || url.pathname === '/extension.zip' || accessFor(url.pathname) === 'public'
+    if (accountsOn && !caller && !isPublic) {
+      return json(res, 401, {
+        ok: false,
+        signIn: true,
+        error: 'sign in first — an agent over stdio needs ATELIER_TOKEN set to its project token',
+      })
+    }
+    // A request carrying a cookie is one a page can be tricked into sending, so a
+    // write must also carry a header that no other origin can attach. The
+    // extension sends its session as a header and has no such exposure.
+    if (caller?.kind === 'account' && viaCookie && req.method !== 'GET' && req.method !== 'HEAD' && req.headers[UI_HEADER] !== '1') {
+      return json(res, 403, { ok: false, error: 'this must come from the dashboard' })
+    }
+    // A project token is for /api and /mcp. Nothing else a person's browser reaches.
+    if (caller?.kind === 'agent' && !url.pathname.startsWith('/api/')) {
+      return json(res, 403, { ok: false, error: 'a project token only opens the API and /mcp' })
+    }
+    const caught = (e: unknown) => json(res, e instanceof AccessError ? e.status : 400, { ok: false, error: (e as Error).message })
+
     // The config file the dashboard offers for download. It carries a token,
     // so it is the one response that must not be readable cross-origin: the
     // wildcard set above would otherwise let any page the human visits read the
@@ -369,8 +456,11 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       const asked = url.searchParams.get('project')
       const project = asked
         ? (repo.getProject(asked) ?? repo.getProjectBySlug(asked))
-        : repo.activeProject()
+        : activeProjectFor(caller as Caller)
       if (!project) return json(res, 404, { error: 'no such project' })
+      // The token is the project's credential: it goes to its members, and to no
+      // one who merely knows its name.
+      if (roleFor(caller as Caller, project.id) === null) return json(res, 403, { error: 'you are not in that project' })
       const body = JSON.stringify(mcpConfig(port, project.token, req.headers.host), null, 2) + '\n'
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
@@ -392,6 +482,9 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       const asked = url.searchParams.get('project') ?? ''
       const project = repo.getProject(asked) ?? repo.getProjectBySlug(asked)
       if (!project) return json(res, 404, { error: 'no such project' })
+      // The whole project as a file, typed values included on request: the settings
+      // page is where it is offered, so it is an admin's.
+      if (roleFor(caller as Caller, project.id) !== 'admin') return json(res, 403, { error: 'only a project admin can export a project' })
       const on = (k: string) => url.searchParams.get(k) === '1'
       try {
         const built = exportProject(
@@ -427,6 +520,8 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
         const result = importPack(data, {
           workflows: on('workflows'), assets: on('assets'), stats: on('stats'),
           name: url.searchParams.get('name') ?? undefined,
+          // Whoever brings a project in is its admin; with no accounts there is nobody to be.
+          owner: caller?.kind === 'account' ? caller.account.id : undefined,
         })
         log(`import ${result.project.slug} ${JSON.stringify(result.imported)}`)
         pushState()
@@ -468,13 +563,14 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
         'cache-control': 'no-cache',
         connection: 'keep-alive',
       })
-      res.write(`data: ${JSON.stringify(overview())}\n\n`)
-      watchers.add(res)
+      const watching = caller as Caller
+      res.write(`data: ${JSON.stringify(overview(watching))}\n\n`)
+      watchers.set(res, watching)
       // A comment frame every 25s keeps the connection off any idle timeout and
       // refreshes the uptime reading without a state change.
       const beat = setInterval(() => {
         try {
-          res.write(`data: ${JSON.stringify(overview())}\n\n`)
+          res.write(`data: ${JSON.stringify(overview(watching))}\n\n`)
         } catch {
           clearInterval(beat)
         }
@@ -490,6 +586,10 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     if (url.pathname.startsWith('/asset/') && req.method === 'GET') {
       const asset = repo.getAsset(url.pathname.slice('/asset/'.length))
       if (!asset) return json(res, 404, { error: 'no such asset' })
+      // Looked up by id across every project, so the project's own members are the
+      // only people it is for.
+      const owner = accounts.projectOf('asset', asset.id)
+      if (!owner || roleFor(caller as Caller, owner) === null) return json(res, 403, { error: 'you are not in that project' })
       const path = blobPath(asset.sha256)
       if (!existsSync(path)) return json(res, 404, { error: 'blob missing' })
       const bytes = readFileSync(path)
@@ -519,7 +619,11 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
           ? Buffer.from(String(req.headers['x-atelier-prompt']), 'base64').toString('utf-8')
           : null
         const job = jobId ? repo.getJob(jobId) : null
-        const asset = assets.store(data, {
+        // An upload lands in the project of the job it belongs to, else the
+        // uploader's own: say which, and check they are in it.
+        const into = job?.projectId ?? activeProjectFor(caller as Caller)?.id
+        if (!into || roleFor(caller as Caller, into) === null) return json(res, 403, { error: 'you are not in that project' })
+        const asset = repo.withProject(into, () => assets.store(data, {
           mime,
           jobId,
           workflowName: job?.workflowName ?? null,
@@ -530,7 +634,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
             prompt ??
             (job ? (job.inputs.prompt ?? job.inputs.subject ?? JSON.stringify(job.inputs)) : null),
           tags: [],
-        })
+        }))
         if (jobId) repo.addJobEvent(jobId, 'asset', { assetId: asset.id, bytes: asset.bytes })
         log(`upload ${asset.id} ${asset.mime} ${asset.bytes}b`)
         pushState()
@@ -540,23 +644,49 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       }
     }
 
-    const route = routes[url.pathname]
-    if (route && req.method === 'POST') {
+    // The account routes (sign in, members, invites, a person's own project list)
+    // exist only once there are accounts — except the few that create the first.
+    const accountRoute = accountRoutes[url.pathname]
+    const accountPath = accountRoute && (accountsOn || accessFor(url.pathname) === 'public')
+    const route = accountPath ? undefined : routes[url.pathname]
+    if ((accountPath || route) && req.method === 'POST') {
       try {
         const body = await readJson(req)
-        // A caller may name the project it means — an agent session bound
-        // somewhere other than where the dashboard is pointed. Absent that, the
-        // daemon's active project is the scope.
+        const who: Caller = caller ?? { kind: 'open' }
+        // Who may do this, and in which project. Refused before the handler runs,
+        // so no route has to remember to check.
+        const { scope } = authorize(url.pathname, body, who)
         // Awaited: a route may be asynchronous (exploring waits on a browser). Its
         // project is read before its first await, so the scope ending here is fine.
-        const result = await repo.withProject((body as any)?.projectId, () => route(body, deps))
+        const result = await repo.withProject(scope, () => {
+          if (!accountRoute || !accountPath) return route!(body, deps, who)
+          const ctx: Ctx = {
+            caller: who,
+            remote: req.socket.remoteAddress ?? '',
+            sessionSecret,
+            wantsToken: req.headers['x-atelier-client'] === 'extension',
+            startSession: (secret) => {
+              if (req.headers['x-atelier-client'] !== 'extension') {
+                res.setHeader(
+                  'set-cookie',
+                  `${SESSION_COOKIE}=${secret}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_DAYS * 86400}`,
+                )
+              }
+            },
+            endSession: () => res.setHeader('set-cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`),
+          }
+          return accountRoute(body, deps, ctx)
+        })
+        // The first account switches the gate on. A browser that connected while
+        // the daemon was open has no person behind it, so it is sent away to sign in.
+        if (url.pathname === '/api/auth.setup') for (const c of hub.connected()) c.socket.close(4001, 'accounts are on — sign in')
         // Anything that changed state has to reach the dashboard and the side
         // panel now, not on the next heartbeat.
         if (mutates(url.pathname)) pushState()
         return json(res, 200, { ok: true, result })
       } catch (e) {
         log(`api error ${url.pathname}: ${(e as Error).message}`)
-        return json(res, 400, { ok: false, error: (e as Error).message })
+        return caught(e)
       }
     }
 
@@ -576,7 +706,21 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       }
 
       if (msg.t === 'hello') {
+        // Once accounts exist a browser is somebody's: it says whose by presenting
+        // a session, and is turned away without one. Everything it later saves
+        // goes into that person's project.
+        let accountId: string | null = null
+        if (accounts.accountsExist()) {
+          const account = accounts.accountForSession(String(msg.session ?? ''))
+          if (!account) {
+            log(`extension refused: ${msg.label} is not signed in`)
+            socket.close(4001, 'sign in')
+            return
+          }
+          accountId = account.id
+        }
         client = hub.register(socket, msg)
+        client.accountId = accountId
         log(`extension connected: ${msg.label} (${msg.profileId.slice(0, 8)})`)
         hub.send(client, { t: 'hello.ok', serverVersion: VERSION })
         runner.onClientConnected()
@@ -589,12 +733,14 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
         pushState()
         return
       }
+      const scope = clientScope(client)
+      if (scope === 'none') return // belongs to no project, so there is nowhere to put anything
       if (msg.t === 'explore.state') {
-        hub.dispatch(msg, client)
+        repo.withProject(scope, () => hub.dispatch(msg, client!))
         pushState()
         return
       }
-      hub.dispatch(msg, client)
+      repo.withProject(scope, () => hub.dispatch(msg, client!))
     })
 
     socket.on('close', () => {

@@ -182,3 +182,46 @@ CREATE TABLE IF NOT EXISTS explore_group (
   created_at TEXT NOT NULL,
   UNIQUE (project_id, name)
 );
+
+-- Accounts. Nothing above this line knows a person exists: until the first
+-- account is created the daemon behaves exactly as it always did, and creating
+-- it is what switches the gate on. See core/auth.ts for the rules.
+CREATE TABLE IF NOT EXISTS account (
+  id            TEXT PRIMARY KEY,
+  email         TEXT NOT NULL UNIQUE,
+  name          TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  -- The project this person is looking at. Per account because several people
+  -- use one daemon at once, and meta.active_project can only be one of them.
+  -- Not a foreign key: it is checked against membership every time it is read.
+  active_project TEXT,
+  created_at    TEXT NOT NULL
+);
+
+-- A role is per project. Deleting a project takes its memberships with it.
+CREATE TABLE IF NOT EXISTS membership (
+  account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  role       TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, project_id)
+);
+
+-- Only the hash of a session or invite secret is stored: a copy of the database
+-- is not a way in.
+CREATE TABLE IF NOT EXISTS session (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS invite (
+  id         TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  role       TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+  created_by TEXT REFERENCES account(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at    TEXT
+);

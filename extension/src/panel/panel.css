@@ -291,6 +291,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .muted { color: var(--muted); }
 .foot a { margin-left: auto; color: var(--muted); }
 .foot a:hover { color: var(--fg); }
+.foot a.quiet { margin-left: 0; }
+.foot a#dashboard-link { margin-left: auto; }
 
 /* ----------------------------------------------------------- modal --- */
 
@@ -325,3 +327,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 .explore-text { flex: 1 1 auto; color: var(--muted, #6b7280); font-size: 12px; }
 .explore-row .ghost { flex: 0 0 auto; }
 #access li { padding: 4px 0; font-size: 13px; }
+
+/* Signed out: the form and nothing else — there is no project to describe. */
+body.signedout > *:not(#signin-section):not(.foot) { display: none !important; }
+#signin-section .hint { margin: 0 0 10px; }
+#signin-section input { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 8px 10px; font: inherit; }
+#signin-section .signin-err { color: #c0392b; min-height: 1.2em; margin: 0 0 8px; }

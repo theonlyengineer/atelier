@@ -8,6 +8,9 @@
 # named volume, and each project's MCP token is issued when the project is
 # created. Drop the downloaded .mcp.json beside a repository and Claude Code has
 # the tools — pointed at that project, because the token says so.
+#
+# The first visit asks you to create the first account (name, email, password).
+# Do it promptly: until it exists the daemon is open to anyone who can reach it.
 
 services:
   atelier:

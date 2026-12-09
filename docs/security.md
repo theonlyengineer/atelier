@@ -15,6 +15,27 @@ the boundary back by publishing the port to the *host's* loopback rather than to
 every interface. Widening that publish is the one edit in this project that
 turns a local tool into a network service.
 
+**Accounts, and two roles per project.** Until the first account exists the
+daemon is open as before. The first is made on the dashboard with a name, an
+email and a password, and whoever reaches the port first makes it (there is no
+setup code yet; until it exists the install is open anyway, so claim it promptly
+on a shared network); it becomes admin of every project already there. From then
+on every endpoint but the page shell, `/health`, the extension download and
+sign-in itself needs a session. A *user* of a project can do everything but
+open its settings; an *admin* can also rename it, rotate its token, delete it,
+export it and manage who is in it. Those are refused by the server, not just
+hidden, and a project always keeps an admin. Passwords are scrypt-hashed;
+sessions and invites are stored only as hashes; failed sign-ins are throttled.
+A page's session is an HttpOnly cookie, and a write must also carry a header
+that no other origin can attach. The extension signs in from its popup and
+sends its session as a header. An agent's project token opens `/mcp` and the
+API only, as a plain user of that one project.
+
+Note what this does not add: the daemon speaks plain HTTP, so a cookie or a
+password crossing an untrusted network is readable on it. Publishing the port
+beyond this machine (`ATELIER_PUBLISH`) is safe on a network you trust, or
+behind something that terminates TLS.
+
 **A token per project, and it is the scope as well as the key.** Every project
 is issued a token when it is created. `/mcp` resolves the presented token to a
 project and binds the session to it before the agent's first call; a token that

@@ -24,9 +24,39 @@ const CHROME = [
 
 const { startDaemon } = await import('../src/daemon.ts')
 const repo = await import('../src/db/repo.ts')
+const accounts = await import('../src/db/accounts.ts')
 
 let stop: (() => void) | null = null
 let browser: any = null
+/** The signed-in admin's session, so the page and the direct requests below act as a person. */
+let SESSION = ''
+const contexts: any[] = []
+const AUTH = () => ({ cookie: 'atelier_session=' + SESSION, 'x-atelier-ui': '1' })
+const ADMIN = { email: 'admin@example.com', password: 'a long enough password' }
+
+/** The project the signed-in admin is looking at: each person has their own. */
+const adminActive = () => accounts.activeFor(accounts.accountForLogin(ADMIN.email)!.id)!
+/** Look at a project, as the switcher would, keeping the daemon's own default in step. */
+function showProject(id: string) {
+  accounts.setActiveFor(accounts.accountForLogin(ADMIN.email)!.id, id)
+  repo.setActiveProject(id)
+}
+
+/** A project the signed-in admin belongs to, as one they made would be. */
+function ownProject(name: string, note?: string) {
+  const p = repo.createProject(name, note)
+  accounts.grant(accounts.accountForLogin(ADMIN.email)!.id, p.id, 'admin')
+  return p
+}
+
+async function setupAccount() {
+  const res = await fetch(`http://127.0.0.1:${PORT}/api/auth.setup`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Admin', ...ADMIN }),
+  })
+  SESSION = /atelier_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')![1]!
+}
 
 before(async () => {
   const d = await startDaemon(PORT)
@@ -70,6 +100,8 @@ before(async () => {
     ],
   } as never)
 
+  await setupAccount()
+
   if (!CHROME) return
   const puppeteer = (await import('puppeteer-core')).default
   browser = await puppeteer.launch({
@@ -77,6 +109,13 @@ before(async () => {
     headless: 'new',
     args: ['--no-sandbox', '--disable-gpu'],
   })
+  // Every page this file opens is the admin's, as if they had signed in.
+  const newPage = browser.newPage.bind(browser)
+  browser.newPage = async () => {
+    const page = await newPage()
+    await page.setCookie({ name: 'atelier_session', value: SESSION, url: `http://127.0.0.1:${PORT}/` })
+    return page
+  }
 })
 
 /**
@@ -98,6 +137,7 @@ after(async () => {
       /* already gone */
     }
   }
+  for (const c of contexts) { try { await c.close() } catch { /* gone */ } }
   await browser?.close()
   stop?.()
 })
@@ -255,7 +295,7 @@ test('a live state frame does not snap the tab back under the reader', skip, asy
 
   // Provoke a state push by mutating through the API.
   await page.evaluate(
-    `fetch('/api/workflows.activate', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'pending-workflow'})})`,
+    `fetch('/api/workflows.activate', {method:'POST',headers:{'content-type':'application/json','x-atelier-ui':'1'},body:JSON.stringify({name:'pending-workflow'})})`,
   )
   await new Promise((r) => setTimeout(r, 1000))
 
@@ -273,7 +313,7 @@ test('there is no log section, and the daemon does not stream its log to the pag
   assert.equal(await page.evaluate(`!!document.getElementById('panel-log')`), false)
   await page.close()
 
-  const res = await fetch(`http://127.0.0.1:${PORT}/api/overview`, { method: 'POST' })
+  const res = await fetch(`http://127.0.0.1:${PORT}/api/overview`, { method: 'POST', headers: AUTH() })
   const payload = (await res.json()) as { result: Record<string, unknown> }
   assert.equal('log' in payload.result, false)
 })
@@ -474,7 +514,7 @@ test('the header controls read theme, then Projects, then the project itself', s
   const order = (await page.evaluate(
     `[...document.querySelectorAll('.head-right > *')].map(el => el.id || el.className)`,
   )) as string[]
-  assert.deepEqual(order, ['theme', 'tab-projects', 'switcher'])
+  assert.deepEqual(order, ['who', 'signout', 'theme', 'tab-projects', 'switcher'])
   await page.close()
 })
 
@@ -755,11 +795,11 @@ test('an asset is addressed by id, so a reordering grid cannot delete the wrong 
 /* ------------------------------------------------------------ projects */
 
 test('the switcher names the project everything below is being read inside', skip, async () => {
-  const other = repo.createProject('Second Project')
+  const other = ownProject('Second Project')
   const page = await open()
 
   const shown = await page.evaluate(`document.querySelector('#proj-name').textContent`)
-  assert.equal(shown, repo.activeProject().name)
+  assert.equal(shown, adminActive().name)
 
   // The menu offers every project, marking where you are.
   await page.click('#proj-btn')
@@ -768,15 +808,15 @@ test('the switcher names the project everything below is being read inside', ski
     `[...document.querySelectorAll('#proj-menu [data-switch]')].map(b => b.dataset.switch)`,
   )) as string[]
   assert.ok(options.includes(other.id), 'every project is switchable to')
-  assert.ok(options.includes(repo.activeProject().id))
+  assert.ok(options.includes(adminActive().id))
   await page.close()
 })
 
 test('switching changes what the whole page is showing', skip, async () => {
-  const a = repo.createProject('Switch Source')
-  const b = repo.createProject('Switch Target')
+  const a = ownProject('Switch Source')
+  const b = ownProject('Switch Target')
 
-  repo.setActiveProject(a.id)
+  showProject(a.id)
   repo.saveWorkflow({
     name: 'only-in-source',
     description: 'test',
@@ -797,14 +837,14 @@ test('switching changes what the whole page is showing', skip, async () => {
     `!document.querySelector('#workflows').innerText.includes('only-in-source')`,
     { timeout: 8000 },
   )
-  assert.equal(repo.activeProject().id, b.id, 'and the daemon agrees')
+  assert.equal(adminActive().id, b.id, 'and the daemon agrees')
   await page.close()
 })
 
 test('a project holding work offers no delete button at all', skip, async () => {
   // A control that always refuses teaches people to ignore controls.
-  const full = repo.createProject('Holds Work')
-  repo.setActiveProject(full.id)
+  const full = ownProject('Holds Work')
+  showProject(full.id)
   repo.saveWorkflow({
     name: 'makes-it-non-empty',
     description: 'test',
@@ -815,8 +855,8 @@ test('a project holding work offers no delete button at all', skip, async () => 
     produces: 'none',
     steps: [{ id: 's', kind: 'click', selectors: [{ strategy: 'id', value: '#a', score: 92 }], timeoutMs: 1000 }],
   } as never)
-  const empty = repo.createProject('Holds Nothing')
-  repo.setActiveProject(empty.id)
+  const empty = ownProject('Holds Nothing')
+  showProject(empty.id)
 
   const page = await open()
   await page.evaluate(`location.hash = '#project/${full.slug}'`)
@@ -851,7 +891,7 @@ test('a project can be created from the page', skip, async () => {
   await page.waitForFunction(`location.hash.indexOf('#project/') === 0`, { timeout: 8000 })
 
   assert.ok(repo.listProjects().some((p) => p.name === name), 'it exists')
-  assert.notEqual(repo.activeProject().name, name, 'and creating did not silently move you into it')
+  assert.notEqual(adminActive().name, name, 'and creating did not silently move you into it')
   await page.waitForFunction(`document.querySelector('#project-one .wd-name') && document.querySelector('#project-one .wd-name').textContent === ${JSON.stringify(name)}`, { timeout: 6000 })
   await page.close()
 })
@@ -875,7 +915,7 @@ test('the Connect tab hands out the token of the project on screen', skip, async
   // One daemon, one config file per project. The token is how an agent knows
   // where it is working, so the file you download while looking at a project is
   // the file that puts an agent in that project.
-  const here = repo.activeProject()
+  const here = adminActive()
   const page = await open()
   await page.evaluate(`document.querySelector('[data-tab="connect"]').click()`)
   await page.waitForFunction(`document.getElementById('mcp-json').textContent.includes('mcpServers')`, {
@@ -891,7 +931,7 @@ test('the Connect tab hands out the token of the project on screen', skip, async
 })
 
 test('issuing a new token retires the old one, and asks before it does', skip, async () => {
-  const before = repo.activeProject().token
+  const before = adminActive().token
   const page = await open()
   await page.evaluate(`document.querySelector('[data-tab="connect"]').click()`)
   await page.waitForFunction(`document.getElementById('mcp-json').textContent.includes('mcpServers')`, {
@@ -904,7 +944,7 @@ test('issuing a new token retires the old one, and asks before it does', skip, a
     `!document.getElementById('mcp-json').textContent.includes(${JSON.stringify(before)})`,
     { timeout: 8000 },
   )
-  assert.notEqual(repo.activeProject().token, before)
+  assert.notEqual(adminActive().token, before)
   assert.equal(repo.projectByToken(before), null, 'the old one opens nothing')
   await page.close()
 })
@@ -912,8 +952,8 @@ test('issuing a new token retires the old one, and asks before it does', skip, a
 /* --------------------------------------------------------- one workflow */
 
 test('a workflow has a page of its own, reachable by name from anywhere', skip, async () => {
-  const project = repo.createProject('Workflow Page')
-  repo.setActiveProject(project.id)
+  const project = ownProject('Workflow Page')
+  showProject(project.id)
   repo.saveWorkflow({
     name: 'has-a-page',
     description: '',
@@ -1009,7 +1049,7 @@ test('a value can be changed from the page; an action cannot', skip, async () =>
 test('a clashing input name is refused, and the page says so', skip, async () => {
   // The rule lives in the repo, so both write paths get it — but a rule nobody
   // is told about presents as a Save button that does nothing.
-  const project = repo.activeProject()
+  const project = adminActive()
   repo.saveWorkflow({
     projectId: project.id,
     name: 'two-fields',
@@ -1069,7 +1109,7 @@ test('an undescribed workflow says so, and can be described from its page', skip
   // the same voice as a written one is how a library ends up looking
   // documented when nothing has been documented.
   repo.saveWorkflow({
-    projectId: repo.activeProject().id,
+    projectId: adminActive().id,
     name: 'needs-describing',
     description: '',
     status: 'active',
@@ -1234,8 +1274,8 @@ async function seedKinds() {
 }
 
 test('every kind of asset is drawn as the thing it is, not as a blank square', skip, async () => {
-  const project = repo.createProject('Assets By Kind')
-  repo.setActiveProject(project.id)
+  const project = ownProject('Assets By Kind')
+  showProject(project.id)
   const made = await seedKinds()
 
   const page = await open()
@@ -1314,8 +1354,8 @@ test('nothing selected means no toolbar at all', skip, async () => {
 })
 
 test('a selection can be deleted in one decision', skip, async () => {
-  const project = repo.createProject('Bulk Delete')
-  repo.setActiveProject(project.id)
+  const project = ownProject('Bulk Delete')
+  showProject(project.id)
   const made = await seedKinds()
   const doomed = [made.audio!, made.pdf!, made.other!]
 
@@ -1355,8 +1395,8 @@ test('deleting a selection asks first, and declining keeps every one', skip, asy
 test('a selection cannot outlive what is in it', skip, async () => {
   // An asset deleted from somewhere else must not stay ticked and come back on
   // the next Delete, taking an id that now belongs to nothing.
-  const project = repo.createProject('Stale Selection')
-  repo.setActiveProject(project.id)
+  const project = ownProject('Stale Selection')
+  showProject(project.id)
   const made = await seedKinds()
 
   const page = await open()
@@ -1370,7 +1410,7 @@ test('a selection cannot outlive what is in it', skip, async () => {
   // tells nobody, which is not how anything else removes an asset.
   await fetch(`http://127.0.0.1:${PORT}/api/assets.delete`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...AUTH() },
     body: JSON.stringify({ ids: [made.pdf] }),
   })
   await page.waitForFunction(`document.getElementById('bulk').hidden === true`, { timeout: 8000 })
@@ -1391,7 +1431,7 @@ function strayStep(name: string) {
     ...over,
   })
   return repo.saveWorkflow({
-    projectId: repo.activeProject().id,
+    projectId: adminActive().id,
     name,
     description: '',
     status: 'active',
@@ -1418,8 +1458,8 @@ test('a step in the middle can be removed from its page', skip, async () => {
   // recording has to keep describing what was actually performed, whereas a
   // saved workflow is an artifact being maintained — and the alternative to
   // dropping one stray click is re-recording the other nineteen.
-  const project = repo.createProject('Remove A Step')
-  repo.setActiveProject(project.id)
+  const project = ownProject('Remove A Step')
+  showProject(project.id)
   strayStep('has-a-stray')
 
   const page = await open()
@@ -1459,7 +1499,7 @@ test('declining leaves the step exactly where it was', skip, async () => {
 
 test('the last step offers no Remove at all', skip, async () => {
   repo.saveWorkflow({
-    projectId: repo.activeProject().id,
+    projectId: adminActive().id,
     name: 'only-one-step',
     description: '',
     status: 'active',
@@ -1510,7 +1550,7 @@ test('a pause below a second is refused by the floor, not by the form', skip, as
 
   await page.evaluate(`
     fetch('/api/workflows.setStepDelay', { method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-atelier-ui': '1' },
       body: JSON.stringify({ name: 'pause-floor', stepDelayMs: 50 }) })
   `)
   await new Promise((r) => setTimeout(r, 600))
@@ -1522,7 +1562,7 @@ test('a pause below a second is refused by the floor, not by the form', skip, as
 
 const withStaticSecret = (name: string) =>
   repo.saveWorkflow({
-    projectId: repo.activeProject().id,
+    projectId: adminActive().id,
     name,
     description: '',
     status: 'active',
@@ -1589,7 +1629,7 @@ test('Import takes a file in as drafts and says what a person still has to do', 
   await page.waitForSelector('#wf-import', { timeout: 8000 })
 
   const bundle = await page.evaluate(`
-    fetch('/api/workflows.export', { method: 'POST', headers: { 'content-type': 'application/json' },
+    fetch('/api/workflows.export', { method: 'POST', headers: { 'content-type': 'application/json', 'x-atelier-ui': '1' },
       body: JSON.stringify({ names: ['dash-source'] }) }).then(r => r.json()).then(p => p.result.bundle)
   `)
   // Same name as one that exists, so the rename path is the one exercised.
@@ -1666,7 +1706,7 @@ test('the card says not connected until a browser says hello, then says connecte
 
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`)
   await new Promise<void>((resolve) => ws.on('open', () => {
-    ws.send(JSON.stringify({ t: 'hello', profileId: 'dash-ext', label: 'Dash Chrome', browser: 'chrome', version: '0.0.1' }))
+    ws.send(JSON.stringify({ t: 'hello', profileId: 'dash-ext', label: 'Dash Chrome', browser: 'chrome', version: '0.0.1', session: SESSION }))
     resolve()
   }))
   await page.waitForFunction(`/connected/.test(document.getElementById('ext-status').textContent) && !/not connected/.test(document.getElementById('ext-status').textContent)`, { timeout: 8000 })
@@ -1684,7 +1724,7 @@ test('the card says not connected until a browser says hello, then says connecte
 /** Own fixtures, so these do not depend on what an earlier test left behind. */
 function listFixture(name: string, status: 'draft' | 'active', origin: string, decayed = false) {
   const w = repo.saveWorkflow({
-    projectId: repo.activeProject().id,
+    projectId: adminActive().id,
     name,
     description: 'Fixture for the list tests.',
     status,
@@ -2016,7 +2056,7 @@ test('a selection can be tagged in one go', skip, async () => {
 /* ------------------------------------------------- projects: pages, export, import --- */
 
 test('the Projects page lists projects as cards and opens one on its own page', skip, async () => {
-  const mine = repo.createProject('Cards test', 'a note for the card')
+  const mine = ownProject('Cards test', 'a note for the card')
   const page = await open()
   await page.evaluate(`location.hash = '#projects'`)
   await page.waitForSelector(`[data-open-project="${mine.slug}"]`, { timeout: 8000 })
@@ -2046,7 +2086,7 @@ test('the Projects page lists projects as cards and opens one on its own page', 
 test('the project page names why it cannot be deleted, and a note is edited in place', skip, async () => {
   const [a] = await seedView()
   const page = await open()
-  const here = repo.activeProject()
+  const here = adminActive()
   await page.evaluate(`location.hash = '#project/${here.slug}'`)
   await page.waitForSelector('#project-one .wd-name', { timeout: 8000 })
   assert.equal(await page.evaluate(`document.querySelector('[data-tip^="Switch to another"]') !== null`), true)
@@ -2064,7 +2104,7 @@ test('the project page names why it cannot be deleted, and a note is edited in p
 
 test('Download gives a zip of exactly what is ticked', skip, async () => {
   await seedView()
-  const here = repo.activeProject()
+  const here = adminActive()
   const page = await open()
   await page.evaluate(`location.hash = '#project/${here.slug}'`)
   await page.waitForSelector('[data-xsel="assets"]', { timeout: 8000 })
@@ -2091,7 +2131,7 @@ test('Download gives a zip of exactly what is ticked', skip, async () => {
   assert.deepEqual(got.bytes, [0x50, 0x4b, 0x03, 0x04], 'not a zip')
 
   // And what it holds is what was ticked: assets, no workflows, no stats.
-  const res = await fetch(`http://127.0.0.1:${PORT}/project.zip?project=${here.id}&assets=1`)
+  const res = await fetch(`http://127.0.0.1:${PORT}/project.zip?project=${here.id}&assets=1`, { headers: AUTH() })
   const { readZip } = await import('../src/core/zipread.ts')
   const names = [...readZip(Buffer.from(await res.arrayBuffer())).keys()]
   assert.ok(names.some((n) => n.startsWith('assets/')) && !names.some((n) => n.startsWith('workflows/') || n.startsWith('stats/')))
@@ -2101,7 +2141,7 @@ test('Download gives a zip of exactly what is ticked', skip, async () => {
 
 test('Import reads the file, says what is in it, and lands on the new project', skip, async () => {
   const [a] = await seedView()
-  const here = repo.activeProject()
+  const here = adminActive()
   const pack = await import('../src/core/projectpack.ts')
   const { body } = pack.exportProject(here.id, { workflows: true, assets: true, stats: true, values: false }, { version: 'test' })
   const { mkdtempSync: mk, writeFileSync: wr } = await import('node:fs')
@@ -2135,7 +2175,7 @@ test('Import reads the file, says what is in it, and lands on the new project', 
   await page.click('#imp-go')
   await page.waitForFunction(`location.hash.indexOf('#project/') === 0 && location.hash !== '#project/${here.slug}'`, { timeout: 10000 })
   assert.equal(repo.listProjects().length, before + 1)
-  assert.equal(repo.activeProject().id, here.id, 'importing must not switch projects')
+  assert.equal(adminActive().id, here.id, 'importing must not switch projects')
   await page.waitForSelector('#project-one .wd-name', { timeout: 6000 })
   const made = repo.listProjects().find((p) => p.id !== here.id && p.name === suggested)!
   assert.ok(made, 'the project was made with the name in the box')
@@ -2149,5 +2189,125 @@ test('Import reads the file, says what is in it, and lands on the new project', 
   await (await page.$('#proj-file'))!.uploadFile(bad)
   await page.waitForFunction(`document.getElementById('ask').open && /not a zip/.test(document.getElementById('ask-card').innerText)`, { timeout: 6000 })
   assert.equal(repo.listProjects().length, before + 1)
+  await page.close()
+})
+
+
+/* ------------------------------------------------- accounts and roles --- */
+
+/** A page signed in as somebody else, or as nobody. */
+async function openAsSession(secret: string | null, path = '/') {
+  // A context of its own: cookies are shared by every page in one, so the
+  // admin's would otherwise be on a page meant to belong to nobody.
+  const context = await (browser.createBrowserContext ? browser.createBrowserContext() : browser.createIncognitoBrowserContext())
+  const page = await context.newPage()
+  opened.push(page)
+  contexts.push(context)
+  await page.setViewport({ width: 1000, height: 900 })
+  if (secret) await page.setCookie({ name: 'atelier_session', value: secret, url: `http://127.0.0.1:${PORT}/` })
+  await page.goto(`http://127.0.0.1:${PORT}${path}`, { waitUntil: 'domcontentloaded' })
+  return page
+}
+
+/** A second person, a plain user of one project, with a session of their own. */
+function makeUser(projectId: string, email: string) {
+  const a = accounts.createAccount(email, 'Plain User', 'not-a-real-hash')
+  accounts.grant(a.id, projectId, 'user')
+  return { account: a, secret: accounts.openSession(a.id).secret }
+}
+
+test('a signed-out visitor is asked to sign in and sees nothing of any project', skip, async () => {
+  const page = await openAsSession(null)
+  await page.waitForFunction(`document.body.classList.contains('authing')`, { timeout: 8000 })
+  assert.match(await page.evaluate(`document.getElementById('gate-card').textContent`), /Sign in/)
+  // A page that takes the place of the app, not a layer over it.
+  assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('.app')).display`), 'none')
+  assert.notEqual(await page.evaluate(`getComputedStyle(document.getElementById('auth')).display`), 'none')
+  assert.equal(await page.evaluate(`document.querySelectorAll('dialog[open]').length`), 0)
+  assert.equal(await page.evaluate(`document.querySelectorAll('.kpi').length`), 0, 'no project data was drawn')
+  await page.close()
+})
+
+test('a wrong password is said plainly, and the right one opens the dashboard', skip, async () => {
+  const page = await openAsSession(null)
+  await page.waitForSelector('#g-email', { timeout: 8000 })
+  await page.type('#g-email', ADMIN.email)
+  await page.type('#g-pass', 'definitely not it')
+  await page.click('#gate-go')
+  await page.waitForFunction(`document.getElementById('gate-err').textContent.length > 0`, { timeout: 8000 })
+  assert.match(await page.evaluate(`document.getElementById('gate-err').textContent`), /not right/)
+  await page.$eval('#g-pass', (el: any) => { el.value = '' })
+  await page.type('#g-pass', ADMIN.password)
+  await page.click('#gate-go')
+  await page.waitForFunction(`document.querySelectorAll('.kpi').length > 0 && !document.body.classList.contains('authing')`, { timeout: 8000 })
+  await page.close()
+})
+
+test('an admin can open project settings and sees the people in it; a user cannot', skip, async () => {
+  const project = ownProject('Roles Page')
+  const user = makeUser(project.id, 'plain@example.com')
+  showProject(project.id)
+
+  const admin = await open()
+  await admin.evaluate(`location.hash = '#projects'`)
+  await admin.waitForSelector('[data-open-project="roles-page"]', { timeout: 8000 })
+  await admin.evaluate(`location.hash = '#project/roles-page'`)
+  await admin.waitForSelector('.pp-row', { timeout: 8000 })
+  const people = await admin.evaluate(`[...document.querySelectorAll('.pp-row .pp-who')].map(e => e.textContent)`)
+  assert.ok(people.some((t: string) => /Plain User/.test(t)), 'the user is listed')
+  await admin.close()
+
+  const page = await openAsSession(user.secret, '/#projects')
+  await page.waitForFunction(`document.querySelectorAll('.kpi').length > 0`, { timeout: 8000 })
+  await page.waitForSelector('#projects .wl-row', { timeout: 8000 })
+  assert.equal(await page.evaluate(`document.querySelectorAll('[data-open-project]').length`), 0, 'no card links to settings')
+  // The address bar is not a way round it.
+  await page.evaluate(`location.hash = '#project/roles-page'`)
+  await page.waitForFunction(`/for admins/.test(document.getElementById('project-one').textContent)`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`document.querySelectorAll('[data-rename], [data-export], [data-invite-new]').length`), 0)
+  // Everything else is theirs to use.
+  await page.evaluate(`location.hash = '#workflows'`)
+  await page.waitForFunction(`!document.getElementById('panel-workflows').hidden`, { timeout: 8000 })
+  await page.evaluate(`location.hash = '#connect'`)
+  await page.waitForFunction(`document.getElementById('mcp-json').textContent.includes('mcpServers')`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`document.getElementById('mcp-rotate').hidden`), true, 'a user cannot revoke the token')
+  await page.close()
+})
+
+test('an admin makes an invite link from the page, and the person it is for can join with it', skip, async () => {
+  const project = ownProject('Invite Page')
+  showProject(project.id)
+  const admin = await open()
+  await admin.evaluate(`location.hash = '#project/invite-page'`)
+  await admin.waitForSelector('[data-invite-new]', { timeout: 8000 })
+  await admin.click('[data-invite-new]')
+  await admin.waitForSelector('.pp-link code', { timeout: 8000 })
+  const link = (await admin.evaluate(`document.querySelector('.pp-link code').textContent`)) as string
+  assert.match(link, new RegExp('^http://127\\.0\\.0\\.1:' + PORT + '/\\?invite='), 'the link is built from the address the page was opened at')
+  await admin.close()
+
+  const guest = await openAsSession(null, new URL(link).pathname + new URL(link).search)
+  await guest.waitForSelector('#g-name', { timeout: 8000 }).catch(async (e: Error) => { throw new Error(e.message + ' | gate: ' + (await guest.evaluate(`document.getElementById('gate-card').textContent`)) + ' | link ' + link) })
+  assert.match(await guest.evaluate(`document.getElementById('gate-card').textContent`), /Join Invite Page/)
+  await guest.type('#g-name', 'Guest Gina')
+  await guest.type('#g-email', 'gina@example.com')
+  await guest.type('#g-pass', 'a perfectly fine password')
+  await guest.click('#gate-go')
+  await guest.waitForFunction(`document.querySelectorAll('.kpi').length > 0 && !document.body.classList.contains('authing')`, { timeout: 8000 })
+  assert.match(await guest.evaluate(`document.getElementById('who').textContent`), /Guest Gina · user/)
+  await guest.close()
+
+  // Used once: the same link now says so.
+  const again = await openAsSession(null, new URL(link).pathname + new URL(link).search)
+  await again.waitForFunction(`/not valid/.test(document.getElementById('gate-card').textContent)`, { timeout: 8000 })
+  await again.close()
+})
+
+test('signing out returns to the sign-in screen', skip, async () => {
+  const user = makeUser(adminActive().id, 'leaver@example.com')
+  const page = await openAsSession(user.secret)
+  await page.waitForFunction(`document.querySelectorAll('.kpi').length > 0`, { timeout: 8000 })
+  await page.click('#signout')
+  await page.waitForFunction(`document.body.classList.contains('authing') && /Sign in/.test(document.getElementById('gate-card').textContent)`, { timeout: 8000 })
   await page.close()
 })

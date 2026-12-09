@@ -26,6 +26,9 @@ server/         TypeScript, Node 22+, no native deps
     paths.ts        every path, in one place (ATELIER_HOME overrides)
     types.ts        the shared vocabulary; the extension mirrors these shapes
     db/             schema.sql + typed repo. All SQL lives here.
+    db/accounts.ts  accounts, memberships, sessions, invites
+    core/auth.ts    roles, the route classification, passwords. Pure.
+    http/accounts.ts  who is calling, what they may do, and the account routes
     core/runner.ts  the job state machine
     core/propose.ts a recording → a workflow. Pure, deterministic, heavily tested.
     core/inputs.ts  a workflow's signature, derived from its steps. Pure.
@@ -367,7 +370,58 @@ test that stubs a transport needs a sibling that stubs it *refusing*.
 
 **No settings page.** Anything the daemon or the extension can work out — the
 port, the profile, the timeouts — is worked out. A new user-facing option needs
-a reason that survives "could this be inferred?".
+a reason that survives "could this be inferred?". The one page called settings
+is a project's own — its name, token, export, deletion and people — and it is
+the admin's; it is not a place for options. The extension has exactly one
+options page, for the one thing that cannot be inferred: which daemon to talk to
+(`src/backend.js`, empty means 127.0.0.1 on the candidate ports). Saving it asks
+for host permission first (the click's gesture), forgets the session — a session
+belongs to the daemon that issued it and is never sent to another — and then
+stores the address, which the worker watches to reconnect.
+
+**There are two roles, per project, and exactly one page is the line between
+them.** An *admin* can open a project's settings page; a *user* can do
+everything else in the project — record, run, activate, read assets, copy the
+connection file. `core/auth.ts` classifies every route: `ADMIN_ROUTES` (rename,
+note, rotate the token, delete, members, invites), `ACCOUNT_ROUTES` (about the
+person, not a project: list, create, switch), `PUBLIC_ROUTES` (sign in, set up,
+accept an invite), and everything else is a member route. A test walks every
+`projects.`, `members.`, `invites.` and `auth.` route and fails on one that is
+not classified, so a new one has to say which it is. Enforcement is on the
+server (`authorize()` before any handler runs, plus the HTTP paths for export,
+the connection file, assets and upload); hiding the page is courtesy, not the
+rule. A project always keeps at least one admin — demoting or removing the last
+is refused, inside one transaction.
+
+**Nothing about accounts exists until the first account is made, and then
+everything is gated.** Before it the daemon is open exactly as it was. The
+first account is created on the dashboard with a name, email and password. There is
+deliberately no setup code yet (hardening comes later), so whoever reaches the
+port first owns every project on it; claim it promptly. It becomes admin of every
+existing project, once, in a transaction; creating it closes the sockets of
+browsers that connected while the daemon was open. After that: a page signs in
+with an HttpOnly cookie and must send `x-atelier-ui` on a write (the header is
+not in the CORS allow-list, so another origin cannot — the cookie alone is not
+enough); the extension holds a session token in `chrome.storage.local` and
+sends it as `x-atelier-session`, and in the WebSocket `hello` because a socket
+carries no headers; a project's token opens `/mcp` and `/api` only, as a plain
+user of that one project, never an admin. Only hashes of sessions and invites
+are stored. Passwords are scrypt. Failed sign-ins are throttled.
+
+**What a person looks at belongs to the person.** `account.active_project`,
+not `meta.active_project`: several people use one daemon, and one global answer
+to "which project is on screen" would show one person another's work. The
+overview is built per watcher and per connected browser from that person's own
+project and filtered to their memberships. An id that names another project's
+job, recording or asset is refused even to a member of this one (`ownerOf` in
+`http/accounts.ts`). An agent exploring can drive only the browsers of people
+who are in its project (`Hub.scoped`). A person who belongs to no project sees
+only a way to create one.
+
+**Invites are a link, once.** An admin creates one for a role; the secret is
+shown once, built into a link from the address the dashboard was opened at, and
+spent in the same transaction that adds the member. It expires in seven days
+and can be revoked. Nothing mails anything.
 
 **There are two MCP entry points and one tool surface.** `tools.ts` is built per
 session by `buildServer(session)`; `bin.ts` connects it to stdio and `http.ts`
@@ -386,8 +440,10 @@ project, which is the exact failure projects were introduced to prevent.
 `/mcp` resolves the presented token to a project and binds the session to it
 before the first tool call. There is no fallback to the daemon's active project
 for an unrecognised token — an unknown credential resolving to *some* project is
-how one client's work ends up in another's. The daemon's active project is for
-the dashboard and the extension only.
+how one client's work ends up in another's. The daemon-wide active project
+exists only for an install that has no accounts yet; once it has them every
+person has their own. A spawned stdio process presents its project's token as
+`ATELIER_TOKEN`, which is how it gets through the same gate.
 
 **`/mcp.json` must never carry `access-control-allow-origin`.** Every other
 response does, for the extension. On the one response that contains a token that
@@ -400,9 +456,14 @@ request. Neither omission is an oversight to tidy up.
 surface can call them, not so a human can curl them — if a capability is only
 reachable over HTTP, an agent cannot use it consistently and will improvise.
 When you add a route to `http/api.ts`, add the matching tool in `mcp/tools.ts`
-in the same change. The one deliberate exception is `projects.rotateToken`: an
+in the same change. The deliberate exceptions are `projects.rotateToken` — an
 agent revoking its own credential mid-session would cut itself off, and the
-decision is the human's.
+decision is the human's — and every `auth.`, `members.` and `invites.` route
+and the other admin routes (`rename`, `setNote`, `delete`): a token is a string
+in a config file, and a string must not be able to grant a role, make an
+account or change who is in a project. `authorize()` refuses a project token on
+all of them, and `projects.create` for the same reason: a project nobody is
+admin of is a project nobody can open.
 
 **The core stays generic, and `npm run check:generic` enforces it.** No named
 sites, no downstream paths, no one project's conventions — in code, comments,

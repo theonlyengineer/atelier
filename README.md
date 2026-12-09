@@ -31,6 +31,12 @@ volume, so workflows, assets and tokens survive a rebuild.
 *(If you would rather run it on the host: `npm install && npm run build && npm
 start`. Same daemon, same everything.)*
 
+**First visit: create the first account.** The dashboard asks for a name, an email and a
+password. The account you make becomes admin of every project. Invite others from a project's page
+(Projects → open a project → People): each gets a one-time link and is either
+an *admin* (can open project settings) or a *user* (can use everything else).
+The extension asks you to sign in from its popup.
+
 **2. Load the extension.**
 
 Open **`http://127.0.0.1:7717`** and go to **Connect**. The first card walks you

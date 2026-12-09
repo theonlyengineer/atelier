@@ -6,17 +6,34 @@
  * to is right there, so the session calls it directly rather than making the
  * process talk to itself over a socket. One implementation of the API either
  * way — the routes are the contract, and this only changes how they are reached.
+ *
+ * It goes through the same `authorize()` the HTTP path does. A token belongs to
+ * one project and acts there as a plain user: it cannot reach another project,
+ * and it cannot do what only a person on the dashboard may.
  */
 import * as repo from '../db/repo.ts'
+import { accountsExist } from '../db/accounts.ts'
 import { agentRoutes, routes, type ApiDeps } from '../http/api.ts'
+import { accountRoutes, authorize, type Caller, type Ctx } from '../http/accounts.ts'
+import { accessFor } from '../core/auth.ts'
 import type { RawCall } from './session.ts'
 
-export function directCall(deps: () => ApiDeps): RawCall {
+export function directCall(deps: () => ApiDeps, projectId: string): RawCall {
   return async (path, body) => {
-    const route = routes[path] ?? agentRoutes[path]
-    if (!route) throw new Error(`no such endpoint: ${path}`)
-    // Same project scoping the HTTP path applies: a caller may name the project
-    // it means, and absent that the daemon's active project is the scope.
-    return repo.withProject((body as { projectId?: string })?.projectId, () => route(body, deps()))
+    const on = accountsExist()
+    const caller: Caller = on ? { kind: 'agent', projectId } : { kind: 'open' }
+    const { scope } = authorize(path, body, caller)
+    // Only the person-facing handlers differ with accounts; the work routes are one table.
+    const accountRoute = on || accessFor(path) === 'public' ? accountRoutes[path] : undefined
+    const route = accountRoute ? undefined : (routes[path] ?? agentRoutes[path])
+    if (!accountRoute && !route) throw new Error(`no such endpoint: ${path}`)
+    return repo.withProject(scope, () => {
+      if (route) return route(body, deps(), caller)
+      const ctx: Ctx = {
+        caller, remote: 'mcp', sessionSecret: '', wantsToken: false,
+        startSession: () => {}, endSession: () => {},
+      }
+      return accountRoute!(body, deps(), ctx)
+    })
   }
 }

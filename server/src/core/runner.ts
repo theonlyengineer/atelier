@@ -10,6 +10,7 @@ import type { Hub, Client } from '../ws/hub.ts'
 import type { ClientMsg } from '../ws/protocol.ts'
 import type { Job, Step, Workflow } from '../types.ts'
 import * as repo from '../db/repo.ts'
+import * as accounts from '../db/accounts.ts'
 import { proposeWorkflow } from './propose.ts'
 
 /** Substitutes {{name}} from the job's inputs. Unknown placeholders are left
@@ -158,7 +159,14 @@ export class Runner {
       return
     }
 
-    const client = this.deps.hub.clientFor(workflow.profileId)
+    // With accounts, a browser is somebody's: a job runs only in the browser of a
+    // person who is in its project, never in whichever happens to be connected.
+    const client = this.deps.hub.clientFor(
+      workflow.profileId,
+      accounts.accountsExist()
+        ? (c) => c.accountId !== null && accounts.roleIn(c.accountId, workflow.projectId) !== null
+        : () => true,
+    )
     if (!client) {
       const label = workflow.profileId
         ? (repo.getProfile(workflow.profileId)?.label ?? 'the recorded profile')

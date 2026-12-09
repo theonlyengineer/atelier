@@ -50,6 +50,9 @@ export type ClientMsg =
       /** Whether this browser has been told, by its person, that an agent may
        *  open and drive tabs of its own. Off until they say so. */
       explore?: boolean
+      /** The signed-in person's session, once the daemon has accounts. A
+       *  WebSocket cannot carry headers, so it travels here. */
+      session?: string
     }
   | {
       t: 'step.ok'

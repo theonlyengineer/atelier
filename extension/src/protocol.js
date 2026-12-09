@@ -1,6 +1,9 @@
 /**
  * The wire protocol, mirrored from server/src/ws/protocol.ts.
  *
+ * `hello` also carries `session`: the signed-in person's token, once the daemon has
+ * accounts. A WebSocket cannot carry headers, so it travels in the message.
+ *
  * Kept as plain constants rather than a schema: the extension loads unpacked
  * with no build step, and a mismatch shows up immediately in the daemon log.
  */

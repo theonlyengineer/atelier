@@ -8,6 +8,7 @@
 import type { Runner } from '../core/runner.ts'
 import type { Hub } from '../ws/hub.ts'
 import * as repo from '../db/repo.ts'
+import * as accounts from '../db/accounts.ts'
 import * as assets from '../core/assets.ts'
 import { queryAssets } from '../core/assetquery.ts'
 import { assessWorkflow } from '../core/health.ts'
@@ -15,6 +16,7 @@ import { proposeWorkflow, sampleInputs } from '../core/propose.ts'
 import { BundleError, exportBundle, missingValues, parseBundle, toWorkflow } from '../core/portable.ts'
 import { runExplore, ExploreError } from '../core/explore.ts'
 import type { Workflow, WorkflowStatus } from '../types.ts'
+import { visibleBrowsers, type Caller } from './accounts.ts'
 
 export interface ApiDeps {
   hub: Hub
@@ -22,10 +24,10 @@ export interface ApiDeps {
   version: string
   /** The dashboard/panel snapshot. Injected because the daemon owns uptime and
    *  the log tail, which do not belong in the repo layer. */
-  overview: () => unknown
+  overview: (caller?: Caller) => unknown
 }
 
-type Handler = (body: any, deps: ApiDeps) => unknown
+type Handler = (body: any, deps: ApiDeps, caller?: Caller) => unknown
 
 /**
  * Verbs that only read. Everything else changes something, and the dashboard
@@ -37,7 +39,7 @@ type Handler = (body: any, deps: ApiDeps) => unknown
  * dashboard sat on stale data until the 25-second heartbeat came round.
  * Read-only is the exception you have to opt into.
  */
-const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health', 'export'])
+const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health', 'export', 'me', 'inviteInfo'])
 
 export function mutates(path: string): boolean {
   const verb = path.split('.').pop() ?? ''
@@ -82,15 +84,15 @@ export const routes: Record<string, Handler> = {
     return { deleted: id }
   },
 
-  '/api/health': (_b, d) => ({
+  '/api/health': (_b, d, caller) => ({
     ok: true,
     version: d.version,
-    browsers: d.hub.connected().map((c) => ({ profileId: c.profileId, label: c.label })),
+    browsers: (caller ? visibleBrowsers(d.hub.connected(), caller) : d.hub.connected()).map((c) => ({ profileId: c.profileId, label: c.label })),
   }),
 
   /** Everything a client needs to render: status, jobs, workflows, assets.
    *  The dashboard streams this over SSE; the popup polls it. */
-  '/api/overview': (_b, d) => d.overview(),
+  '/api/overview': (_b, d, caller) => d.overview(caller),
 
   '/api/jobs.resume': (b, d) => ({ job: d.runner.resume(b?.id ?? missing('id')) }),
 
@@ -515,6 +517,11 @@ export const agentRoutes: Record<string, Handler> = {
     const projectId = repo.activeProject().id
     const { op, projectId: _scope, ...args } = b ?? {}
     if (!op) throw new ExploreError('op is required')
-    return runExplore(d.hub, projectId, String(op), args)
+    // With accounts, a browser is a person's, and an agent in this project may
+    // drive only the browsers of people who are in it.
+    const hub = accounts.accountsExist()
+      ? d.hub.scoped((c) => c.accountId !== null && accounts.roleIn(c.accountId, projectId) !== null)
+      : d.hub
+    return runExplore(hub, projectId, String(op), args)
   },
 }

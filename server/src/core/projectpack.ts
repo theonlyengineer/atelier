@@ -27,6 +27,7 @@ import { dirname } from 'node:path'
 import { blobPath } from '../paths.ts'
 import { open } from '../db/index.ts'
 import * as repo from '../db/repo.ts'
+import * as accounts from '../db/accounts.ts'
 import { zip, type Entry } from '../http/extension.ts'
 import { readZip, ZipError } from './zipread.ts'
 import { kindOf, type AssetKind } from './assetquery.ts'
@@ -451,7 +452,10 @@ export interface ImportResult {
   notes: string[]
 }
 
-export function importPack(buf: Buffer, want: PackSections & { name?: string | undefined }): ImportResult {
+export function importPack(
+  buf: Buffer,
+  want: PackSections & { name?: string | undefined; owner?: string | undefined },
+): ImportResult {
   const pack = parsePack(buf)
   const use = {
     workflows: want.workflows && pack.manifest.includes.workflows,
@@ -488,6 +492,8 @@ export function importPack(buf: Buffer, want: PackSections & { name?: string | u
   try {
     const wantName = (want.name ?? '').trim() || pack.manifest.project.name
     const project = repo.createProject(freeName(wantName), pack.manifest.project.note ?? undefined)
+    // Whoever brought it in is its admin, in the same transaction that made it.
+    if (want.owner) accounts.grant(want.owner, project.id, 'admin')
     const out: ImportResult = { project, imported: { workflows: 0, assets: 0, tags: 0, runs: 0 }, needValues: [], notes }
 
     const workflowIds = new Map<string, string>()

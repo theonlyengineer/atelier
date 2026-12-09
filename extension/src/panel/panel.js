@@ -13,6 +13,8 @@
  * list that costs more than it gives.
  */
 
+import { candidates, getBackend, probe } from '../backend.js'
+
 const $ = (id) => document.getElementById(id)
 
 const els = {
@@ -50,6 +52,8 @@ let ungranted = []
 let here = null
 /** The port the daemon last reported being on, for when we could not probe. */
 let lastPort = null
+/** The server address set on the options page, or '' for this machine. */
+let backendNow = ''
 
 /* --------------------------------------------------------------- dialog */
 
@@ -362,7 +366,9 @@ function render(state, daemonUp, browsers = []) {
   drawn = signature
   els.offline.hidden = daemonUp && attached
   if (!daemonUp) {
-    els.offlineWhy.textContent = 'No daemon on 127.0.0.1. Start it, and this will reconnect.'
+    els.offlineWhy.textContent = backendNow
+      ? `${whyNot || `No daemon at ${backendNow}.`} Check the address in Server settings. (extension ${chrome.runtime.getManifest?.().version ?? '?'})`
+      : 'No daemon on 127.0.0.1. Start it, and this will reconnect.'
   } else if (!attached) {
     els.offlineWhy.textContent =
       'The daemon is running, but this browser has not attached. Reload Atelier at chrome://extensions.'
@@ -487,9 +493,9 @@ els.retry.onclick = async () => {
 function openDashboard(hash) {
   // Whatever the overview last said, when the popup could not find the port
   // itself. A link that silently does nothing is worse than a wrong port.
-  const port = daemonPort ?? lastPort
-  if (!port) return
-  chrome.tabs.create({ url: `http://127.0.0.1:${port}/${hash ?? ''}` })
+  const origin = daemonPort ?? lastPort
+  if (!origin) return
+  chrome.tabs.create({ url: `${origin}/${hash ?? ''}` })
 }
 
 /* ----------------------------------------------------------- the daemon */
@@ -515,22 +521,22 @@ function openDashboard(hash) {
  * Only a *transport* failure falls back. An error the daemon itself returned is
  * an answer, and asking a second time down a different road would not change it.
  */
-const PORTS = [7717, 7718, 7719, 7720]
+/** An origin, like the worker's: `http://127.0.0.1:7717`, or the configured backend. */
 let daemonPort = null
 /** Set once the direct road is known not to work, for this popup's lifetime. */
 let throughWorker = false
 
+/** The last reason a probe gave, shown when the daemon cannot be found. */
+let whyNot = ''
+
 async function findDaemon() {
-  const candidates = daemonPort ? [daemonPort, ...PORTS] : PORTS
-  for (const port of candidates) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(700),
-      })
-      if (res.ok) return port
-    } catch {
-      /* not this one */
-    }
+  const backend = await getBackend()
+  const all = candidates(backend)
+  const list = daemonPort && all.includes(daemonPort) ? [daemonPort, ...all] : all
+  for (const port of list) {
+    const found = await probe(port)
+    if (found.ok) return port
+    whyNot = found.error
   }
   return null
 }
@@ -538,18 +544,23 @@ async function findDaemon() {
 async function direct(path, body) {
   if (!daemonPort) daemonPort = await findDaemon()
   if (!daemonPort) throw new Error('no daemon')
-  const res = await fetch(`http://127.0.0.1:${daemonPort}${path}`, {
+  const token = (await chrome.storage.local.get('session')).session
+  const res = await fetch(`${daemonPort}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    credentials: 'omit', // never the dashboard's cookie: see background.js
+
+    headers: { 'content-type': 'application/json', ...(token ? { 'x-atelier-session': token } : {}) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(4000),
   })
   const payload = await res.json()
   if (payload.ok === false) {
     // The daemon answered, and the answer was no. Marked so the caller knows
-    // not to go looking for a second opinion.
+    // not to go looking for a second opinion. A 401 is such an answer too: it
+    // means sign in, and asking the worker would only be refused the same way.
     const said = new Error(payload.error || 'daemon error')
     said.fromDaemon = true
+    said.signIn = res.status === 401
     throw said
   }
   return payload.result
@@ -557,7 +568,11 @@ async function direct(path, body) {
 
 async function throughTheWorker(path, body) {
   const res = await worker({ t: 'panel.daemon', path, body }, 6000)
-  if (!res || res.error) throw new Error(res?.error || 'the extension background did not answer')
+  if (!res || res.error) {
+    const said = new Error(res?.error || 'the extension background did not answer')
+    said.signIn = res?.signIn === true
+    throw said
+  }
   return res.result
 }
 
@@ -673,17 +688,81 @@ $('explore-off').onclick = async () => {
   renderExplore()
 }
 
+/**
+ * Once the daemon has accounts, this browser is somebody's. Until it is signed
+ * in the popup shows the form and nothing else: there is no project to describe.
+ * Drawn from the HTML, not rebuilt, so a click and a half-typed password survive
+ * the two-second poll.
+ */
+function showSignIn(on) {
+  document.body.classList.toggle('signedout', on)
+  $('signin-section').hidden = !on
+  if (on) $('offline').hidden = true
+}
+
+// Signed out is a state with one button in it, not a form that is already open:
+// the form is shown by the button, and stays shown while the poll goes round.
+$('signin-show').onclick = () => {
+  $('signin-prompt').hidden = true
+  $('signin-form').hidden = false
+  $('signin-email').focus()
+}
+
+/** Who this browser is signed in as, in the footer, with the way out. Hidden when
+ *  the daemon has no accounts at all, because then there is nothing to sign out of. */
+function showAccount(who) {
+  $('account').hidden = !who
+  $('account-name').textContent = who ? who.name || who.email : ''
+}
+
+$('signout').onclick = async (e) => {
+  e.preventDefault()
+  const res = await worker({ t: 'panel.logout' }, 6000)
+  if (res?.error) return said(res.error, true)
+  // Back to the single button, and nothing of the last person's typing left.
+  $('signin-form').hidden = true
+  $('signin-prompt').hidden = false
+  $('signin-pass').value = ''
+  throughWorker = false
+  await refresh()
+}
+
+$('signin-go').onclick = async () => {
+  $('signin-err').textContent = ''
+  $('signin-go').disabled = true
+  const res = await worker({ t: 'panel.login', email: $('signin-email').value, password: $('signin-pass').value }, 9000)
+  $('signin-go').disabled = false
+  if (res?.ok) {
+    $('signin-pass').value = ''
+    throughWorker = false
+    return refresh()
+  }
+  $('signin-err').textContent = res?.error || 'Could not sign in'
+}
+$('signin-pass').onkeydown = (e) => { if (e.key === 'Enter') $('signin-go').click() }
+
 async function refresh() {
+  backendNow = await getBackend()
   renderExplore()
   try {
+    // Who this is, asked first and of a route that answers without a session, so
+    // being signed out is something the popup knows rather than something it
+    // infers from a refusal.
+    let status = null
+    try { status = await daemon('/api/auth.status') } catch (e) { if (e?.signIn) status = { accounts: true, signedIn: null } }
+    showAccount(status?.signedIn ?? null)
+    if (status?.accounts && !status.signedIn) return showSignIn(true)
     const o = await daemon('/api/overview')
-    lastPort = o.port ?? lastPort
+    lastPort = daemonPort ?? (o.port ? `http://127.0.0.1:${o.port}` : lastPort)
     ungranted = await missingAccess(o.workflows ?? [])
     render({ jobs: o.jobs, workflows: o.workflows }, true, o.browsers)
     // The port is discovered, so the link cannot be a static href — and when
     // the popup could not probe for it, the overview says which one answered.
-    els.dashboardLink.href = `http://127.0.0.1:${daemonPort ?? o.port}/`
-  } catch {
+    els.dashboardLink.href = `${daemonPort ?? lastPort}/`
+    showSignIn(false)
+  } catch (e) {
+    // The daemon is there and wants a person. That is not "not connected".
+    if (e?.signIn) return showSignIn(true)
     daemonPort = null
     render({ jobs: [], workflows: [] }, false, [])
   }
@@ -736,3 +815,5 @@ chrome.runtime.onMessage.addListener((msg) => {
   await refresh()
   startPolling()
 })()
+
+$('settings-link').onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage() }

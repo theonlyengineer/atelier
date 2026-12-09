@@ -28,6 +28,20 @@ sitting in the request the whole time.
 An unrecognised token resolves to nothing and the request is refused. There is
 deliberately no fallback to whichever project the dashboard is showing.
 
+## People
+
+Until an account exists the daemon has no notion of a person; making the first
+one switches the gate on. After that a project has *members*, each an `admin` or
+a `user`, and the project a person is looking at is theirs (`account.active_project`)
+rather than the daemon's. That one decision runs through the rest: the dashboard
+stream and the extension's state frame are built per watcher, each from the
+project that person is in, because one global frame would show one person
+another's work.
+
+The token still means "this project, as a plain user". A person's session means
+"these projects, each with a role". Both go through one function, `authorize()`,
+before any route runs, so a route cannot forget to ask.
+
 ## Storage
 
 - `~/.atelier/atelier.db` — projects and their tokens, workflows, jobs, job
