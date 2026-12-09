@@ -132,6 +132,21 @@ test('an agent with the token gets the same tools the stdio process offers', asy
   }
 })
 
+test('tools say whether they only read, so a client can run those without asking', async () => {
+  const sessionId = await initialize()
+  const res = await fetch(URL, { method: 'POST', headers: { ...HEADERS, 'mcp-session-id': sessionId }, body: rpc(2, 'tools/list') })
+  const tools = (await readResult(res)).result.tools as { name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }[]
+  const by = new Map(tools.map((t) => [t.name, t.annotations]))
+  const readOnly = ['atelier_status', 'explore_browsers', 'explore_console', 'explore_find', 'explore_network', 'explore_read', 'explore_screenshot', 'explore_selectors', 'explore_tabs', 'explore_text', 'explore_wait', 'export_workflows', 'get_draft', 'get_workflow', 'job_status', 'list_assets', 'list_drafts', 'list_jobs', 'list_projects', 'list_tags', 'list_workflows', 'read_asset_chunk', 'workflow_health']
+  const destructive = ['delete_asset', 'delete_draft', 'delete_tag', 'delete_workflow', 'remove_step', 'cancel_job']
+  for (const n of readOnly) assert.equal(by.get(n)?.readOnlyHint, true, `${n} should be marked read-only`)
+  for (const n of destructive) assert.equal(by.get(n)?.destructiveHint, true, `${n} should be marked destructive`)
+  // Anything that acts, stores or runs script is left unmarked: a client treats that as "may change things".
+  for (const n of ['explore_eval', 'explore_click', 'explore_download', 'explore_gif', 'explore_focus', 'explore_resize', 'explore_scroll', 'run_workflow', 'save_asset']) {
+    assert.equal(by.get(n)?.readOnlyHint, undefined, `${n} must not be marked read-only`)
+  }
+})
+
 test('an agent can tag assets, find them by filter and group, and delete a tag', async () => {
   const assets = await import('../src/core/assets.ts')
   const a = assets.store(Buffer.from('one'), { mime: 'text/plain', workflowName: 'w1', description: 'first' })

@@ -465,6 +465,14 @@ account or change who is in a project. `authorize()` refuses a project token on
 all of them, and `projects.create` for the same reason: a project nobody is
 admin of is a project nobody can open.
 
+**A tool that only reads is marked so, in one table.** `mcp/annotations.ts` lists the
+read-only tools (`readOnlyHint`) and the destructive ones (`destructiveHint`); a client
+reads them from `tools/list` to decide whether a call may run without a person
+confirming it. Marking is a promise that the call changes no browser, project or asset,
+so anything that stores a file, runs script, moves the page or changes what the person
+sees stays unmarked, and so does every tool added later until someone decides. A test
+holds both lists.
+
 **The core stays generic, and `npm run check:generic` enforces it.** No named
 sites, no downstream paths, no one project's conventions — in code, comments,
 docs or MCP tool descriptions. This is not tidiness. `run_workflow`'s input

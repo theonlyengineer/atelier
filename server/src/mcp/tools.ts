@@ -11,6 +11,7 @@
  * Built per session rather than once at module scope: an McpServer connects to
  * exactly one transport, so a session gets its own.
  */
+import { annotationsFor } from './annotations.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { NeedsProject, type Session } from './session.ts'
@@ -45,9 +46,13 @@ export function buildServer(session: Session, options: { explore?: boolean } = {
    * The case that matters is NeedsProject: a session that has not been told where
    * it is working must stop and ask, not pick.
    */
+  const withAnnotations = (name: string, config: unknown) => {
+    const annotations = annotationsFor(name)
+    return annotations ? { ...(config as object), annotations } : config
+  }
   const registerTool = server.registerTool.bind(server)
   server.registerTool = ((name: string, config: unknown, handler: (...a: never[]) => unknown) =>
-    registerTool(name as never, config as never, (async (...args: never[]) => {
+    registerTool(name as never, withAnnotations(name, config) as never, (async (...args: never[]) => {
       try {
         return await (handler as (...a: never[]) => Promise<unknown>)(...args)
       } catch (e) {
