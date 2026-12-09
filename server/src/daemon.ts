@@ -48,15 +48,19 @@ export const VERSION = '0.1.0'
  * question Atelier used to have to ask — "which project is this?" — is answered
  * by the file being where it is.
  *
- * The URL is written as loopback because that is what the supplied compose file
- * publishes; point it somewhere else by hand if the daemon is somewhere else.
+ * The URL is the address the dashboard was opened at (the request's Host), so a
+ * file downloaded from a LAN or tailnet address points back at that address and
+ * not at the loopback of whichever machine it lands on. Only a plain host[:port]
+ * is believed; anything else falls back to loopback.
  */
-export function mcpConfig(port: number, token: string): unknown {
+export function mcpConfig(port: number, token: string, host?: string): unknown {
+  const authority =
+    host && /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/.test(host) ? host : `127.0.0.1:${port}`
   return {
     mcpServers: {
       atelier: {
         type: 'http',
-        url: `http://127.0.0.1:${port}/mcp`,
+        url: `http://${authority}/mcp`,
         headers: { Authorization: `Bearer ${token}` },
       },
     },
@@ -367,7 +371,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
         ? (repo.getProject(asked) ?? repo.getProjectBySlug(asked))
         : repo.activeProject()
       if (!project) return json(res, 404, { error: 'no such project' })
-      const body = JSON.stringify(mcpConfig(port, project.token), null, 2) + '\n'
+      const body = JSON.stringify(mcpConfig(port, project.token, req.headers.host), null, 2) + '\n'
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
         'content-length': Buffer.byteLength(body),

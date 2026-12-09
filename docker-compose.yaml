@@ -17,8 +17,10 @@ services:
     # daemon's own loopback check is allowed to stand down inside the container:
     # the port is reachable from this machine and from nowhere else. Widen it to
     # "7717:7717" and you have published a browser-driving API to the network.
+    # Set ATELIER_PUBLISH=0.0.0.0 (in .env) to reach it from other machines on your network. Anyone
+    # who can reach the port can then use the dashboard and download a project's token.
     ports:
-      - '127.0.0.1:7717:7717'
+      - '${ATELIER_PUBLISH:-127.0.0.1}:7717:7717'
     volumes:
       # Workflows, assets, the log and every project's token. Losing this means
       # re-recording everything, so it is a named volume rather than an

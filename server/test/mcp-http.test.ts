@@ -207,6 +207,27 @@ test('the dashboard config carries a working url and the token', async () => {
   assert.equal(config.mcpServers.atelier.headers.Authorization, `Bearer ${token}`)
 })
 
+test('the config url is the address the dashboard was opened at', async () => {
+  const get = async (host: string) => {
+    // fetch will not let a caller set Host, so go through node:http.
+    const { request } = await import('node:http')
+    const body = await new Promise<string>((resolve, reject) => {
+      const r = request({ host: '127.0.0.1', port: PORT, path: '/mcp.json', headers: { host } }, (res) => {
+        let d = ''
+        res.on('data', (c) => (d += c))
+        res.on('end', () => resolve(d))
+      })
+      r.on('error', reject)
+      r.end()
+    })
+    return (JSON.parse(body) as any).mcpServers.atelier.url
+  }
+  assert.equal(await get('192.168.0.100:7717'), 'http://192.168.0.100:7717/mcp')
+  assert.equal(await get('atelier.example.ts.net'), 'http://atelier.example.ts.net/mcp')
+  // Not a host[:port]: never echoed into the file.
+  assert.equal(await get('evil.test/x?y=z'), URL)
+})
+
 test('the config names a project, so one daemon hands out a different file per project', async () => {
   const other = repo.createProject('Second')
   const res = await fetch(`http://127.0.0.1:${PORT}/mcp.json?project=${other.slug}`)
