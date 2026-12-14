@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DB_PATH, ensureDirs } from '../paths.ts'
 
-const SCHEMA_VERSION = 8
+const SCHEMA_VERSION = 9
 
 /**
  * A project's bearer token.

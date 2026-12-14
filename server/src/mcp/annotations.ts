@@ -13,7 +13,7 @@ const READ_ONLY = new Set([
   'explore_read', 'explore_screenshot', 'explore_selectors', 'explore_tabs', 'explore_text',
   'explore_wait', 'export_workflows', 'get_draft', 'get_workflow', 'job_status', 'list_assets',
   'list_drafts', 'list_jobs', 'list_projects', 'list_tags', 'list_workflows', 'read_asset_chunk',
-  'workflow_health',
+  'workflow_health', 'wait_for_answer',
 ])
 
 const DESTRUCTIVE = new Set(['delete_asset', 'delete_draft', 'delete_tag', 'delete_workflow', 'remove_step', 'cancel_job'])

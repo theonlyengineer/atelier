@@ -27,7 +27,7 @@ import type { ApiDeps } from './api.ts'
 export type Caller =
   | { kind: 'open' }
   | { kind: 'account'; account: Account }
-  | { kind: 'agent'; projectId: string }
+  | { kind: 'agent'; projectId: string; accountId: string | null }
 
 export interface Ctx {
   caller: Caller

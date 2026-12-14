@@ -512,6 +512,53 @@ export function buildServer(session: Session, options: { explore?: boolean } = {
     },
   )
 
+  /* ---------------------------------------------------------- asking people */
+
+  server.registerTool(
+    'ask_human',
+    {
+      title: 'Ask the person you are working for',
+      description:
+        'Put a question or a decision to the person whose agent this is, and get their answer back. Use it when you cannot go on without them: a choice only they can make, a permission, something you cannot see. It returns at once with an id; then call wait_for_answer with that id, again and again until it returns an answer. The person is alerted wherever they have Atelier open. Do not put secrets in it. Not for progress updates.',
+      inputSchema: {
+        title: z.string().describe('The question, in a sentence they can answer from a phone.'),
+        detail: z.string().optional().describe('Anything they need to decide: what you tried, what is at stake.'),
+        options: z.array(z.string()).max(8).optional().describe('Short answers to offer as buttons, such as ["Yes", "No"]. They can always write their own.'),
+        expires_in_seconds: z.number().int().min(10).max(604800).optional().describe('How long the question stays open. Default one hour.'),
+      },
+    },
+    async ({ title, detail, options, expires_in_seconds }) => {
+      try {
+        const made = await call<{ id: string }>('/api/asks.create', {
+          title, detail, options, ...(expires_in_seconds ? { ttlSeconds: expires_in_seconds } : {}),
+        })
+        return text(`Asked. id: ${made.id}\nNow call wait_for_answer with this id until it returns an answer.`)
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+    },
+  )
+
+  server.registerTool(
+    'wait_for_answer',
+    {
+      title: 'Wait for the answer to ask_human',
+      description:
+        'Waits up to about 50 seconds for the person to answer. Returns the answer, or says it is still waiting — in which case call it again. If it says the request expired, stop waiting: decide for yourself or go on without it.',
+      inputSchema: { id: z.string().describe('The id ask_human returned.') },
+    },
+    async ({ id }) => {
+      try {
+        const r = await call<{ status: string; answer: string | null }>('/api/asks.wait', { id })
+        if (r.status === 'answered') return text(`Answer: ${r.answer}`)
+        if (r.status === 'expired') return text('This request expired without an answer. Do not wait any longer.')
+        return text('Still waiting. Call wait_for_answer again.')
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+    },
+  )
+
   /* --------------------------------------------------------------- assets */
 
   server.registerTool(

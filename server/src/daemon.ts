@@ -36,6 +36,8 @@ import { openTabCount } from './db/exploreRepo.ts'
 import { PackError, exportProject, importPack, inspectPack, packCounts, MAX_IMPORT_BYTES } from './core/projectpack.ts'
 import { dashboardHtml } from './http/dashboard.ts'
 import * as accounts from './db/accounts.ts'
+import * as asks from './db/asks.ts'
+import { askCards } from './http/asks.ts'
 import {
   AccessError, accountRoutes, activeProjectFor, authorize, projectCards, roleFor, visibleBrowsers,
   type Caller, type Ctx,
@@ -59,9 +61,32 @@ export const VERSION = '0.1.0'
  * not at the loopback of whichever machine it lands on. Only a plain host[:port]
  * is believed; anything else falls back to loopback.
  */
+/** How long a forwarded permission prompt waits for a person before Claude Code asks in the terminal. */
+const HOOK_WAIT_S = Number(process.env.ATELIER_HOOK_WAIT_S) || 100
+
+function authorityOf(port: number, host?: string): string {
+  return host && /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/.test(host) ? host : `127.0.0.1:${port}`
+}
+
+/**
+ * Claude Code's settings for sending its permission prompts here. A hook of type
+ * http posts the prompt to the daemon and waits for the answer, so nothing has to
+ * be installed on the machine running the agent. The timeout is the longest the
+ * prompt waits for a person before Claude Code asks in the terminal as it would
+ * have; it must stay above HOOK_WAIT_S so the daemon answers first.
+ */
+export function hookConfig(port: number, token: string, host?: string): unknown {
+  return {
+    hooks: {
+      PermissionRequest: [
+        { hooks: [{ type: 'http', url: `http://${authorityOf(port, host)}/hook/permission`, headers: { Authorization: `Bearer ${token}` }, timeout: HOOK_WAIT_S + 20 }] },
+      ],
+    },
+  }
+}
+
 export function mcpConfig(port: number, token: string, host?: string): unknown {
-  const authority =
-    host && /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(:\d{1,5})?$/.test(host) ? host : `127.0.0.1:${port}`
+  const authority = authorityOf(port, host)
   return {
     mcpServers: {
       atelier: {
@@ -173,7 +198,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     caller.kind === 'account' ? { id: caller.account.id, email: caller.account.email, name: caller.account.name } : null
 
   const emptyFrame = (caller: Caller) => ({
-    version: VERSION, noProject: true, me: me(caller), role: null, accounts: accounts.accountsExist(),
+    version: VERSION, noProject: true, me: me(caller), role: null, asks: askCards(caller), accounts: accounts.accountsExist(),
     projects: projectCards(caller), activeProject: null, port, home: HOME,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000), browsers: [], extension: { version: bundledVersion() },
     exploring: { tabs: 0 }, jobs: [], recent: [], workflows: [], pendingActivation: [], unhealthy: [], assets: [],
@@ -183,6 +208,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
   const frame = (caller: Caller) => ({
     version: VERSION,
     me: me(caller),
+    asks: askCards(caller),
     accounts: accounts.accountsExist(),
     role: roleFor(caller, repo.activeProject().id),
     // The token is deliberately not on the project rows: this payload is
@@ -395,13 +421,14 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     // project is how one client's work ends up in another's.
     if (url.pathname === '/mcp') {
       const offered = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
-      const project = repo.projectByToken(offered)
-      if (!project) {
+      const found = asks.resolveToken(offered)
+      const project = found?.project
+      if (!found || !project) {
         return json(res, 401, {
           error: 'bad or missing token — take the .mcp.json from the dashboard Connect tab',
         })
       }
-      return mcp.handle(req, res, project)
+      return mcp.handle(req, res, project, found.accountId)
     }
 
     /* ------------------------------------------------------------ who is this
@@ -420,8 +447,8 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     if (accountsOn) {
       const account = accounts.accountForSession(sessionSecret)
       const bearer = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
-      const byToken = !account && bearer ? repo.projectByToken(bearer) : null
-      caller = account ? { kind: 'account', account } : byToken ? { kind: 'agent', projectId: byToken.id } : null
+      const byToken = !account && bearer ? asks.resolveToken(bearer) : null
+      caller = account ? { kind: 'account', account } : byToken ? { kind: 'agent', projectId: byToken.project.id, accountId: byToken.accountId } : null
     }
     const isPublic =
       url.pathname === '/' || url.pathname === '/extension.zip' || accessFor(url.pathname) === 'public'
@@ -439,7 +466,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       return json(res, 403, { ok: false, error: 'this must come from the dashboard' })
     }
     // A project token is for /api and /mcp. Nothing else a person's browser reaches.
-    if (caller?.kind === 'agent' && !url.pathname.startsWith('/api/')) {
+    if (caller?.kind === 'agent' && !url.pathname.startsWith('/api/') && url.pathname !== '/hook/permission') {
       return json(res, 403, { ok: false, error: 'a project token only opens the API and /mcp' })
     }
     const caught = (e: unknown) => json(res, e instanceof AccessError ? e.status : 400, { ok: false, error: (e as Error).message })
@@ -448,7 +475,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     // so it is the one response that must not be readable cross-origin: the
     // wildcard set above would otherwise let any page the human visits read the
     // credential and drive their browser through it.
-    if (url.pathname === '/mcp.json' && req.method === 'GET') {
+    if ((url.pathname === '/mcp.json' || url.pathname === '/claude-hook.json') && req.method === 'GET') {
       res.removeHeader('access-control-allow-origin')
       // Which project's config. The dashboard always names one; without a name
       // the answer is the project it is showing, which is the only guess that
@@ -461,14 +488,57 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       // The token is the project's credential: it goes to its members, and to no
       // one who merely knows its name.
       if (roleFor(caller as Caller, project.id) === null) return json(res, 403, { error: 'you are not in that project' })
-      const body = JSON.stringify(mcpConfig(port, project.token, req.headers.host), null, 2) + '\n'
+      // A person's own connector once accounts exist, so what their agents ask comes
+      // back to them; the shared project token before that.
+      const token = caller?.kind === 'account' ? asks.connectorToken(caller.account.id, project.id) : project.token
+      const hook = url.pathname === '/claude-hook.json'
+      const body = JSON.stringify((hook ? hookConfig : mcpConfig)(port, token, req.headers.host), null, 2) + '\n'
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
         'content-length': Buffer.byteLength(body),
-        'content-disposition': 'attachment; filename=".mcp.json"',
+        'content-disposition': `attachment; filename="${hook ? 'claude-hook.json' : '.mcp.json'}"`,
         'cache-control': 'no-store',
       })
       return res.end(body)
+    }
+
+    // Claude Code's permission prompt, forwarded by a hook. The agent's token says
+    // whose it is; the answer comes from that person in the app. Three outcomes, and
+    // the third matters as much as the others: allow, deny, or — when nobody answers
+    // in time — an empty answer, which is "no decision" and leaves Claude Code to
+    // ask in the terminal as if the hook were not there. The request is marked
+    // expired so the app never offers a button that no longer does anything.
+    if (url.pathname === '/hook/permission' && req.method === 'POST') {
+      res.removeHeader('access-control-allow-origin')
+      if (caller?.kind !== 'agent' && caller?.kind !== 'open') return json(res, 403, { error: 'a connector token is needed' })
+      let event: any
+      try {
+        event = await readJson(req, 256 * 1024)
+      } catch (e) {
+        return json(res, 400, { error: (e as Error).message })
+      }
+      const projectId = caller.kind === 'agent' ? caller.projectId : repo.activeProject().id
+      const owner = caller.kind === 'agent' ? caller.accountId : null
+      const input = event?.tool_input ?? {}
+      const detail = typeof input.command === 'string' ? input.command : JSON.stringify(input)
+      const ask = asks.createAsk({
+        projectId, accountId: owner, kind: 'permission', title: `Allow ${String(event?.tool_name ?? 'a tool')}?`,
+        detail: `${detail.slice(0, 1500)}${event?.cwd ? `\n\nin ${String(event.cwd)}` : ''}`, options: ['Allow', 'Deny'], ttlSeconds: HOOK_WAIT_S + 5,
+      })
+      pushState()
+      const done = await asks.waitForAnswer(ask.id, HOOK_WAIT_S * 1000)
+      if (!done || done.status !== 'answered') {
+        asks.expireAsk(ask.id)
+        pushState()
+        return json(res, 200, {})
+      }
+      const allowed = /^(allow|yes|ok|approve)/i.test((done.answer ?? '').trim())
+      return json(res, 200, {
+        hookSpecificOutput: {
+          hookEventName: 'PermissionRequest',
+          decision: allowed ? { behavior: 'allow' } : { behavior: 'deny', message: `Denied from the Atelier app${done.answer && !/^deny/i.test(done.answer) ? `: ${done.answer}` : '.'}` },
+        },
+      })
     }
 
     // The extension itself, so setting it up does not need a checkout — which a

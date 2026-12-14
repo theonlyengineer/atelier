@@ -165,6 +165,9 @@ test('a user is refused every admin route, by the server and not just the page',
 
 test('every route about a project, its members or an account says which kind it is', () => {
   const named = new Set<string>([...Object.keys(routes), ...Object.keys(accountRoutes)])
+  // The agent's half of an ask is deliberately a member route; the person's half must not be.
+  for (const p of ['/api/asks.create', '/api/asks.wait', '/api/asks.get']) assert.equal(accessFor(p), 'member')
+  for (const p of ['/api/asks.list', '/api/asks.answer']) assert.equal(accessFor(p), 'account', `${p} must be refused to a project token`)
   const sensitive = [...named].filter((p) => /\/api\/(projects|members|invites|auth)\./.test(p))
   for (const p of sensitive) {
     const known = ADMIN_ROUTES.has(p) || ACCOUNT_ROUTES.has(p) || PUBLIC_ROUTES.has(p)

@@ -172,12 +172,15 @@ export function projectByToken(token: string): Project | null {
   return r ? rowToProject(r) : null
 }
 
-/** Issue a new token, invalidating every config file carrying the old one. The
- *  only way to revoke, which is why it is a deliberate button and not a sweep. */
+/** Issue a new token, invalidating every config file carrying the old one — the
+ *  shared token and every person's own connector for the project, which is what
+ *  "cut every agent off" has to mean. The only way to revoke, which is why it is a
+ *  deliberate button and not a sweep. */
 export function rotateProjectToken(id: string): Project {
   const project = getProject(id)
   if (!project) throw new Error(`no project ${id}`)
   open().prepare(`UPDATE project SET token = ? WHERE id = ?`).run(newToken(), id)
+  open().prepare(`DELETE FROM connector WHERE project_id = ?`).run(id)
   return getProject(id)!
 }
 

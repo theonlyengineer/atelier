@@ -18,10 +18,10 @@ import { accountRoutes, authorize, type Caller, type Ctx } from '../http/account
 import { accessFor } from '../core/auth.ts'
 import type { RawCall } from './session.ts'
 
-export function directCall(deps: () => ApiDeps, projectId: string): RawCall {
+export function directCall(deps: () => ApiDeps, projectId: string, accountId: string | null = null): RawCall {
   return async (path, body) => {
     const on = accountsExist()
-    const caller: Caller = on ? { kind: 'agent', projectId } : { kind: 'open' }
+    const caller: Caller = on ? { kind: 'agent', projectId, accountId } : { kind: 'open' }
     const { scope } = authorize(path, body, caller)
     // Only the person-facing handlers differ with accounts; the work routes are one table.
     const accountRoute = on || accessFor(path) === 'public' ? accountRoutes[path] : undefined

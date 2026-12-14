@@ -225,3 +225,34 @@ CREATE TABLE IF NOT EXISTS invite (
   expires_at TEXT NOT NULL,
   used_at    TEXT
 );
+
+-- A connector token is a person's own: the credential an agent runs under, so a
+-- question it asks can be put to the person whose agent it is. One per person per
+-- project, kept as plain text for the same reason project.token is (the file
+-- downloaded from the dashboard has to carry it, and downloading again must not
+-- mint another). A project's shared token keeps working and belongs to nobody.
+CREATE TABLE IF NOT EXISTS connector (
+  account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  token      TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, project_id)
+);
+
+-- Something an agent needs a person for, and what the person said back. account_id
+-- is whose agent asked: null for the project's shared token, which goes to its admins.
+CREATE TABLE IF NOT EXISTS ask (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  account_id  TEXT REFERENCES account(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL CHECK (kind IN ('question', 'permission')),
+  title       TEXT NOT NULL,
+  detail      TEXT NOT NULL DEFAULT '',
+  options     TEXT NOT NULL DEFAULT '[]',
+  status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'expired')),
+  answer      TEXT,
+  answered_by TEXT REFERENCES account(id) ON DELETE SET NULL,
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT NOT NULL,
+  answered_at TEXT
+);

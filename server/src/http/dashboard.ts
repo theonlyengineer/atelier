@@ -809,6 +809,12 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     border:1px solid var(--line);box-shadow:0 24px 70px rgb(0 0 0/45%);
     display:flex;flex-direction:column;gap:12px}
   .who{font-size:12.5px;color:var(--dim);white-space:nowrap}
+  .ask-detail{margin:10px 0 0;padding:10px 12px;background:var(--sunk);border:1px solid var(--line);border-radius:8px;
+    font-size:12.5px;white-space:pre-wrap;word-break:break-word;max-height:160px;overflow:auto}
+  .ask-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+  .ask-input{flex:1 1 180px;min-width:0;padding:8px 10px;border-radius:8px;border:1px solid var(--line);
+    background:var(--panel);color:inherit;font:inherit}
+  .ask-err{color:var(--bad,#e5484d);font-size:12.5px;margin:8px 0 0}
   /* Sign-in and sign-up are pages, not a layer over the app: while one is up the
      app is not drawn at all, so nothing about a project shows to a person who is
      not in it, and there is nothing behind it to reach. */
@@ -1056,6 +1062,11 @@ export const dashboardHtml = (version: string) => `<!doctype html>
             <span id="mcp-said"></span>
           </div>
           <p class="connect-warn">The token is a password. Keep it out of git.</p>
+          <p>This file carries <b>your own</b> token, so anything your agent asks you lands in this dashboard, addressed to you.</p>
+          <p>To approve Claude Code's permission prompts from here too, merge this into <code>.claude/settings.json</code> (or <code>~/.claude/settings.json</code>). A prompt nobody answers within about 100 seconds falls back to the terminal as normal.</p>
+          <div class="connect-actions">
+            <a class="btn" id="hook-download" href="/claude-hook.json" download="claude-hook.json">Download the hook settings</a>
+          </div>
         </section>
 
         <section class="card connect" id="cpanel-browser" role="tabpanel" aria-labelledby="ctab-browser" hidden>
@@ -2062,6 +2073,53 @@ function stepEditor(w, step) {
     '<button class="btn" data-cancel-step="1">Cancel</button></div></div>'
 }
 
+/* ------------------------------------------------------------- asks --- */
+
+/* What is typed into an answer box, kept here so the redraw the live stream causes
+   writes it back rather than emptying the box. */
+const askDrafts = {}
+const askErrors = {}
+
+function askCard(a) {
+  const options = (a.options || []).map(o =>
+    '<button class="btn primary" data-ask="' + esc(a.id) + '" data-answer="' + esc(o) + '">' + esc(o) + '</button>').join('')
+  return '<div class="wf" style="margin-bottom:14px;border-color:var(--accent)"><div class="wf-top">' +
+    '<span class="wf-name" style="cursor:default">' + esc(a.title) + '</span>' +
+    '<span class="tag warn">' + (a.kind === 'permission' ? 'permission' : 'asks you') + '</span></div>' +
+    '<p class="wf-desc">' + esc(a.project) + ' &middot; ' + esc(ago(a.createdAt)) + '</p>' +
+    (a.detail ? '<pre class="ask-detail">' + esc(a.detail) + '</pre>' : '') +
+    '<div class="ask-actions">' + options +
+    '<input class="ask-input" data-ask-input="' + esc(a.id) + '" placeholder="Or write an answer" value="' + esc(askDrafts[a.id] || '') + '">' +
+    '<button class="btn" data-ask="' + esc(a.id) + '" data-send="1">Send</button></div>' +
+    (askErrors[a.id] ? '<p class="ask-err">' + esc(askErrors[a.id]) + '</p>' : '') + '</div>'
+}
+
+$('attention').addEventListener('input', (e) => {
+  const id = e.target.getAttribute && e.target.getAttribute('data-ask-input')
+  if (id) askDrafts[id] = e.target.value
+})
+$('attention').addEventListener('keydown', (e) => {
+  const id = e.target.getAttribute && e.target.getAttribute('data-ask-input')
+  if (id && e.key === 'Enter') answerAsk(id, e.target.value)
+})
+$('attention').addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-ask]')
+  if (!b) return
+  const id = b.getAttribute('data-ask')
+  answerAsk(id, b.hasAttribute('data-send') ? (askDrafts[id] || '') : b.getAttribute('data-answer'))
+})
+
+async function answerAsk(id, answer) {
+  if (!String(answer || '').trim()) return
+  try {
+    await post('/api/asks.answer', { id, answer })
+    delete askDrafts[id]; delete askErrors[id]
+  } catch (err) {
+    askErrors[id] = err.message
+    if (latest) render(latest)
+  }
+}
+
 /* ------------------------------------------------------------ render --- */
 
 function render(d) {
@@ -2094,7 +2152,11 @@ function render(d) {
       '<p class="wf-desc">Workflows cannot run until the extension is loaded in a browser. ' +
       '<button class="btn more" data-goto="connect" data-ctab="browser">Set it up</button></p></div>')
   }
-  $('attention').innerHTML = cards.join('')
+  // What an agent is waiting on a person for comes first, and is never behind a tab.
+  const asked = (d.asks || []).filter(a => a.status === 'open')
+  for (const a of asked.slice().reverse()) cards.unshift(askCard(a))
+  document.title = (asked.length ? '(' + asked.length + ') ' : '') + 'Atelier'
+  paint($('attention'), cards.join(''))
   renderExtension(d)
 
   setBadge('workflows', decaying + toActivate, '')
@@ -2704,6 +2766,7 @@ async function loadMcpConfig() {
   }
   $('mcp-json').textContent = mcpText
   $('mcp-download').href = '/mcp.json' + (here ? '?project=' + encodeURIComponent(here.id) : '')
+  $('hook-download').href = '/claude-hook.json' + (here ? '?project=' + encodeURIComponent(here.id) : '')
 }
 
 $('mcp-copy').onclick = async () => {

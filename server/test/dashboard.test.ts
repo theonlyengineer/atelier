@@ -922,7 +922,9 @@ test('the Connect tab hands out the token of the project on screen', skip, async
     timeout: 8000,
   })
   const shown = JSON.parse(await page.evaluate(`document.getElementById('mcp-json').textContent`))
-  assert.equal(shown.mcpServers.atelier.headers.Authorization, `Bearer ${here.token}`)
+  // The person's own connector, so what their agents ask comes back to them.
+  const mine = (await import('../src/db/asks.ts')).connectorToken(accounts.accountForLogin(ADMIN.email)!.id, here.id)
+  assert.equal(shown.mcpServers.atelier.headers.Authorization, `Bearer ${mine}`)
   assert.match(
     await page.evaluate(`document.getElementById('mcp-download').getAttribute('href')`),
     new RegExp(`project=${here.id}`),
@@ -2310,4 +2312,38 @@ test('signing out returns to the sign-in screen', skip, async () => {
   await page.click('#signout')
   await page.waitForFunction(`document.body.classList.contains('authing') && /Sign in/.test(document.getElementById('gate-card').textContent)`, { timeout: 8000 })
   await page.close()
+})
+
+test('a question from an agent is on the dashboard for its owner, answered with one tap, and gone', skip, async () => {
+  const asks = await import('../src/db/asks.ts')
+  const me = accounts.accountForLogin(ADMIN.email)!
+  const project = adminActive()
+  const page = await openAsSession(SESSION)
+  await page.waitForSelector('.kpi', { timeout: 8000 })
+  const made = asks.createAsk({ projectId: project.id, accountId: me.id, kind: 'question', title: 'Ship it?', detail: 'Tests are green.', options: ['Yes', 'No'] })
+  // It appears on its own, ahead of everything else, and the tab says so.
+  await page.waitForSelector('#attention [data-ask-input]', { timeout: 8000 }).catch(() => {})
+  // The stream pushes on a change the daemon makes; nothing pushed for a write made behind its back.
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('#attention [data-ask-input]', { timeout: 8000 })
+  assert.match(await page.evaluate(`document.getElementById('attention').textContent`), /Ship it\?[\s\S]*Tests are green/)
+  assert.match(await page.title(), /^\(1\)/)
+
+  // Half an answer survives the page being redrawn underneath it.
+  await page.type('[data-ask-input]', 'mayb')
+  await page.evaluate(`render(latest)`)
+  assert.equal(await page.$eval('[data-ask-input]', (el: any) => el.value), 'mayb')
+
+  await page.click('[data-answer="Yes"]')
+  await page.waitForFunction(`!document.querySelector('#attention [data-ask-input]')`, { timeout: 8000 })
+  assert.equal(asks.getAsk(made.id)!.answer, 'Yes')
+  assert.doesNotMatch(await page.title(), /^\(/)
+
+  // Somebody else sees none of it.
+  const other = makeUser(project.id, 'someone-else@example.com')
+  const second = asks.createAsk({ projectId: project.id, accountId: me.id, kind: 'question', title: 'Private to the owner', options: [] })
+  const theirs = await openAsSession(other.secret)
+  await theirs.waitForSelector('.kpi', { timeout: 8000 })
+  assert.doesNotMatch(await theirs.evaluate(`document.getElementById('attention').textContent`), /Private to the owner/)
+  asks.expireAsk(second.id)
 })

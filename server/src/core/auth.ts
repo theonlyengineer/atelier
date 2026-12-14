@@ -110,6 +110,10 @@ export const ACCOUNT_ROUTES: ReadonlySet<string> = new Set([
   '/api/projects.create',
   '/api/projects.activate',
   '/api/overview',
+  // The person's half of an ask. A project token is refused on both, so an agent
+  // cannot answer its own question or approve its own permission prompt.
+  '/api/asks.list',
+  '/api/asks.answer',
 ])
 
 /** Reachable with no session at all. Everything else, once an account exists,

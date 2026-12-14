@@ -423,6 +423,26 @@ shown once, built into a link from the address the dashboard was opened at, and
 spent in the same transaction that adds the member. It expires in seven days
 and can be revoked. Nothing mails anything.
 
+**An agent can ask a person, and only a person can answer.** `ask_human` and
+`wait_for_answer` (`http/asks.ts`, `db/asks.ts`) put a question to whoever the
+connector belongs to: once accounts exist `.mcp.json` carries the downloader's own
+token (`connector` table, one per person per project, same token each download), so
+an agent's token says whose it is. A personal token is checked against membership on
+every request, so leaving a project ends it in that moment, and rotating the project
+token deletes every personal one too. The shared project token still works and
+belongs to nobody; its questions go to the project's admins. The answer route and the
+inbox route are account routes, which `authorize()` refuses to any project token: if
+they were member routes an agent could approve its own permission prompt. `wait_for_answer`
+holds at most 50 seconds and the agent calls again, because an MCP call cannot be
+held for an hour. Claude Code's permission prompts arrive through a `PermissionRequest`
+hook of type http (`/claude-hook.json` is its settings, `/hook/permission` the
+endpoint): allow, deny, or — when nobody answers in time — `{}`, which is no decision
+and leaves Claude Code asking in the terminal; the ask is expired at that moment so
+the app never offers a button that does nothing. There is deliberately no rate limit
+on asking. The dashboard shows open asks in the always-visible attention region and
+as a count in the tab title; OS notifications need a secure context (HTTPS) and are
+not built yet.
+
 **There are two MCP entry points and one tool surface.** `tools.ts` is built per
 session by `buildServer(session)`; `bin.ts` connects it to stdio and `http.ts`
 connects one to each Streamable HTTP session. Add a tool in `tools.ts` and both
@@ -458,7 +478,7 @@ reachable over HTTP, an agent cannot use it consistently and will improvise.
 When you add a route to `http/api.ts`, add the matching tool in `mcp/tools.ts`
 in the same change. The deliberate exceptions are `projects.rotateToken` — an
 agent revoking its own credential mid-session would cut itself off, and the
-decision is the human's — and every `auth.`, `members.` and `invites.` route
+decision is the human's — and every `auth.`, `members.` and `invites.` route, and the person's half of an ask (`asks.list`, `asks.answer`),
 and the other admin routes (`rename`, `setNote`, `delete`): a token is a string
 in a config file, and a string must not be able to grant a role, make an
 account or change who is in a project. `authorize()` refuses a project token on

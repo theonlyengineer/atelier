@@ -17,6 +17,7 @@ import { BundleError, exportBundle, missingValues, parseBundle, toWorkflow } fro
 import { runExplore, ExploreError } from '../core/explore.ts'
 import type { Workflow, WorkflowStatus } from '../types.ts'
 import { visibleBrowsers, type Caller } from './accounts.ts'
+import { askRoutes } from './asks.ts'
 
 export interface ApiDeps {
   hub: Hub
@@ -39,7 +40,7 @@ type Handler = (body: any, deps: ApiDeps, caller?: Caller) => unknown
  * dashboard sat on stale data until the 25-second heartbeat came round.
  * Read-only is the exception you have to opt into.
  */
-const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health', 'export', 'me', 'inviteInfo'])
+const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health', 'export', 'me', 'inviteInfo', 'wait'])
 
 export function mutates(path: string): boolean {
   const verb = path.split('.').pop() ?? ''
@@ -51,6 +52,8 @@ const missing = (name: string) => {
 }
 
 export const routes: Record<string, Handler> = {
+  ...askRoutes,
+
   /* ------------------------------------------------------------ projects */
 
   '/api/projects.list': () => ({

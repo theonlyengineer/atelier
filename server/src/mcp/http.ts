@@ -25,7 +25,7 @@ type SdkTransport = Parameters<ReturnType<typeof buildServer>['connect']>[0]
 
 export interface McpEndpoint {
   /** `project` is where the presented token says this agent is working. */
-  handle(req: IncomingMessage, res: ServerResponse, project: BoundProject): Promise<void>
+  handle(req: IncomingMessage, res: ServerResponse, project: BoundProject, accountId?: string | null): Promise<void>
   openSessions(): number
   closeAll(): Promise<void>
 }
@@ -36,7 +36,7 @@ export function createMcpEndpoint(
 ): McpEndpoint {
   const transports = new Map<string, StreamableHTTPServerTransport>()
 
-  async function open(project: BoundProject): Promise<StreamableHTTPServerTransport> {
+  async function open(project: BoundProject, accountId: string | null): Promise<StreamableHTTPServerTransport> {
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => {
@@ -61,20 +61,20 @@ export function createMcpEndpoint(
     // the shape: the SDK declares `onclose?: () => void`, and under that flag an
     // absent property and one that may be undefined are different types. The
     // transport is the SDK's own and satisfies its own interface at runtime.
-    const session = createSession(directCall(deps, project.id))
+    const session = createSession(directCall(deps, project.id, accountId))
     session.bindProject(project)
     await buildServer(session, { explore: true }).connect(transport as SdkTransport)
     return transport
   }
 
   return {
-    async handle(req, res, project) {
+    async handle(req, res, project, accountId = null) {
       const id = req.headers[SESSION_HEADER]
       const existing = typeof id === 'string' ? transports.get(id) : undefined
       // No session id means this should be an initialize call. The transport
       // itself rejects anything else with a 400, so there is no second copy of
       // that rule here to fall out of step with the spec.
-      const transport = existing ?? (await open(project))
+      const transport = existing ?? (await open(project, accountId))
       await transport.handleRequest(req, res)
     },
     openSessions: () => transports.size,
