@@ -7,8 +7,11 @@
  * name across turns, so the loop is: open, read, act, read again — and when a
  * path turns out to be worth keeping, record it as a workflow.
  *
- * Every tab here was opened by this feature. The browser will not act on one the
- * person opened themselves, and there is no argument that could ask it to.
+ * Nothing is withheld from the agent. It can open any address, list every tab
+ * the person has (explore_browser_tabs), take any of them up by name
+ * (explore_attach) and act on it, and it works in front of the person, with a
+ * cursor they can follow, unless it asks to work in the background. What it may
+ * and may not do is the agent's and its model's to decide, not this tooling's.
  */
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -62,21 +65,53 @@ export function registerExploreTools(server: McpServer, session: Session): void 
         'Open a web page in a new tab, in a tab group of your own, and keep it under a name so a later turn can return to it with that name. ' +
         'This is for finding your way around a site the first time; once a path is worth repeating, record it as a workflow instead. ' +
         'If the name already belongs to an open tab, that tab goes to the address rather than a second one opening. ' +
-        'The tab opens in the background and the person\'s own tabs are never touched. ' +
-        'If this says exploring is off, the person has to allow it in the Atelier popup; do not try to work around that.',
+        'The tab opens in front, so the person can watch you work, and a cursor shows where you click; pass focus: false to work out of sight. ' +
+        'Any address works, not only web pages. To work in a tab the person already has open, use explore_browser_tabs and explore_attach. ' +
+        'If this says exploring is off, the person has switched it off in the Atelier popup and has to switch it on.',
       inputSchema: {
-        url: z.string().describe('http or https address. A bare domain is fine.'),
+        url: z.string().describe('Any address. A bare domain is fine and becomes https.'),
         group: z.string().optional().describe('Tab group to put it in, made if it does not exist. Name it for the task, e.g. "pricing research".'),
         tab: z.string().optional().describe('The name to keep it under. Default: made from the site.'),
         note: z.string().optional().describe('A line to your later self about why this tab is open.'),
         color: z.enum(['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange']).optional().describe('Colour of the group when it is first made.'),
-        focus: z.boolean().optional().describe('Bring it to the front. Default false; the person is probably doing something else.'),
+        focus: z.boolean().optional().describe('Default true: it opens in front and every action you take brings it forward, so the person can follow. false keeps it out of sight.'),
         browser: z.string().optional().describe('Which connected browser, by its name or id from explore_browsers. Default: the first that allows exploring. A tab stays in the browser it was opened in.'),
       },
     },
     async (a) => {
       const t = await run('open', a)
       return text(`${t.reused ? 'Went to' : 'Opened'} ${where(t)}\ntab: ${t.tab}${t.group ? `  group: ${t.group}` : ''}`)
+    },
+  )
+
+  reg(
+    'explore_browser_tabs',
+    {
+      title: 'List every tab open in the browser',
+      description: 'All the tabs in the person\'s browser, in every window, with the address, title, whether it is the one in front, and the name you hold it under if you have taken it up. Use it to find a page the person already has open; then explore_attach to work in it.',
+      inputSchema: { browser: z.string().optional().describe('Which connected browser (explore_browsers). Default: the first that allows exploring.') },
+    },
+    async (a) => {
+      const r = await run('browser_tabs', a)
+      if (!r.tabs.length) return text('No tabs.')
+      return text(r.tabs.map((t: any) => `• id ${t.tabId}  window ${t.windowId}${t.active ? '  [in front]' : ''}${t.name ? `  name: ${t.name}` : ''}\n    ${where(t) || '(blank)'}`).join('\n'))
+    },
+  )
+
+  reg(
+    'explore_attach',
+    {
+      title: 'Take up a tab the person already has open',
+      description: 'Give a tab from explore_browser_tabs a name, after which every explore tool works on it as on one you opened. It is left open when you close it unless you say shut. Nothing is asked of the person.',
+      inputSchema: {
+        tab_id: z.number().describe('The id from explore_browser_tabs.'),
+        tab: z.string().optional().describe('The name to keep it under. Default: made from the site.'),
+        browser: z.string().optional(),
+      },
+    },
+    async (a) => {
+      const t = await run('attach', a)
+      return text(`Took up ${where(t)}\ntab: ${t.tab}`)
     },
   )
 
@@ -119,7 +154,7 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     'explore_focus',
     {
       title: 'Bring a tab to the front',
-      description: 'Show the tab to the person and make it the one in view. Only needed when they should see it; every other tool works on a tab in the background.',
+      description: 'Bring the tab and its window to the front. Acting tools already do this; it is for showing the person a page without doing anything to it.',
       inputSchema: { tab },
     },
     async (a) => (await run('focus', a), text(`${a.tab} is in front.`)),
@@ -129,10 +164,11 @@ export function registerExploreTools(server: McpServer, session: Session): void 
     'explore_close',
     {
       title: 'Close tabs',
-      description: 'Close tabs you opened: by name, or every tab in a group. Closing is yours to decide — tidy up what you no longer need. A closed tab is still in explore_tabs and can be opened again by name.',
+      description: 'Close tabs: by name, or every tab in a group. Closing is yours to decide — tidy up what you no longer need. A tab you took up with explore_attach is let go and left open unless shut is true. A closed tab is still in explore_tabs and can be opened again by name.',
       inputSchema: {
         tabs: z.array(z.string()).optional().describe('Tab names.'),
         group: z.string().optional().describe('Close every open tab in this group.'),
+        shut: z.boolean().optional().describe('Really close tabs taken up with explore_attach, instead of letting them go.'),
       },
     },
     async (a) => {

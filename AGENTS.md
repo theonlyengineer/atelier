@@ -575,32 +575,59 @@ so `/project.zip` sends no CORS header and `/project-import` needs `x-atelier-ui
 the CORS allow-list does not offer to a page. Files served from `/asset/` are `nosniff`,
 and anything that can carry script is sandboxed, because an imported file is not trusted.
 
-**Exploring is off until the person allows it, touches only tabs it opened or was handed,
-and is reachable only through a project's token.** An agent opens pages in tab groups of its own
-(`core/explore.ts`, `extension/src/explore.js`) and keeps them under names in
-`explore_tab`, so a later turn finds the same tab by name. Chrome does not allow
-`debugger` as an optional permission ("cannot be listed as optional"; it is dropped, so
-the API is simply missing), so it and `tabGroups` are declared outright, which adds an
-install-time warning, and the consent is a setting the extension keeps (`exploreOn`),
-written by the popup's Allow button. Nothing acts on a page while it is off.
-`explore.default.chrome.test.ts` loads the manifest as shipped; a test that edits the
-manifest to get around a permission prompt is how this went unseen once. The extension
-refuses any tab id it did not record as owned, whatever the daemon says. A tab is owned
-three ways, recorded in `exploreOwned` with its kind: opened by exploring; a popup that
-an owned page opened (`webNavigation.onCreatedNavigationTarget`, not `tabs.onCreated`,
-whose opener is the tab in front rather than the page that opened it); or **handed over**
-by the person, one tab at a time, with a click in the popup (2026-12-07; this replaces
-"only tabs it opened" and is why `webNavigation` was added). A daemon request can never
-adopt a tab. A handed-over tab is released, never closed, by `explore_close`, Turn off and
-Close its tabs.
-The route is in `agentRoutes`, not `routes`: the HTTP API answers any web page on the
-machine (a `text/plain` POST is not preflighted), and exploring drives tabs that hold the
-person's sessions. Screenshots and scrolls avoid input events a background tab never
+**Exploring is unrestricted for the agent, and the agent's own judgment is the guardrail (Nizar's
+decision, 2026-12-18; it replaces "off until the person allows it" and "only tabs it opened or was
+handed").** Nothing in the tooling decides what an agent may do in the browser: it can open any
+address, list every tab in the browser (`explore_browser_tabs`), take any of them up by name
+(`explore_attach`), and act on it. Do not add an allow-list, a per-site prompt, a redaction of what
+the agent reads, a size cap that is not a technical limit, or a refusal "to be safe"; those decisions
+belong to the agent and its model. What stays is not a limit on the agent:
+the person's own switch (exploring is on by default; *Turn off* in the popup turns it off, and
+nothing acts while it is off); the browser's "debugging this browser" bar, which an extension cannot
+remove; the pages Chrome itself refuses to debug (its own pages, the extensions store), which are
+reported in Chrome's words; and the protections against *other* parties, below.
+
+**The agent works in front of the person.** `tab.open` opens active, an acting tool (click, hover,
+type, key, fill, scroll, drag, upload) brings its tab and window forward, and a cursor
+(`CURSOR_FN` in `extension/src/explore.js`) travels to the target, ripples on a click and rings the page
+while it is busy. `focus: false` on open keeps a tab out of sight. The cursor is drawn in the page in
+the top layer with `pointer-events: none` and is hidden for the instant of a screenshot or a GIF
+frame, so the agent never sees its own pointer. It is the one thing Atelier draws outside
+`#atelier-root`: an exploring tab has no content script, so it is injected over the debugger as its
+own host element, built with the DOM and styled through the CSSOM only (no `innerHTML`, no style
+element), because a site with Trusted Types or a strict `style-src` refuses both and the pointer
+would silently never appear. Acting brings the *tab* forward, never the *window*: only opening a page
+and `explore_focus` take window focus, since moving the person's keyboard focus on every click would
+put their typing into whatever the agent just raised. Which tabs are out of sight is kept in
+`chrome.storage.session`, not a module variable.
+
+**An agent that belongs to a person drives that person's browser unless it names another.** Exploring
+is on by default, so "the first browser that allows it" would be whichever teammate's connected first.
+`runExplore` takes the token owner (`caller.accountId`) and `clientFor` defaults to that person's own
+browsers; `browser:` names any other in the project. A shared project token belongs to nobody and
+keeps the old first-browser behaviour. Explore tools exist only on the HTTP MCP entry: the stdio
+process reaches the daemon over `/api`, which a web page can also reach, so it does not carry them.
+
+**What does not change, because it protects against other parties and not the agent:** the explore
+route stays in `agentRoutes`, not `routes` (the HTTP API answers any web page on the machine, and a
+page that could call it would drive a browser that holds the person's sessions); only a project's
+token reaches it; `Hub.scoped` keeps one project's agent off another person's browser; `/mcp.json`,
+`/project.zip` and the other secret downloads send no CORS header. An agent is trusted with the
+browser; a web page is not trusted with the agent.
+
+A tab is the agent's in three ways, recorded in `exploreOwned` with its kind: opened by exploring;
+a popup an owned page opened (`webNavigation.onCreatedNavigationTarget`, not `tabs.onCreated`, whose
+opener is the tab in front rather than the page that opened it); or **taken up** (`tab.attach`, by the
+agent, or by the person's click in the popup). Ownership no longer gates anything; it decides only
+what closing means. A tab the agent opened is closed by `explore_close`; one it took up is released
+and left open unless `shut` is given. Screenshots and scrolls avoid input events a background tab never
 acknowledges, and pointer events are sent with a bounded wait (a hidden tab acknowledges a
 `mouseMoved` only when the next event arrives, so an awaited drag deadlocked; a hover is
 two moves). `Emulation` resize is per tab and does not touch the person's window; after a
 reset a hidden tab keeps an override at its original size, because clearing it there
-re-applies the old emulated size.
+re-applies the old emulated size. `debugger` and `tabGroups` are declared outright because Chrome
+does not allow `debugger` as an optional permission; `explore.default.chrome.test.ts` loads the
+manifest as shipped, so a test that edits the manifest around a permission prompt cannot hide one.
 
 Frames: `Target.setAutoAttach` (flat) attaches cross-site iframes as sessions, same-site
 frames are asked for by frame id, and a ref remembers its session. Input to a cross-site

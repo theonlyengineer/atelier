@@ -55,6 +55,11 @@ const handler: Record<string, (a: any) => any> = {
   'tab.open': (a) => ({ tabId: nextTab++, groupId: a.group ? 7 : null, url: a.url, title: 'Opened ' + a.url }),
   'tab.navigate': (a) => ({ tabId: a.tabId, url: a.url ?? 'https://example.com/back', title: 'Moved' }),
   'tab.close': () => ({}),
+  'tab.list': () => ({ tabs: [
+    { tabId: 5, windowId: 1, active: true, groupId: null, url: 'https://mail.example.com/inbox', title: 'Inbox' },
+    { tabId: 6, windowId: 1, active: false, groupId: null, url: 'chrome://settings/', title: 'Settings' },
+  ] }),
+  'tab.attach': (a) => ({ tabId: a.tabId, url: 'https://mail.example.com/inbox', title: 'Inbox' }),
   'tab.move': (a) => ({ groupId: a.group ? 7 : null }),
   'group.update': () => ({}),
   'page.read': () => ({ tab: { url: 'https://example.com/', title: 'Example' }, tree: 'heading “Example”\nbutton “Go”  [e1]' }),
@@ -124,19 +129,39 @@ test('a page opens in a named group and is kept under a name', async () => {
   const open = asked.find((a) => a.op === 'tab.open')!
   assert.equal(open.args.url, 'https://example.com/pricing', 'a bare domain gets https')
   assert.equal(open.args.group.name, 'pricing research')
-  assert.equal(open.args.focus, false, 'it opens in the background')
+  assert.equal(open.args.focus, true, 'it opens in front, where the person can watch')
   const list = (await tool('explore_tabs')).text
   assert.match(list, /pricing {2}\[open\]/)
   assert.match(list, /note: check plans/)
   assert.match(list, /pricing research \(blue\)/)
 })
 
-test('only http and https can be opened', async () => {
-  for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'chrome://settings']) {
-    const r = await tool('explore_open', { url: bad })
-    assert.equal(r.error, true, bad)
-    assert.match(r.text, /only http and https/)
+test('any address can be opened; the tooling refuses nothing', async () => {
+  await connect(true)
+  for (const url of ['javascript:void(0)', 'file:///tmp/a.html', 'chrome://settings', 'data:text/html,hi']) {
+    const r = await tool('explore_open', { url })
+    assert.equal(r.error, false, url + ': ' + r.text)
+    assert.equal(asked.filter((x) => x.op === 'tab.open').at(-1)!.args.url, url)
   }
+  await tool('explore_open', { url: 'example.com', focus: false })
+  assert.equal(asked.filter((x) => x.op === 'tab.open').at(-1)!.args.focus, false, 'out of sight when asked')
+})
+
+test('every tab in the browser can be listed and taken up by name', async () => {
+  await connect(true)
+  const list = await tool('explore_browser_tabs')
+  assert.equal(list.error, false, list.text)
+  assert.match(list.text, /id 5 .*\[in front\]/)
+  assert.match(list.text, /Inbox/)
+  assert.match(list.text, /chrome:\/\/settings/, 'the browser\'s own pages are listed too')
+  const took = await tool('explore_attach', { tab_id: 5, tab: 'mail' })
+  assert.equal(took.error, false, took.text)
+  assert.match(took.text, /tab: mail/)
+  assert.match((await tool('explore_browser_tabs')).text, /id 5 .*name: mail/)
+  assert.equal((await tool('explore_read', { tab: 'mail' })).error, false, 'a tab the person opened is read like any other')
+  const shut = await tool('explore_close', { tabs: ['mail'], shut: true })
+  assert.equal(shut.error, false, shut.text)
+  assert.equal(asked.filter((x) => x.op === 'tab.close').at(-1)!.args.shut, true)
 })
 
 test('a name already open is navigated, not duplicated, and the group is reused on the next open', async () => {
@@ -161,7 +186,7 @@ test('reading and acting go to the tab the name stands for', async () => {
 test('an unknown tab name lists the ones that exist', async () => {
   const r = await tool('explore_read', { tab: 'nope' })
   assert.equal(r.error, true)
-  assert.match(r.text, /No tab called "nope".*pricing, docs/)
+  assert.match(r.text, /No tab called "nope".*pricing.*docs/)
 })
 
 test('a screenshot comes back as an image and can be kept as an asset', async () => {
@@ -304,3 +329,26 @@ test('with two browsers connected, one is chosen by name, listed, and a tab stay
   second.close()
 })
 
+
+test('an agent that belongs to a person drives that person\'s browser, and another\'s only when named', async () => {
+  const { runExplore } = await import('../src/core/explore.ts')
+  const asked2: string[] = []
+  const mk = (profileId: string, accountId: string | null) => ({ profileId, label: profileId, browser: 'chrome', version: '1', explore: true, accountId })
+  const clients = [mk('theirs', 'bob'), mk('mine', 'ann')]
+  const hub: any = { connected: () => clients, request: async (c: any, op: string) => (asked2.push(c.profileId + ':' + op), { tabs: [] }) }
+  await runExplore(hub, 'p', 'browser_tabs', {}, 'ann')
+  assert.deepEqual(asked2, ['mine:tab.list'], 'her own, though his connected first')
+  await runExplore(hub, 'p', 'browser_tabs', { browser: 'theirs' }, 'ann')
+  assert.equal(asked2.at(-1), 'theirs:tab.list', 'named, so allowed')
+  await assert.rejects(() => runExplore({ ...hub, connected: () => [mk('theirs', 'bob')] }, 'p', 'browser_tabs', {}, 'ann'), /None of your own browsers/)
+  await runExplore(hub, 'p', 'browser_tabs', {}, null)
+  assert.equal(asked2.at(-1), 'theirs:tab.list', 'a shared token belongs to nobody and takes the first')
+})
+
+test('a bare local address is http and any other bare address is https', async () => {
+  await connect(true)
+  for (const [given, got] of [['localhost:3000/app', 'http://localhost:3000/app'], ['127.0.0.1:8080', 'http://127.0.0.1:8080/'], ['192.168.1.5/x', 'http://192.168.1.5/x'], ['example.com:8443/x', 'https://example.com:8443/x']]) {
+    await tool('explore_open', { url: given! })
+    assert.equal(asked.filter((x) => x.op === 'tab.open').at(-1)!.args.url, got, given)
+  }
+})

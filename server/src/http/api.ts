@@ -516,7 +516,7 @@ export const agentRoutes: Record<string, Handler> = {
    * project is read here, before the first await, because the scope a request
    * runs in ends when this returns its promise.
    */
-  '/api/explore.run': (b, d) => {
+  '/api/explore.run': (b, d, caller) => {
     const projectId = repo.activeProject().id
     const { op, projectId: _scope, ...args } = b ?? {}
     if (!op) throw new ExploreError('op is required')
@@ -525,6 +525,6 @@ export const agentRoutes: Record<string, Handler> = {
     const hub = accounts.accountsExist()
       ? d.hub.scoped((c) => c.accountId !== null && accounts.roleIn(c.accountId, projectId) !== null)
       : d.hub
-    return runExplore(hub, projectId, String(op), args)
+    return runExplore(hub, projectId, String(op), args, caller?.kind === 'agent' ? caller.accountId : null)
   },
 }

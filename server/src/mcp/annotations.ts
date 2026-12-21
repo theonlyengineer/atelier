@@ -9,7 +9,7 @@
  * moves the page, runs script, or changes what the person sees stays unmarked.
  */
 const READ_ONLY = new Set([
-  'atelier_status', 'explore_browsers', 'explore_console', 'explore_find', 'explore_network',
+  'atelier_status', 'explore_browser_tabs', 'explore_browsers', 'explore_console', 'explore_find', 'explore_network',
   'explore_read', 'explore_screenshot', 'explore_selectors', 'explore_tabs', 'explore_text',
   'explore_wait', 'export_workflows', 'get_draft', 'get_workflow', 'job_status', 'list_assets',
   'list_drafts', 'list_jobs', 'list_projects', 'list_tags', 'list_workflows', 'read_asset_chunk',

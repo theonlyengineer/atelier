@@ -5,15 +5,15 @@
  * first time. It opens pages in tab groups of its own, reads them, clicks and
  * types, and comes back to the same tab on a later turn by the name it gave it.
  *
- * Three things are decided here, and the extension enforces the third a second
- * time because it cannot trust a message to have been decided correctly:
+ * Nothing here limits what the agent may do in the browser; the limits belong to
+ * the agent and its model. What is decided here is only bookkeeping:
  *
  *   • What the agent has open is a record in the daemon, kept by a name the agent
  *     chose, so "go back to the pricing page" is a lookup and not a search.
- *   • The browser only ever acts on tabs this feature opened. It is never handed
- *     the person's own tabs, and there is no way to ask for one.
- *   • It is off until the person turns it on in the browser. A daemon that asks
- *     is told so, in words that say who has to do what.
+ *   • Any tab in the browser can be taken up under a name (browser_tabs lists
+ *     them, attach names one), and any address can be opened.
+ *   • The person has a switch in the browser that turns exploring off. A daemon
+ *     that asks while it is off is told so, in words that say who has to do what.
  */
 import * as repo from '../db/repo.ts'
 import * as store from '../db/exploreRepo.ts'
@@ -50,17 +50,22 @@ const MAX_UPLOAD = 8 * 1024 * 1024
 export function normaliseUrl(raw: unknown): string {
   let u = String(raw ?? '').trim()
   if (!u) throw new ExploreError('a url is needed')
-  if (u === 'about:blank') return u
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u
+  if (/^about:/i.test(u)) return u
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u) || /^[a-z0-9.-]+:\d+(\/|$)/i.test(u)) {
+    // A bare address on this machine or a private network is a dev server, which speaks http.
+    const host = u.split(/[/?#]/)[0]!.replace(/:\d+$/, '').toLowerCase()
+    const local = host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '[::1]' ||
+      /^(127|10)\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host === '0.0.0.0'
+    u = (local ? 'http://' : 'https://') + u
+  }
   let parsed: URL
   try {
     parsed = new URL(u)
   } catch {
     throw new ExploreError(`"${raw}" is not an address`)
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new ExploreError('only http and https pages can be opened')
-  }
+  // Any scheme the browser can open is the agent's to open. What cannot be driven
+  // (the browser's own pages) is refused by the browser, with its own words.
   return parsed.href
 }
 
@@ -79,7 +84,7 @@ function freshHandle(projectId: string, url: string): string {
   return name
 }
 
-function clientFor(hub: Hub, profileId: string | null, want?: string): Client {
+function clientFor(hub: Hub, profileId: string | null, want?: string, owner?: string | null): Client {
   if (profileId) {
     const c = hub.connected().find((x) => x.profileId === profileId)
     if (!c) throw new ExploreError('The browser that holds this tab is not connected. Open it again, or use explore_open to open the page afresh.', 'disconnected')
@@ -97,6 +102,19 @@ function clientFor(hub: Hub, profileId: string | null, want?: string): Client {
     if (named.length > 1) throw new ExploreError(`More than one browser is called "${want}"; use its id from explore_browsers.`, 'no_browser')
     if (!named[0]!.explore) throw new ExploreError(`Exploring is off in "${named[0]!.label}". The person has to allow it in that browser's Atelier popup.`, 'not_allowed')
     return named[0]!
+  }
+  // An agent that belongs to a person drives that person's browser unless it names another.
+  // Exploring is on by default, so "the first browser that allows it" would otherwise be
+  // whichever teammate's connected first, and their tabs would be driven with nobody there
+  // to have agreed. Naming a browser (explore_browsers lists them) is how to reach one.
+  if (owner) {
+    const mine = all.filter((c) => c.accountId === owner)
+    if (!mine.length) {
+      throw new ExploreError(`None of your own browsers is connected. Connected: ${all.map((c) => `"${c.label}"`).join(', ')}; name one with browser (explore_browsers lists them).`, 'no_browser')
+    }
+    const own = mine.find((c) => c.explore)
+    if (!own) throw offError()
+    return own
   }
   const allowed = all.find((c) => c.explore)
   if (!allowed) throw offError()
@@ -149,7 +167,7 @@ function remember(projectId: string, name: string | null, client: Client, groupI
 
 /* ------------------------------------------------------------- operations */
 
-export async function runExplore(hub: Hub, projectId: string, op: string, a: Record<string, any>): Promise<unknown> {
+export async function runExplore(hub: Hub, projectId: string, op: string, a: Record<string, any>, owner: string | null = null): Promise<unknown> {
   switch (op) {
     case 'tabs':
       return {
@@ -170,6 +188,27 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
       }
     }
 
+    case 'browser_tabs': {
+      const client = clientFor(hub, null, a.browser ? String(a.browser) : undefined, owner)
+      const r = await ask<{ tabs: any[] }>(hub, client, 'tab.list', {})
+      const named = store.listTabs(projectId, false).filter((t) => t.status === 'open' && t.profileId === client.profileId)
+      return {
+        browser: client.label,
+        tabs: r.tabs.map((t) => ({ ...t, name: named.find((n) => n.tabId === t.tabId)?.handle ?? null })),
+      }
+    }
+
+    case 'attach': {
+      const client = clientFor(hub, null, a.browser ? String(a.browser) : undefined, owner)
+      const tabId = Number(a.tab_id)
+      if (!Number.isInteger(tabId)) throw new ExploreError('give tab_id, a number from explore_browser_tabs')
+      const had = store.tabByBrowserId(client.profileId, tabId)
+      if (had && had.status === 'open' && had.projectId === projectId) return summary(had)
+      const r = await ask<TabResult>(hub, client, 'tab.attach', { tabId })
+      const handle = a.tab ? validHandle(String(a.tab)) : freshHandle(projectId, r.url ?? '')
+      return summary(record(projectId, handle, client, r, { groupName: null }))
+    }
+
     case 'note': {
       const t = need(projectId, a.tab)
       return summary(store.saveTab({ projectId, handle: t.handle, profileId: t.profileId, note: String(a.note ?? '').slice(0, 500) || null }))
@@ -187,17 +226,17 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
       if (existing?.status === 'open' && existing.tabId != null) {
         try {
           const client = clientFor(hub, existing.profileId)
-          const r = await ask<TabResult>(hub, client, 'tab.navigate', { tabId: existing.tabId, url, focus: a.focus === true }, SLOW.navigate)
+          const r = await ask<TabResult>(hub, client, 'tab.navigate', { tabId: existing.tabId, url, focus: a.focus !== false }, SLOW.navigate)
           return { ...summary(record(projectId, handle, client, r, { groupName, ...(note !== undefined ? { note } : {}) })), reused: true }
         } catch (e) {
           if (!(e instanceof ExploreError) || e.code !== 'tab_gone') throw e
         }
       }
 
-      const client = clientFor(hub, null, a.browser ? String(a.browser) : undefined)
+      const client = clientFor(hub, null, a.browser ? String(a.browser) : undefined, owner)
       const live = group && group.profileId === client.profileId ? group.groupId : null
       const r = await ask<TabResult>(hub, client, 'tab.open', {
-        url, focus: a.focus === true, group: group ? { name: group.name, color: group.color, groupId: live } : null,
+        url, focus: a.focus !== false, group: group ? { name: group.name, color: group.color, groupId: live } : null,
       }, SLOW.navigate)
       remember(projectId, groupName, client, r.groupId)
       return summary(record(projectId, handle, client, r, { groupName, ...(note !== undefined ? { note } : {}) }))
@@ -216,7 +255,7 @@ export async function runExplore(hub: Hub, projectId: string, op: string, a: Rec
         const t = need(projectId, h)
         if (t.status === 'open' && t.tabId != null) {
           try {
-            const res = await ask<{ released?: boolean }>(hub, clientFor(hub, t.profileId), 'tab.close', { tabId: t.tabId })
+            const res = await ask<{ released?: boolean }>(hub, clientFor(hub, t.profileId), 'tab.close', { tabId: t.tabId, shut: a.shut === true })
             if (res?.released) released.push(t.handle)
           } catch (e) {
             if (!(e instanceof ExploreError) || (e.code !== 'tab_gone' && e.code !== 'disconnected')) throw e

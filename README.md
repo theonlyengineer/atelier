@@ -342,13 +342,16 @@ explore_batch                    → several of the above in one call, stopping 
 explore_screenshot  save, scale, region → a picture, a zoomed region, or a whole page, optionally kept
 explore_gif  start / stop / export → record what you do as an animated GIF
 explore_console / _network (with response bodies) / _eval / _wait / _dialog / _resize / _download
+explore_browser_tabs / _attach  → every tab you have open, taken up by name
 explore_navigate / _focus / _move / _group / _note / _close
 ```
 
-Exploring is off until you turn it on: open the extension popup and choose **Allow**.
-It touches only tabs it opened, pages those open, and tabs you hand it one at a time with
-**Let the agent use this tab** in the popup (**Take it back** returns it). **Turn off**
-closes the ones it opened and lets go of yours.
+Exploring is on by default and nothing restricts what the agent does with it: it can open any
+address, list every tab you have open (`explore_browser_tabs`), take any of them up by name
+(`explore_attach`) and drive it. It works in front of you: its tab comes forward when it acts, and
+a cursor travels to each click, hover and field so you can follow; `focus: false` on open keeps a
+tab out of sight. Your switch is **Turn off** in the extension popup, which stops everything and
+closes the tabs it opened (yours are let go, not closed).
 Cross-site iframes need Chrome 125 or later.
 Chrome shows its "debugging this browser" bar on a tab while it is driven. The extension
 declares the debugger permission outright, because Chrome will not let it be optional,
