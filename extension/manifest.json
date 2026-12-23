@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Atelier",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Build a browser workflow step by step, then let your coding agent replay it. File tickets from the sites your team tests.",
   "minimum_chrome_version": "125",
   "background": {
@@ -32,6 +32,9 @@
     "<all_urls>"
   ],
   "icons": {
+    "16": "src/icons/icon16.png",
+    "32": "src/icons/icon32.png",
+    "48": "src/icons/icon48.png",
     "128": "src/icons/icon128.png"
   },
   "web_accessible_resources": [

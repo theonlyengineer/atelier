@@ -25,6 +25,18 @@
         <button id="retry" class="primary">Retry now</button>
       </div>
 
+      <section id="consent" class="consent" hidden>
+        <h2><span class="logo" aria-hidden="true">A</span>What Atelier does in this browser</h2>
+        <p>Your coding agent can work here for you. What it needs is sent to <b id="consent-host"></b>, where your team and the agents you connect can see it.</p>
+        <ul>
+          <li><b>Pages your agent uses</b>Their text, pictures and network activity. It can open and use any tab, including sites you are signed in to.</li>
+          <li><b>Workflows you record</b>The steps, the text you type and what they capture. Password fields are never recorded.</li>
+          <li><b>Tickets you file</b>The page’s address, a picture of it and its errors.</li>
+        </ul>
+        <p>Turn web exploring off in Settings at any time. <a id="consent-privacy" target="_blank" rel="noreferrer">Privacy</a></p>
+        <button id="consent-go" type="button" class="primary wide">Agree and continue</button>
+      </section>
+
       <!-- Static HTML, never redrawn: the poll would eat a half-typed password. -->
       <form id="signin-section" class="login" hidden novalidate>
         <span class="logo" aria-hidden="true">A</span>
@@ -102,7 +114,7 @@
         <section>
           <h2 class="label">Agent</h2>
           <div class="group">
-            <label class="row"><span class="grow">Web exploring<small id="explore-text">Let your agent open and use its own tabs</small></span><input type="checkbox" role="switch" id="explore-on" /></label>
+            <label class="row"><span class="grow">Web exploring<small id="explore-text">Let your agent open and use any tab</small></span><input type="checkbox" role="switch" id="explore-on" /></label>
             <button type="button" id="explore-close" class="row nav-row" hidden><span class="grow">Close the agent’s tabs</span></button>
           </div>
         </section>

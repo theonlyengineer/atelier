@@ -12,7 +12,7 @@
  * list that costs more than it gives.
  */
 
-import { BACKEND, callDaemon, nobodySignedIn, unreachable } from '../backend.js'
+import { BACKEND, agree, callDaemon, hasAgreed, nobodySignedIn, unreachable } from '../backend.js'
 import { hostMatches, toMatchPattern } from '../qa/shared.js'
 
 const $ = (id) => document.getElementById(id)
@@ -564,7 +564,7 @@ async function renderExplore() {
   const tabs = sum?.tabs ?? 0
   $('explore-text').textContent = on && tabs
     ? `${tabs} ${tabs === 1 ? 'tab' : 'tabs'} open`
-    : 'Let your agent open and use its own tabs'
+    : 'Let your agent open and use any tab'
   $('explore-on').checked = on
   $('explore-close').hidden = !on || tabs === 0
   // The tab you are looking at: hand it over, or take it back. One at a time, here.
@@ -573,7 +573,7 @@ async function renderExplore() {
   $('explore-this').hidden = !(on && web && cur)
   $('explore-adopt').hidden = !(cur && !cur.owned)
   $('explore-release').hidden = !(cur && cur.adopted)
-  $('explore-this-text').textContent = cur?.adopted ? 'The agent is using this tab' : cur?.owned ? 'The agent opened this tab' : ''
+  $('explore-this-text').textContent = cur?.adopted ? 'The agent is using this tab' : cur?.owned ? 'The agent opened this tab' : 'This tab'
 }
 $('explore-adopt').onclick = async () => {
   const r = await worker({ t: 'panel.explore.adopt', tabId: activeTab.id })
@@ -605,7 +605,7 @@ function showSignIn(on) {
   // Signing in again starts at the front, not on whatever page was left open.
   if (on) view = 'home'
   paint()
-  if (appeared) {
+  if (appeared && !mustAgree) {
     $('signin-email').focus()
     // This popup closes while Google is open, so what went wrong there is waiting to be said.
     chrome.storage.session.get('googleProblem').then(({ googleProblem }) => {
@@ -614,6 +614,15 @@ function showSignIn(on) {
       chrome.storage.session.remove('googleProblem')
     })
   }
+}
+
+/** Nothing is asked of the daemon, and nobody can sign in, until this has been read and agreed to. */
+let mustAgree = false
+$('consent-go').onclick = async () => {
+  await agree()
+  mustAgree = false
+  signedOut = false
+  await refresh()
 }
 
 $('acct-signout').onclick = async () => {
@@ -661,6 +670,10 @@ function refresh() {
 }
 
 async function readAll() {
+  if (!(await hasAgreed())) {
+    mustAgree = true
+    return showSignIn(true)
+  }
   renderExplore()
   renderSettings()
   try {
@@ -707,10 +720,11 @@ let offlineNow = false
 function paint() {
   const sub = !TABS.includes(view)
   // Signed out, the login is the whole popup: no bar above it and none below.
-  const gate = signedOut ? 'signin' : offlineNow && view !== 'settings' ? 'offline' : null
+  const gate = mustAgree ? 'consent' : signedOut ? 'signin' : offlineNow && view !== 'settings' ? 'offline' : null
   const open = ready && !signedOut
   for (const v of VIEWS) $(`view-${v}`).hidden = !open || !!gate || v !== view
   $('signin-section').hidden = gate !== 'signin'
+  $('consent').hidden = gate !== 'consent'
   els.offline.hidden = gate !== 'offline'
   document.querySelector('.top').hidden = !open
   $('tabs').hidden = !open || sub
@@ -1072,6 +1086,8 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 els.dashboardLink.href = `${BACKEND}/`
 $('signin-forgot').href = `${BACKEND}/forgot`
+$('consent-privacy').href = `${BACKEND}/privacy`
+$('consent-host').textContent = new URL(BACKEND).host
 
 ;(async () => {
   // The tab in front, unless the page was opened for a particular one (?tab=<id>), which

@@ -212,3 +212,24 @@ test('the real extension signs in with Google through its worker', skip, async (
     await page.close()
   }
 })
+
+test('freshly installed, the real extension contacts nobody until the person has agreed', skip, async () => {
+  const { createServer } = await import('node:http')
+  const seen: string[] = []
+  const daemon = createServer((q, r) => { seen.push(q.url ?? ''); r.writeHead(503).end() }).listen(7811, '127.0.0.1')
+  const puppeteer = (await import('puppeteer-core')).default
+  const fresh = await puppeteer.launch({ executablePath: CHROME!, headless: true, pipe: true, enableExtensions: [extensionFor(7811, { ask: true })], args: ['--no-sandbox', '--disable-gpu'] })
+  try {
+    const worker = await fresh.waitForTarget((t: any) => t.type() === 'service_worker', { timeout: 15000 })
+    const page = await fresh.newPage()
+    await page.goto(`chrome-extension://${new URL(worker.url()).host}/src/panel/panel.html`)
+    await page.waitForFunction(`!document.getElementById('consent').hidden`, { timeout: 15000 })
+    await new Promise((r) => setTimeout(r, 3000))
+    assert.deepEqual(seen, [])
+    await page.click('#consent-go')
+    await waitFor('it to speak', async () => seen.length > 0)
+  } finally {
+    await fresh.close()
+    daemon.close()
+  }
+})

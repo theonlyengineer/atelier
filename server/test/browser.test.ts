@@ -726,7 +726,7 @@ async function popupWith(
   origin = 'https://example.test',
   /** Refuse every request the popup makes for itself, the way a browser that
    *  gates the loopback address space per document does. */
-  opts: { blockDirectFetch?: boolean; denied?: string[]; signedOut?: boolean; qa?: unknown; role?: string; tickets?: unknown[]; noPage?: boolean } = {},
+  opts: { blockDirectFetch?: boolean; denied?: string[]; signedOut?: boolean; qa?: unknown; role?: string; tickets?: unknown[]; noPage?: boolean; ask?: boolean } = {},
 ) {
   const page = await browser.newPage()
   await page.setContent(PANEL_HTML.replace(/<script[\s\S]*?<\/script>/, ''))
@@ -740,7 +740,7 @@ async function popupWith(
     window.__requested = []
     window.__removed = []
     window.__toasts = []
-    window.__store = {}
+    window.__store = ${opts.ask ? '{}' : '{ agreed: 1 }'}
     window.__refuse = false
     window.__tickets = ${JSON.stringify(opts.tickets ?? [])}
     window.__qa = ${JSON.stringify(opts.qa ?? null)}
@@ -806,7 +806,7 @@ async function popupWith(
   `)
   await page.evaluate(PANEL_JS)
   await page.waitForFunction(
-    opts.signedOut
+    opts.ask ? `!document.getElementById('consent').hidden` : opts.signedOut
       ? `!document.getElementById('signin-section').hidden`
       : `document.querySelectorAll('#here li, #here-empty:not([hidden])').length > 0`,
   )
@@ -1480,6 +1480,21 @@ test('the popup still lists its workflows when its own requests are refused', sk
   // And it got there the only way left open to it.
   const asked = (await page.evaluate(`window.__sent.filter(m => m.t === 'panel.daemon').map(m => m.path)`)) as string[]
   assert.ok(asked.includes('/api/overview'))
+  await page.close()
+})
+
+test('before anything else the popup says what it does, and asks nothing of the daemon until that is agreed to', skip, async () => {
+  const page = await popupWith([], 'https://example.test', { signedOut: true, ask: true })
+  const shown = () => page.evaluate(`['consent', 'signin-section', 'offline', 'tabs'].filter((id) => !document.getElementById(id).hidden)`)
+  await new Promise((r) => setTimeout(r, 2500)) // past a poll
+  assert.deepEqual(await shown(), ['consent'])
+  assert.deepEqual(await page.evaluate(`window.__daemonCalls`), [])
+  assert.ok(await page.evaluate(`(() => { const c = document.getElementById("consent"); return c.scrollHeight <= c.clientHeight + 1 })()`), 'it fits without scrolling')
+  const words = await page.evaluate(`document.getElementById('consent').textContent`) as string
+  for (const w of [/any tab, including sites you are signed in to/, /network activity/, /text you type/, /Settings/]) assert.match(words, w)
+  await page.click('#consent-go')
+  await page.waitForFunction(`!document.getElementById('signin-section').hidden && document.getElementById('consent').hidden`)
+  assert.equal(await page.evaluate(`window.__store.agreed`), 1)
   await page.close()
 })
 

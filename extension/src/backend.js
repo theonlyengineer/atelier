@@ -65,6 +65,16 @@ export async function saveSession(result) {
   await chrome.storage.local.remove(['signedOut'])
 }
 
+/**
+ * What the extension does with what it sees is said in the popup and agreed to there, before anybody can
+ * sign in and before the worker opens a connection. Raise the number when that text changes in what it
+ * covers, and people are asked again the next time they sign in. Somebody signed in has been through it.
+ */
+const CONSENT = 1
+export const hasAgreed = async () =>
+  ((await chrome.storage.local.get(['agreed'])).agreed ?? 0) >= CONSENT || Boolean(await getSession())
+export const agree = () => chrome.storage.local.set({ agreed: CONSENT })
+
 /** Signed out, and known to be: nothing is asked of the daemon until somebody signs in. */
 export async function dropSession() {
   await chrome.storage.local.remove(['session', 'sessionFrom', 'access', 'accessUntil'])
@@ -142,6 +152,7 @@ export async function accessToken(stale = '') {
  * `open` is for signing in, which needs no sign-in.
  */
 export async function callDaemon(path, { body, headers = {}, timeout = 0, open = false } = {}) {
+  if (!(await hasAgreed())) throw new SignedOut('Open Atelier and agree first.')
   const attempt = (token) => fetch(`${BACKEND}${path}`, {
     method: 'POST',
     // Never the dashboard's cookie. A person signed in to the dashboard in this same browser

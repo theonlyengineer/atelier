@@ -12,7 +12,7 @@
  * watch them work and infer what they meant.
  */
 import { MSG } from './protocol.js'
-import { BACKEND, SOCKET_URL, accessToken, callDaemon, dropSession, getSession, isSignedOut, nobodySignedIn, probe, saveSession, unreachable } from './backend.js'
+import { BACKEND, SOCKET_URL, accessToken, callDaemon, dropSession, getSession, isSignedOut, nobodySignedIn, probe, saveSession, unreachable, hasAgreed } from './backend.js'
 import { initQa, handleQa, syncQa, wireQaListeners } from './qa/worker.js'
 import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, registerExploreListeners, setExplore, adoptTab, releaseTab } from './explore.js'
 
@@ -154,7 +154,7 @@ setInterval(() => send({ t: MSG.PING }), 20_000)
 
 async function open() {
   // Signed out, there is nothing to open and nobody to open it for.
-  if (await isSignedOut()) return
+  if (await isSignedOut() || !(await hasAgreed())) return
   if (!(await probe()).ok) return setBadge('', '')
 
   const { profileId, label } = await identity()

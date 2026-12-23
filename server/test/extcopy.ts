@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url'
 
 const SRC = fileURLToPath(new URL('../../extension', import.meta.url))
 
-export function extensionFor(port: number): string {
+/** Agreed to already, unless a test is about being asked: then `ask` leaves it as people get it. */
+export function extensionFor(port: number, { ask = false } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'atelier-extcopy-'))
   cpSync(SRC, dir, { recursive: true })
   const swap = (rel: string, from: string, to: string) => {
@@ -24,6 +25,7 @@ export function extensionFor(port: number): string {
     writeFileSync(file, next)
   }
   swap('src/backend.js', "BACKEND = 'https://at.nh66.org'", `BACKEND = 'http://127.0.0.1:${port}'`)
+  if (!ask) swap('src/backend.js', 'const CONSENT = 1', 'const CONSENT = 0')
   swap('manifest.json', '"https://at.nh66.org/*"', '"http://127.0.0.1/*"')
   return dir
 }

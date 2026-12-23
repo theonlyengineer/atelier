@@ -208,6 +208,12 @@ there — that is what the in-page control panel is for. The popup's job on
 Record is to start the recording and `window.close()`; the name is asked for in
 the page, where the person is already looking.
 
+**The extension says what it does and is agreed to before anybody can sign in** (the store's rule: the disclosure is in the
+product, not only in a policy). The popup shows it in place of the sign-in form, and until then neither the popup nor the
+worker contacts the daemon (`hasAgreed` in `backend.js`). It, `/privacy` and the store listing say the same things: when what
+is collected or sent changes, change all three and raise `CONSENT`, so people are asked again. The wiki's store page holds
+the listing's text and the reason for every permission.
+
 **The popup is about the site in front of you.** Four tabs: *Workflows* (this site's, each with a
 page of its own for test run, activate and repointing), *Tickets* (this site's, or a way to enable
 reporting on it), *Sites* (what this browser may use) and *Settings*. Everything else is one click

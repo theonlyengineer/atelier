@@ -139,7 +139,7 @@ test('a tab the person is looking at can be handed to the agent from the popup, 
     release: !document.getElementById('explore-release')!.hidden,
     text: document.getElementById('explore-this-text')!.textContent,
   }))
-  assert.deepEqual(await shown(), { adopt: true, release: false, text: '' })
+  assert.deepEqual(await shown(), { adopt: true, release: false, text: 'This tab' })
   await page.click('#explore-adopt')
   await page.waitForSelector('#explore-release:not([hidden])', { timeout: 5000 })
   assert.deepEqual(await shown(), { adopt: false, release: true, text: 'The agent is using this tab' })

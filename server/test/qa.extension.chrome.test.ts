@@ -253,6 +253,9 @@ test('on a site the project supports, the real button picks an element and the r
   await page.setViewport(size)
   await frame.click('summary')
   await frame.type('#desc', 'The pay button does nothing')
+  // The frame shrinks with the form, a moment later: a click aimed before that lands beside the button.
+  await frame.waitForFunction(`!document.querySelector('details').open && Math.abs(innerHeight - ${closed.h}) < 80`, { timeout: 5000 })
+  await new Promise((r) => setTimeout(r, 400))
   await frame.click('#submit')
   await frame.waitForFunction(`document.getElementById('submit') === null || document.getElementById('submit').disabled === false`).catch(() => {})
 
