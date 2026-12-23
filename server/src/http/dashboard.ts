@@ -41,12 +41,39 @@ export function isPagePath(path: string): boolean {
     /^\/(join|reset|verify)\/[A-Za-z0-9_-]+$/.test(path)
 }
 
-export const dashboardHtml = (version: string) => `<!doctype html>
+/** Where a page load belongs, decided from the cookie before anything is sent, or null to serve what was
+ *  asked for. The part after # never reaches a server; the browser carries it across a redirect itself. */
+export function pageRedirect(url: URL, who: { accounts: boolean; signedIn: boolean; noProject: boolean }): string | null {
+  const path = url.pathname
+  // An invite link from before the invite had a page of its own.
+  const legacy = path === '/' ? url.searchParams.get('invite') : null
+  if (legacy && /^[A-Za-z0-9_-]+$/.test(legacy)) return '/join/' + legacy
+  // What a link in a mail or an invite opens is for anybody.
+  if (/^\/(join|reset|verify)\//.test(path)) return null
+  if (!who.accounts) return path === '/setup' ? null : '/setup'
+  const forGuests = path === '/signin' || path === '/signup' || path === '/forgot'
+  if (!who.signedIn) return forGuests ? null : path.startsWith('/account') ? '/signin?next=' + encodeURIComponent(path) : '/signin'
+  if (forGuests || path === '/setup') {
+    const next = url.searchParams.get('next') ?? ''
+    if (/^\/join\/[A-Za-z0-9_-]+$/.test(next) || /^\/account(\/(password|email))?$/.test(next)) return next
+    return '/' + (/^#[^\s]*$/.test(next) ? encodeURI(next) : '')
+  }
+  if (path === '/' && who.noProject) return '/welcome'
+  if (path === '/welcome' && !who.noProject) return '/'
+  return null
+}
+
+/** What the page would otherwise have to ask for before it could draw the right thing. */
+export interface Start { status: unknown; frame: unknown; app: boolean; kind: string }
+
+export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atelier</title>
+<!-- Nothing is painted until the script at the end has drawn the page it belongs to. -->
+<link rel="expect" href="#drawn" blocking="render">
 <script>
   /* Before first paint, or a remembered light choice flashes dark on every
      reload. Same for the drawer: a sidebar that expands and then snaps shut on
@@ -136,7 +163,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     --on-tile-soft:rgb(0 0 0/8%);
     --on-tile-cta:rgb(255 255 255/80%);
   }
-  :root[data-drawer="closed"]{--side:68px}
+  :root[data-drawer="closed"]{--side:63px}
 
   /* color-scheme follows the attribute so form controls, scrollbars and the
      caret come from the right set without any of them being restyled by hand. */
@@ -174,7 +201,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .side{background:var(--panel);border-right:1px solid var(--line);
     display:flex;flex-direction:column;gap:18px;position:sticky;top:0;height:100vh;
     padding:18px 12px 14px;overflow:hidden}
-  .brand{display:flex;align-items:center;gap:10px;padding:0 6px;height:30px;flex:none}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 5px;height:30px;flex:none}
   .brand .glyph{width:28px;height:28px;border-radius:8px;background:var(--accent);color:#fff;
     display:grid;place-items:center;font-weight:800;font-size:14px;flex:none;
     font-family:var(--serif)}
@@ -191,19 +218,17 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     background:var(--bad-soft);color:var(--bad);font-variant-numeric:tabular-nums}
   .nav button[aria-selected="true"] .badge{background:var(--panel);color:var(--ink)}
 
-  /* Collapsed, every row is its icon — including the wordmark, which becomes
-     the glyph it already starts with. The labels are not merely hidden: they
-     are taken out of the layout, or the row stays as wide as its text and the
-     column scrolls sideways. */
-  :root[data-drawer="closed"] .nav .label-text,
-  :root[data-drawer="closed"] .nav .badge,
-  :root[data-drawer="closed"] .brand b{display:none}
-  :root[data-drawer="closed"] .nav button{justify-content:center;padding:10px 0}
-  :root[data-drawer="closed"] .brand{justify-content:center;padding:0}
+  /* Collapsing moves one thing: the panel's edge. Icons and words stay where they are and the edge
+     passes over the words, so nothing here may change with data-drawer. A row clips its own words,
+     which keeps its highlight rounded at every width, and the closed width (--side) is exactly the
+     icon with the same room on both sides. */
+  .nav button,.brand{overflow:hidden}
+  .nav .label-text{flex:0 0 125px}
+  .nav .badge{flex:none}
 
   /* The version, at the foot of the column. It used to sit next to the
      wordmark, where it read as part of the name. */
-  .side-version{margin-top:auto;text-align:center;font-family:var(--mono);font-size:10px;
+  .side-version{margin-top:auto;font-family:var(--mono);font-size:10px;
     color:var(--faint);flex:none;white-space:nowrap}
 
   /* ---------------------------------------------------------- head --- */
@@ -922,21 +947,66 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   /* Sign-in and sign-up are pages, not a layer over the app: while one is up the
      app is not drawn at all, so nothing about a project shows to a person who is
      not in it, and there is nothing behind it to reach. */
-  #auth{display:none;min-height:100vh;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;box-sizing:border-box}
-  body.authing #auth{display:flex}
+  html:has(body.authing){scrollbar-gutter:auto}
+  #auth{display:none;min-height:100vh;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+  body.authing #auth{display:grid}
   body.authing .app{display:none}
-  .auth-brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none}
-  .auth-card a{color:var(--accent)}
-  .auth-brand .glyph{width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-family:var(--serif);font-weight:600}
+  .auth-side{display:flex;flex-direction:column;min-height:100vh;padding:28px clamp(20px,4vw,48px)}
+  .auth-brand{display:inline-flex;align-items:center;gap:10px;align-self:flex-start;color:inherit;text-decoration:none}
+  .auth-brand .glyph{width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-family:var(--serif);font-weight:700;font-size:16px}
   .auth-brand b{font-family:var(--serif);font-size:20px;letter-spacing:-.01em}
-  .auth-card{width:min(400px,100%);padding:26px;border-radius:14px;background:var(--panel);
-    border:1px solid var(--line);display:flex;flex-direction:column;gap:12px;box-sizing:border-box}
-  .auth-card h3{margin:0;font-size:20px}
-  .auth-card p{margin:0;color:var(--dim)}
-  .auth-card .field{display:flex;flex-direction:column;gap:5px}
-  .gate-err{margin:0;font-size:12.5px;color:var(--bad,#e5484d)}
-  .g-btn{text-align:center;text-decoration:none;box-sizing:border-box;color:inherit!important}
-  .gate-alt{font-size:12.5px;color:var(--dim);margin:0}
+  .auth-card{width:min(380px,100%);margin:auto;padding:36px 0;display:flex;flex-direction:column;gap:18px;font-size:15px}
+  .auth-card h1{margin:0;font-family:var(--sans);font-size:32px;line-height:1.12;font-weight:700;letter-spacing:-.025em;text-wrap:balance;overflow-wrap:anywhere}
+  .auth-card p{margin:0;color:var(--dim);overflow-wrap:anywhere}
+  .auth-card h1 + p{margin-top:-8px}
+  .auth-card h1 + .btn,.auth-card h1 + .field{margin-top:8px}
+  .auth-card a:not(.btn){color:var(--ink);font-weight:600;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+  .auth-card a:not(.btn):hover{text-decoration-color:currentColor}
+  .auth-card .field{position:relative;display:flex;flex-direction:column;gap:7px;margin:0}
+  .auth-card .field label{margin:0;font:600 14px/1.4 var(--sans);letter-spacing:0;text-transform:none;color:var(--ink)}
+  .auth-card .field input{width:100%;height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--sunk);color:var(--ink);font:16px var(--sans)}
+  .auth-card .field input:hover{border-color:var(--faint)}
+  .auth-card .field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  /* A filled-in password must not turn the box the browser's blue. */
+  .auth-card .field input:-webkit-autofill{-webkit-text-fill-color:var(--ink);box-shadow:inset 0 0 0 60px var(--sunk);caret-color:var(--ink)}
+  .auth-card .field input:-webkit-autofill:focus{box-shadow:inset 0 0 0 60px var(--sunk),0 0 0 3px var(--accent-soft)}
+  .auth-card .has-peek input{padding-right:70px}
+  .peek{all:unset;position:absolute;right:4px;bottom:4px;height:40px;padding:0 12px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;color:var(--dim)}
+  .peek:hover{color:var(--ink)}
+  .peek:focus-visible{outline:2px solid var(--accent)}
+  /* After the box in the document, so Tab goes from the email to the password; beside its label to the eye. */
+  .auth-card .field .beside{position:absolute;right:0;top:0;font-size:13.5px;line-height:20px;font-weight:500;color:var(--dim)}
+  .auth-card .actions{display:flex;flex-direction:column;gap:10px;margin:2px 0 0}
+  .auth-card .btn{display:flex;align-items:center;justify-content:center;gap:10px;box-sizing:border-box;width:100%;height:48px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);font:600 15px var(--sans);text-decoration:none;cursor:pointer}
+  .auth-card .btn:hover{background:var(--sunk)}
+  .auth-card .btn.primary{background:var(--ink);border-color:var(--ink);color:var(--page)}
+  .auth-card .btn.primary:hover{opacity:.88}
+  .auth-card .btn:disabled{opacity:.5;cursor:default}
+  .g-btn svg{width:18px;height:18px;flex:none}
+  .or{display:flex;align-items:center;gap:14px;color:var(--dim);font-size:13px}
+  .or::before,.or::after{content:'';flex:1;height:1px;background:var(--line)}
+  .gate-err{padding:11px 14px;border-radius:10px;background:var(--bad-soft);color:var(--ink)!important;font-size:14px}
+  .gate-err::first-letter{text-transform:uppercase}
+  .gate-err.good{background:var(--ok-soft)}
+  .gate-err:empty{display:none}
+  .gate-alt{font-size:14.5px}
+  .set{border-top:1px solid var(--line)}
+  .set>div{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .set span{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--dim);font-size:14px}
+  .set b{display:block;color:var(--ink);font-size:15px}
+  .auth-card .set .btn{width:auto;height:40px;flex:none;font-size:14px}
+  .auth-art{position:sticky;top:0;height:100vh;display:grid;place-items:center;overflow:hidden;
+    background:radial-gradient(circle at 82% 12%,#FF8A6B 0 24%,transparent 24.2%),radial-gradient(circle at 8% 104%,#D93A28 0 40%,transparent 40.2%),#F5523E}
+  .auth-art>svg{width:min(88%,660px);height:auto;max-height:86vh}
+  #auth[data-kind="account"],#auth[data-kind="down"]{grid-template-columns:minmax(0,1fr)}
+  #auth[data-kind="account"] .auth-art,#auth[data-kind="down"] .auth-art{display:none}
+  @media(max-width:900px){
+    #auth{grid-template-columns:minmax(0,1fr)}
+    .auth-art{display:none}
+    .auth-side{padding:20px}
+    .auth-card{margin:clamp(0px,9vh - 48px,64px) auto auto;padding:24px 0 8px}
+    .auth-card h1{font-size:29px}
+  }
   .ask-card .field{display:flex;flex-direction:column;gap:5px}
   .pp-email{flex:1 1 200px;min-width:0;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:inherit;font:inherit}
   .pp{display:flex;flex-direction:column;gap:2px;margin-top:6px}
@@ -957,7 +1027,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body class="authing">
+<body class="${start.app ? '' : 'authing'}">
 <div class="app">
   <aside class="side">
     <div class="brand">
@@ -1278,8 +1348,31 @@ export const dashboardHtml = (version: string) => `<!doctype html>
 <dialog id="ask"><div class="ask-card" id="ask-card"></div></dialog>
 <dialog id="imp"><div class="ask-card" id="imp-card"></div></dialog>
 <!-- Sign in, sign up, accept an invite, and the empty state of a person who belongs to no project. Full pages that take the place of the app (body.authing hides it), not a layer over it. -->
-<main id="auth"><a class="auth-brand" href="/" aria-label="Atelier"><span class="glyph">A</span><b>Atelier</b></a><form class="auth-card" id="gate-card" novalidate></form></main>
+<main id="auth" data-kind="${start.kind}"><div class="auth-side"><a class="auth-brand" href="/" aria-label="Atelier"><span class="glyph">A</span><b>Atelier</b></a><form class="auth-card" id="gate-card" novalidate></form></div><div class="auth-art" aria-hidden="true"><svg viewBox="0 0 640 560" font-family="ui-sans-serif,system-ui,sans-serif">
+<rect x="66" y="58" width="500" height="352" rx="18" fill="#C93423"/>
+<rect x="50" y="42" width="500" height="352" rx="18" fill="#FFF7EC"/>
+<path d="M50 60a18 18 0 0 1 18-18h464a18 18 0 0 1 18 18v28H50z" fill="#1B1512"/>
+<circle cx="74" cy="65" r="5.5" fill="#F5523E"/><circle cx="93" cy="65" r="5.5" fill="#F2B45A"/><circle cx="112" cy="65" r="5.5" fill="#6BC992"/>
+<rect x="138" y="54" width="250" height="22" rx="11" fill="#3A302A"/><rect x="152" y="62" width="112" height="6" rx="3" fill="#A6968A"/>
+<clipPath id="aa"><rect x="78" y="116" width="270" height="192" rx="12"/></clipPath>
+<g clip-path="url(#aa)"><rect x="78" y="116" width="270" height="192" fill="#FFD3A1"/><circle cx="270" cy="180" r="34" fill="#F5523E"/>
+<path d="M60 262c50-62 94-58 134-18s88 28 170-22v100H60z" fill="#D98A5B"/><path d="M60 292c70-46 120-26 168-6s80 12 140-18v60H60z" fill="#8C4A35"/><path d="M194 244c-14 22-6 40-30 64h70c-14-20-12-44-40-64z" fill="#7A3D2C"/></g>
+<rect x="376" y="122" width="132" height="14" rx="7" fill="#1B1512"/><rect x="376" y="150" width="146" height="8" rx="4" fill="#DCCFBE"/><rect x="376" y="168" width="118" height="8" rx="4" fill="#DCCFBE"/><rect x="376" y="186" width="134" height="8" rx="4" fill="#DCCFBE"/>
+<rect x="376" y="226" width="146" height="46" rx="10" fill="#F5523E"/><rect x="416" y="245" width="66" height="8" rx="4" fill="#FFF7EC"/>
+<rect x="367" y="217" width="164" height="64" rx="15" fill="none" stroke="#1B1512" stroke-width="3" stroke-dasharray="8 7"/>
+<rect x="78" y="330" width="126" height="8" rx="4" fill="#DCCFBE"/><rect x="78" y="350" width="206" height="8" rx="4" fill="#EADFCF"/>
+<path transform="translate(-14 2)" d="M492 256l10 58 15-17 22 27 13-11-22-27 21-8z" fill="#1B1512" stroke="#FFF7EC" stroke-width="4" stroke-linejoin="round"/>
+<rect x="34" y="342" width="330" height="184" rx="18" fill="#C93423"/><rect x="20" y="328" width="330" height="184" rx="18" fill="#1B1512"/>
+<path d="M54 366v108" stroke="#4A3D35" stroke-width="3"/>
+<g fill="#6BC992"><circle cx="54" cy="366" r="13"/><circle cx="54" cy="420" r="13"/></g><circle cx="54" cy="474" r="13" fill="#F5523E"/>
+<path d="M48 366l4.500 5 8-9.500M48 420l4.500 5 8-9.500" fill="none" stroke="#1B1512" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M50.500 468l8 6-8 6z" fill="#FFF7EC"/>
+<g fill="#FFF7EC" font-size="17" font-weight="600"><text x="84" y="372">Open the page</text><text x="84" y="426">Type the search</text><text x="84" y="480">Save the picture</text></g>
+<g fill="#A6968A" font-size="14" text-anchor="end"><text x="328" y="371">0.8 s</text><text x="328" y="425">1.2 s</text></g>
+<g transform="rotate(5 500 440)"><rect x="428" y="372" width="164" height="150" rx="12" fill="#C93423"/><rect x="418" y="362" width="164" height="150" rx="12" fill="#FFF7EC"/>
+<svg x="428" y="372" width="144" height="100" viewBox="428 372 144 100"><rect x="428" y="372" width="144" height="100" fill="#FFD3A1"/><circle cx="532" cy="404" r="17" fill="#F5523E"/><path d="M420 446c28-32 50-30 72-9s46 14 90-11v60H420z" fill="#D98A5B"/><path d="M420 462c36-24 64-14 90-3s42 6 74-9v40H420z" fill="#8C4A35"/></svg>
+<rect x="430" y="486" width="78" height="8" rx="4" fill="#1B1512"/></g></svg></div></main>
 
+<script type="application/json" id="start">${JSON.stringify({ status: start.status, frame: start.frame }).replace(/</g, '\\u003c')}</script>
 <script>
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
@@ -2755,7 +2848,8 @@ function render(d) {
     if (gateKind !== want && !ownPage()) want === 'confirm' ? showConfirm(d.me) : showNoProject()
     return
   }
-  if (gateKind === 'noproject' || gateKind === 'confirm') closeGate()
+  // The first frame is when there is an app to show: until then the page before it stays.
+  if (document.body.classList.contains('authing') && !ownPage()) closeGate()
   // A reporter follows their tickets here and nothing else: the rest of the page is the team's.
   if (d.role === 'reporter') {
     document.body.dataset.reporter = ''
@@ -3977,6 +4071,7 @@ const APP_TITLE = document.title
    Back works; a redirect the page makes for you is a replaceState, so Back does not trap you in it. */
 function openGate(kind, html, title) {
   gateKind = kind
+  $('auth').dataset.kind = kind
   $('gate-card').innerHTML = html
   document.title = (title || 'Atelier') + ' · Atelier'
   document.body.classList.add('authing')
@@ -4012,8 +4107,20 @@ document.addEventListener('click', (e) => {
 })
 window.addEventListener('popstate', () => { if (document.body.classList.contains('authing') || gateKind) boot() })
 
-const field = (id, label, type, extra) =>
-  '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" ' + (extra || '') + '></div>'
+const field = (id, label, type, extra, beside) =>
+  '<div class="field' + (type === 'password' ? ' has-peek' : '') + '"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" ' + (extra || '') + '>' +
+  (type === 'password' ? '<button class="peek" type="button" data-peek="' + id + '" aria-label="Show password">Show</button>' : '') + (beside || '') + '</div>'
+$('gate-card').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-peek]')
+  if (!b) return
+  const box = $(b.dataset.peek), show = box.type === 'password'
+  box.type = show ? 'text' : 'password'
+  b.textContent = show ? 'Hide' : 'Show'
+  b.setAttribute('aria-label', (show ? 'Hide' : 'Show') + ' password')
+  box.focus()
+})
+/* The one line for what went wrong, or, with good, what went right. */
+function gateSay(text, good) { $('gate-err').className = 'gate-err' + (good ? ' good' : ''); $('gate-err').textContent = text }
 
 /* One form, one submit, one place an error shows. */
 function gateForm(run) {
@@ -4024,9 +4131,9 @@ function gateForm(run) {
     e.preventDefault()
     if (busy) return
     busy = true
-    $('gate-err').textContent = ''
+    gateSay('')
     go.disabled = true
-    try { await run() } catch (err) { $('gate-err').textContent = err.message; go.disabled = false }
+    try { await run() } catch (err) { gateSay(err.message); go.disabled = false }
     busy = false
   }
   // The primary button submits the form; the others (sign out, continue) are buttons of their own.
@@ -4039,8 +4146,7 @@ function showSetup() {
     field('g-name', 'Your name', 'text', 'autocomplete="name" required') +
     field('g-email', 'Email', 'email', 'autocomplete="username" required') +
     field('g-pass', 'Password', 'password', 'autocomplete="new-password" required') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
-    '<div class="actions"><button class="btn primary" id="gate-go">Create account</button></div>', 'Set up')
+    errLine + go('Create account'), 'Set up')
   gateForm(async () => {
     await post('/api/auth.setup', { name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
     afterSignIn()
@@ -4049,15 +4155,13 @@ function showSetup() {
 
 function showLogin(note) {
   const next = nextOf()
-  openGate('login', '<h1>Sign in</h1>' + (note ? '<p>' + esc(note) + '</p>' : '') +
+  openGate('login', '<h1>Sign in</h1>' + (note ? '<p>' + esc(note) + '</p>' : '') + googleButton(next) +
     field('g-email', 'Email', 'email', 'autocomplete="username" required') +
-    field('g-pass', 'Password', 'password', 'autocomplete="current-password" required') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
-    '<div class="actions"><button class="btn primary" id="gate-go">Sign in</button></div>' +
-    googleButton(next) +
-    (mailOn ? '<p class="gate-alt"><a href="/forgot" data-page>Forgot your password?</a></p>' : '') +
+    field('g-pass', 'Password', 'password', 'autocomplete="current-password" required',
+      mailOn ? '<a class="beside" href="/forgot" data-page>Forgot your password?</a>' : '') +
+    errLine + go('Sign in') +
     '<p class="gate-alt">New here? <a href="' + esc(withNext('/signup', next)) + '" data-page>Create an account</a></p>', 'Sign in')
-  $('gate-err').textContent = problem()
+  gateSay(problem())
   gateForm(async () => {
     await post('/api/auth.login', { email: $('g-email').value, password: $('g-pass').value })
     afterSignIn()
@@ -4066,13 +4170,11 @@ function showLogin(note) {
 
 function showSignup() {
   const next = nextOf()
-  openGate('signup', '<h1>Create an account</h1>' +
+  openGate('signup', '<h1>Create an account</h1>' + googleButton(next) +
     field('g-name', 'Your name', 'text', 'autocomplete="name" required') +
     field('g-email', 'Email', 'email', 'autocomplete="username" required') +
     field('g-pass', 'Password', 'password', 'autocomplete="new-password" required') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
-    '<div class="actions"><button class="btn primary" id="gate-go">Create account</button></div>' +
-    googleButton(next) +
+    errLine + go('Create account') +
     '<p class="gate-alt">Already have one? <a href="' + esc(withNext('/signin', next)) + '" data-page>Sign in</a></p>', 'Create an account')
   gateForm(async () => {
     await post('/api/auth.signup', { name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
@@ -4102,16 +4204,13 @@ async function showInvite(status) {
   const done = () => { inviteToken = ''; history.replaceState(null, '', '/'); boot() }
   if (status.signedIn) {
     openGate('invite', '<h1>Join ' + esc(info.project) + '</h1><p>You will be ' + role + ' of this project, as ' + esc(status.signedIn.email) + '.</p>' +
-      '<p class="gate-err" id="gate-err" role="alert"></p>' +
-      '<div class="actions"><button class="btn primary" id="gate-go">Join</button></div>', 'Join ' + info.project)
+      errLine + go('Join'), 'Join ' + info.project)
     return gateForm(async () => { await post('/api/auth.acceptInvite', { token }); done() })
   }
-  openGate('invite', '<h1>Join ' + esc(info.project) + '</h1><p>You are invited as ' + role + '. Make an account to join.</p>' +
+  openGate('invite', '<h1>Join ' + esc(info.project) + '</h1><p>You are invited as ' + role + '. Make an account to join.</p>' + googleButton('/join/' + token) +
     field('g-name', 'Your name', 'text', 'autocomplete="name" required') + field('g-email', 'Email', 'email', 'autocomplete="username" required') +
     field('g-pass', 'Password', 'password', 'autocomplete="new-password" required') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
-    '<div class="actions"><button class="btn primary" id="gate-go">Create account and join</button></div>' +
-    googleButton('/join/' + token) +
+    errLine + go('Create account and join') +
     '<p class="gate-alt">Already have an account? <a href="' + esc(withNext('/signin', '/join/' + token)) + '" data-page>Sign in to join</a></p>', 'Join ' + info.project)
   gateForm(async () => {
     await post('/api/auth.acceptInvite', { token, name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
@@ -4133,8 +4232,9 @@ const PROBLEMS = {
   google_taken: 'That Google account is already connected to another account.',
 }
 const problem = () => PROBLEMS[new URLSearchParams(location.search).get('problem')] || ''
+const G_MARK = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.500c3.540 0 6.710 1.220 9.210 3.600l6.850-6.850C35.900 2.380 30.470 0 24 0 14.620 0 6.510 5.380 2.560 13.220l7.980 6.190C12.430 13.720 17.740 9.500 24 9.500z"/><path fill="#4285F4" d="M46.980 24.550c0-1.570-.150-3.090-.380-4.550H24v9.020h12.940c-.580 2.960-2.260 5.480-4.780 7.180l7.730 6c4.510-4.180 7.090-10.360 7.090-17.650z"/><path fill="#FBBC05" d="M10.530 28.590c-.480-1.450-.760-2.990-.760-4.590s.270-3.140.760-4.590l-7.980-6.190C.920 16.460 0 20.120 0 24c0 3.880.920 7.540 2.560 10.780l7.970-6.190z"/><path fill="#34A853" d="M24 48c6.480 0 11.930-2.130 15.890-5.810l-7.730-6c-2.150 1.450-4.920 2.300-8.160 2.300-6.260 0-11.570-4.220-13.470-9.910l-7.980 6.190C6.510 42.620 14.620 48 24 48z"/></svg>'
 const googleButton = (next) => googleOn
-  ? '<a class="btn g-btn" href="/auth/google/start' + (next ? '?next=' + encodeURIComponent(next) : '') + '">Continue with Google</a>' : ''
+  ? '<a class="btn g-btn" href="/auth/google/start' + (next ? '?next=' + encodeURIComponent(next) : '') + '">' + G_MARK + 'Continue with Google</a><div class="or">or</div>' : ''
 
 function showForgot() {
   openGate('forgot', '<h1>Reset your password</h1><p>We will email you a link to choose a new one.</p>' +
@@ -4179,8 +4279,8 @@ async function showMailed(page, token) {
 
 async function resend(button) {
   button.disabled = true
-  try { await post('/api/auth.sendVerification'); $('gate-err').textContent = ''; button.textContent = 'Sent' }
-  catch (err) { $('gate-err').textContent = err.message; button.disabled = false }
+  try { await post('/api/auth.sendVerification'); gateSay(''); button.textContent = 'Sent' }
+  catch (err) { gateSay(err.message); button.disabled = false }
 }
 
 /* A new account with no project: the address is confirmed before it can make one. */
@@ -4214,24 +4314,29 @@ function showAccount(me, path) {
       openGate('account', '<h1>Check your email</h1><p>Open the link we sent to ' + esc(r.sentTo) + '.</p>' + back, 'Check your email')
     })
   }
-  openGate('account', '<h1>' + esc(me.name) + '</h1><p>' + esc(me.email) + (me.verified ? '' : ' (not confirmed)') + '</p>' + errLine +
-    (me.verified ? '' : '<div class="actions"><button class="btn primary" type="button" id="gate-resend">Send the confirmation email</button></div>') +
-    (me.password ? '<p><a href="/account/password" data-page>Change password</a></p>'
-      : mailOn ? '<p><a href="/forgot" id="set-pass">Set a password</a></p>' : '') +
-    (me.google ? '<p>Google: ' + esc(me.google) + (me.password ? ' <button class="btn sm" type="button" id="g-off">Disconnect</button>' : '') + '</p>'
-      : googleOn ? '<p><a href="/auth/google/start?link=1">Connect Google</a></p>' : '') +
-    (mailOn && me.password ? '<p><a href="/account/email" data-page>Change email</a></p>' : '') +
+  const row = (name, value, action) => '<div><span><b>' + name + '</b>' + value + '</span>' + action + '</div>'
+  openGate('account', '<h1>' + esc(me.name) + '</h1>' + errLine +
+    '<div class="set">' +
+    row('Email', esc(me.email) + (me.verified ? '' : ' (not confirmed)'),
+      !me.verified ? '<button class="btn" type="button" id="gate-resend">Send the link</button>'
+        : mailOn && me.password ? '<a class="btn" href="/account/email" data-page>Change</a>' : '') +
+    (me.password ? row('Password', 'Set', '<a class="btn" href="/account/password" data-page>Change</a>')
+      : mailOn ? row('Password', 'Not set', '<a class="btn" href="/forgot" id="set-pass">Set a password</a>') : '') +
+    (me.google ? row('Google', esc(me.google), me.password ? '<button class="btn" type="button" id="g-off">Disconnect</button>' : '')
+      : googleOn ? row('Google', 'Not connected', '<a class="btn" href="/auth/google/start?link=1">Connect Google</a>') : '') +
+    '</div>' +
+    (!me.verified && mailOn && me.password ? '<p class="gate-alt">Wrong address? <a href="/account/email" data-page>Change it</a></p>' : '') +
     '<p class="gate-alt"><a href="/" data-page>Back to Atelier</a></p>', 'Account')
-  $('gate-err').textContent = problem()
+  gateSay(problem())
   if ($('gate-resend')) $('gate-resend').onclick = () => resend($('gate-resend'))
   if ($('g-off')) $('g-off').onclick = async () => {
-    try { await post('/api/auth.disconnectGoogle'); boot() } catch (err) { $('gate-err').textContent = err.message }
+    try { await post('/api/auth.disconnectGoogle'); boot() } catch (err) { gateSay(err.message) }
   }
   // No password yet: the link that resets one also sets the first.
   if ($('set-pass')) $('set-pass').onclick = async (e) => {
     e.preventDefault()
-    try { await post('/api/auth.forgot', { email: me.email }); $('gate-err').textContent = 'We sent a link to ' + me.email + '.' }
-    catch (err) { $('gate-err').textContent = err.message }
+    try { await post('/api/auth.forgot', { email: me.email }); gateSay('We sent a link to ' + me.email + '.', true) }
+    catch (err) { gateSay(err.message) }
   }
 }
 
@@ -4240,7 +4345,7 @@ function showNoProject() {
   openGate('noproject', '<h1>You are not in a project</h1>' +
     '<p>Make one, or open an invite link an admin sent you.</p>' +
     field('g-name', 'Project name') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
+    errLine +
     '<div class="actions"><button class="btn primary" id="gate-go">Create project</button>' +
     '<button class="btn" type="button" id="gate-out">Sign out</button></div>', 'Welcome')
   $('gate-out').onclick = signOut
@@ -4252,15 +4357,17 @@ function showNoProject() {
 
 /* Where a page load, a sign-in and a lost session all end up: ask the daemon who
    this is, and show whichever screen the answer calls for. */
-async function boot() {
-  let status
-  try { status = await post('/api/auth.status') }
+async function boot(known) {
+  let status = known && known.status
+  try { if (!status) status = await post('/api/auth.status') }
   catch (err) {
     openGate('down', '<h1>Cannot reach Atelier</h1><p>' + esc(err.message) + '</p>', 'Offline')
     return setTimeout(boot, 3000)
   }
   mailOn = !!status.mail
   googleOn = !!status.google
+  // Sent here from an address with a # of its own, which only the browser knew.
+  if (!status.signedIn && location.pathname === '/signin' && location.hash) goPath(withNext('/signin', location.hash), true)
   const path = location.pathname
   const mailed = /^\\/(reset|verify)\\/([A-Za-z0-9_-]+)$/.exec(path)
   if (mailed) return showMailed(mailed[1], mailed[2])
@@ -4286,7 +4393,11 @@ async function boot() {
     return boot()
   }
   if (path.indexOf('/account') === 0) return showAccount(status.signedIn, path)
-  if (gateKind !== 'noproject' && gateKind !== 'confirm') closeGate()
+  if (gateKind !== 'noproject' && gateKind !== 'confirm') {
+    if (latest && !latest.noProject) closeGate()
+    else gateKind = null
+  }
+  if (known && known.frame) render(known.frame)
   if (source) source.close()
   source = new EventSource('/events')
   source.onmessage = (e) => { render(JSON.parse(e.data)) }
@@ -4304,7 +4415,10 @@ async function signOut() {
 }
 $('signout').onclick = signOut
 
-boot()
+// The daemon knew who this is from the cookie and sent the answer with the page, so nothing is asked and
+// nothing is drawn that then turns out to be wrong. Later calls, after signing in or out, ask.
+boot(JSON.parse($('start').textContent))
 </script>
+<i id="drawn" hidden></i>
 </body>
 </html>`

@@ -36,7 +36,7 @@ import { openTabCount } from './db/exploreRepo.ts'
 import * as apps from './db/apps.ts'
 import { MAX_APK, publish, ticketFor } from './http/apps.ts'
 import { PackError, exportProject, importPack, inspectPack, packCounts, MAX_IMPORT_BYTES } from './core/projectpack.ts'
-import { dashboardHtml, isPagePath } from './http/dashboard.ts'
+import { dashboardHtml, isPagePath, pageRedirect } from './http/dashboard.ts'
 import * as accounts from './db/accounts.ts'
 import * as asks from './db/asks.ts'
 import { setMailLog } from './mail.ts'
@@ -47,6 +47,7 @@ import { askCards } from './http/asks.ts'
 import {
   AccessError, accountRoutes, activeProjectFor, authorize, mayMakeProjects, projectCards, roleFor, view, visibleBrowsers,
   type Caller, type Ctx,
+  statusFor,
 } from './http/accounts.ts'
 import { SESSION_COOKIE, SESSION_DAYS, SESSION_HEADER, SIGNIN_ROUTES, UI_HEADER, accessFor, isTeam } from './core/auth.ts'
 import type { ClientMsg } from './ws/protocol.ts'
@@ -490,7 +491,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       return json(res, 403, { ok: false, error: 'this must come from the dashboard' })
     }
     // In use, so the sixty days start again; a page's cookie has a date of its own to move.
-    if (sessionId && url.pathname.startsWith('/api/') && accounts.keepSession(sessionId) && viaCookie) setSessionCookie(res, cookieSecret)
+    if (sessionId && (url.pathname.startsWith('/api/') || isPagePath(url.pathname)) && accounts.keepSession(sessionId) && viaCookie) setSessionCookie(res, cookieSecret)
     // A project token is for /api and /mcp. Nothing else a person's browser reaches.
     if (caller?.kind === 'agent' && !url.pathname.startsWith('/api/') && url.pathname !== '/hook/permission') {
       return json(res, 403, { ok: false, error: 'a project token only opens the API and /mcp' })
@@ -679,7 +680,23 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     }
 
     if (isPagePath(url.pathname) && req.method === 'GET') {
-      const html = dashboardHtml(VERSION)
+      // The document carries this person's own data, so no other origin and no cache may have it.
+      res.removeHeader('access-control-allow-origin')
+      res.setHeader('cache-control', 'private, no-store')
+      const status = statusFor(caller)
+      const signedIn = Boolean(status.signedIn)
+      const frame = signedIn ? (overview(caller as Caller) as { noProject?: boolean }) : null
+      const noProject = Boolean(frame?.noProject)
+      const elsewhere = pageRedirect(url, { accounts: status.accounts, signedIn, noProject })
+      if (elsewhere) {
+        res.writeHead(302, { location: elsewhere })
+        return res.end()
+      }
+      const html = dashboardHtml(VERSION, {
+        status, frame,
+        app: url.pathname === '/',
+        kind: url.pathname.startsWith('/account') ? 'account' : '',
+      })
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'content-length': Buffer.byteLength(html),

@@ -222,15 +222,18 @@ async function enter(ctx: Ctx, account: Account): Promise<unknown> {
   return { account: view(account), ...(ctx.wantsToken ? { ...accounts.openAccess(sessionId), refresh: secret } : {}) }
 }
 
+/** Who is asking, and what this install offers them: the answer a page starts from. */
+export const statusFor = (caller: Caller | null) => ({
+  accounts: accounts.accountsExist(),
+  signedIn: caller?.kind === 'account' ? { ...view(caller.account), ...accounts.waysIn(caller.account.id) } : null,
+  mail: mailOn(),
+  google: googleOn(),
+})
+
 export const accountRoutes: Record<string, AccountHandler> = {
   '/api/devices.sync': deviceSync,
 
-  '/api/auth.status': (_b, _d, ctx) => ({
-    accounts: accounts.accountsExist(),
-    signedIn: ctx.caller.kind === 'account' ? { ...view(ctx.caller.account), ...accounts.waysIn(ctx.caller.account.id) } : null,
-    mail: mailOn(),
-    google: googleOn(),
-  }),
+  '/api/auth.status': (_b, _d, ctx) => statusFor(ctx.caller),
 
   '/api/auth.setup': async (b, _d, ctx) => {
     if (accounts.accountsExist()) throw new Error('this install already has accounts — sign in')

@@ -264,16 +264,38 @@ test('the drawer collapses to icons, and remembers that it did', skip, async () 
   await new Promise((r) => setTimeout(r, 400))
   const closed = (await width()) as number
   assert.ok(closed < open0 / 2, 'collapsed to a strip of icons')
-  // Taken out of the layout, not merely hidden: a label that still occupies its
-  // row keeps the column as wide as its text and scrolls it sideways.
-  assert.equal(
-    await page.evaluate(`getComputedStyle(document.querySelector('.nav .label-text')).display`),
-    'none',
-  )
+  // The icon sits in the middle of the strip, and its words are cut off by its own row.
+  const strip = await page.evaluate(`(() => {
+    const row = document.querySelector('#tab-overview').getBoundingClientRect(), icon = document.querySelector('#tab-overview svg').getBoundingClientRect()
+    const label = document.querySelector('#tab-overview .label-text').getBoundingClientRect()
+    return { off: Math.abs((icon.left + icon.right) / 2 - (row.left + row.right) / 2), hidden: label.left >= row.right && getComputedStyle(document.querySelector('.brand')).overflowX === 'hidden' && document.querySelector('.brand b').getBoundingClientRect().left >= document.querySelector('.brand').getBoundingClientRect().right, sideways: document.querySelector('.side').scrollLeft }
+  })()`) as { off: number; hidden: boolean; sideways: number }
+  assert.ok(strip.off < 1, 'icon is centred, off by ' + strip.off)
+  assert.ok(strip.hidden, 'no part of a word shows')
+  assert.equal(strip.sideways, 0)
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForFunction(`document.querySelectorAll('.kpi').length > 0`, { timeout: 8000 })
   assert.equal(await page.evaluate(`document.documentElement.dataset.drawer`), 'closed')
+  await page.evaluate(`localStorage.removeItem('atelier:drawer')`)
+  await page.close()
+})
+
+test('while the menu collapses and opens, only its edge moves: icons and words stay put', skip, async () => {
+  const page = await open()
+  const run = () => page.evaluate(`new Promise((done) => {
+    const at = () => [...document.querySelectorAll('.brand .glyph, .brand b, .nav svg, .nav .label-text, .side-version')].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.top) + ',' + (getComputedStyle(e).display !== 'none') }).join(' ')
+    const seen = new Set([at()]), widths = new Set()
+    document.getElementById('drawer').click()
+    const end = performance.now() + 450
+    const tick = () => { seen.add(at()); widths.add(Math.round(document.querySelector('.side').getBoundingClientRect().width)); performance.now() < end ? requestAnimationFrame(tick) : done({ places: [...seen], widths: widths.size }) }
+    tick()
+  })`) as Promise<{ places: string[]; widths: number }>
+  for (const way of ['collapsing', 'opening']) {
+    const r = await run()
+    assert.ok(r.widths > 2, way + ' is animated')
+    assert.equal(r.places.length, 1, way + ' moved something: ' + r.places.slice(0, 2).join(' | '))
+  }
   await page.evaluate(`localStorage.removeItem('atelier:drawer')`)
   await page.close()
 })
@@ -2336,6 +2358,114 @@ test('sign in and sign up are pages with addresses of their own, and Back walks 
   // A page that was asked for directly is that page.
   await page.goto(`http://127.0.0.1:${PORT}/signup`)
   await page.waitForFunction(`!!document.getElementById('g-name')`, { timeout: 8000 })
+  await page.close()
+})
+
+/** Every different thing on screen from the moment the document exists, frame by frame, with the API slow. */
+async function watched(secret: string | null, path: string) {
+  const page = await openAsSession(secret, '/privacy')
+  await page.setRequestInterception(true)
+  const asked: string[] = []
+  page.on('request', (r: any) => {
+    const p = new URL(r.url()).pathname
+    if (p.startsWith('/api/') || p === '/events') { asked.push(p); setTimeout(() => r.continue().catch(() => {}), 400) } else r.continue()
+  })
+  await page.evaluateOnNewDocument(`(() => {
+    window.__seen = []
+    const look = () => {
+      const auth = document.getElementById('auth'), app = document.querySelector('.app')
+      if (auth && app) {
+        const now = (auth.getClientRects().length ? 'page:' + (document.querySelector('#gate-card h1')?.textContent || 'blank') : '') + (app.getClientRects().length ? 'app:' + (document.querySelector('.kpi') ? 'filled' : 'empty') : '')
+        if (window.__seen[window.__seen.length - 1] !== now) window.__seen.push(now)
+      }
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })()`)
+  await page.goto(`http://127.0.0.1:${PORT}${path}`, { waitUntil: 'domcontentloaded' })
+  await new Promise((r) => setTimeout(r, 1000))
+  return { page, asked, seen: (await page.evaluate(`window.__seen`)) as string[], at: (await page.evaluate(`location.pathname + location.hash`)) as string }
+}
+
+test('a page load shows the right page from its first frame, and never another one', skip, async () => {
+  const user = makeUser(repo.createProject('First frame').id, 'first-frame@example.com')
+  const nobody = accounts.createAccount('no-project-frame@example.com', 'Nobody Yet', 'not-a-real-hash')
+  const alone = accounts.openSession(nobody.id).secret
+  const cases: [string, string | null, string, string, string][] = [
+    ['signed in, the app', user.secret, '/', '/', 'app:filled'],
+    ['signed in, a section', user.secret, '/#assets', '/#assets', 'app:filled'],
+    ['signed in, the sign-in address', user.secret, '/signin', '/', 'app:filled'],
+    ['signed in, the account page', user.secret, '/account', '/account', 'page:Plain User'],
+    ['signed out, the app', null, '/', '/signin', 'page:Sign in'],
+    ['signed out, sign up', null, '/signup', '/signup', 'page:Create an account'],
+    ['in no project', alone, '/', '/welcome', 'page:You are not in a project'],
+  ]
+  for (const [name, secret, path, at, only] of cases) {
+    const r = await watched(secret, path)
+    assert.deepEqual(r.seen, [only], name)
+    assert.equal(r.at, at, name)
+    assert.ok(!r.asked.includes('/api/auth.status'), name + ': the page already knows who this is')
+    await r.page.close()
+  }
+})
+
+test('signing in goes from the form to the filled app, with nothing in between', skip, async () => {
+  const project = repo.createProject('Between')
+  const { hashPassword } = await import('../src/core/auth.ts')
+  const a = accounts.createAccount('between@example.com', 'Be Tween', await hashPassword('a fine password'))
+  accounts.grant(a.id, project.id, 'user')
+  const { page } = await watched(null, '/signin')
+  await page.type('#g-email', 'between@example.com')
+  await page.type('#g-pass', 'a fine password')
+  await page.click('#gate-go')
+  await page.waitForFunction(`location.pathname === '/' && !document.body.classList.contains('authing')`, { timeout: 8000 })
+  assert.deepEqual(await page.evaluate(`window.__seen`), ['page:Sign in', 'app:filled'])
+  await page.close()
+})
+
+test('the server sends each person to their page, and the page is theirs alone', async () => {
+  const user = makeUser(repo.createProject('Sent there').id, 'sent-there@example.com')
+  const get = (path: string, secret?: string) => fetch(`http://127.0.0.1:${PORT}${path}`, { redirect: 'manual', headers: secret ? { cookie: 'atelier_session=' + secret } : {} })
+  const to = async (path: string, secret?: string) => (await get(path, secret)).headers.get('location')
+  assert.equal(await to('/'), '/signin')
+  assert.equal(await to('/account/email'), '/signin?next=%2Faccount%2Femail')
+  assert.equal(await to('/', 'a-session-that-ended'), '/signin')
+  assert.equal(await to('/signin?next=%23runs', user.secret), '/#runs')
+  assert.equal(await to('/signin?next=%2Faccount', user.secret), '/account')
+  for (const next of ['https://example.com', '//example.com', '/join/../x', 'javascript:1']) {
+    assert.equal(await to('/signin?next=' + encodeURIComponent(next), user.secret), '/', next)
+  }
+  assert.equal(await to('/?invite=abc'), '/join/abc')
+  const own = await get('/', user.secret)
+  assert.equal(own.status, 200)
+  assert.equal(own.headers.get('access-control-allow-origin'), null)
+  assert.match(own.headers.get('cache-control') ?? '', /no-store/)
+  assert.match(await own.text(), /sent-there@example\.com/)
+  assert.doesNotMatch(await (await get('/signin')).text(), /@example\.com/)
+})
+
+test('the sign-in pages fit a small phone, line up, and can show what was typed as a password', skip, async () => {
+  const page = await openAsSession(null, '/signin')
+  await page.waitForSelector('#g-pass')
+  await page.type('#g-pass', 'typed')
+  const box = () => page.evaluate(`(() => { const i = document.getElementById('g-pass'); return i.type + ' ' + i.value })()`)
+  assert.equal(await box(), 'password typed')
+  await page.click('.peek')
+  assert.equal(await box(), 'text typed')
+  await page.click('.peek')
+  assert.equal(await box(), 'password typed')
+  // The picture is beside the form on a wide window and gone on a narrow one.
+  const art = () => page.evaluate(`document.querySelector('.auth-art').getBoundingClientRect().width`)
+  assert.ok((await art()) > 300)
+  for (const path of ['/signin', '/signup']) {
+    await page.setViewport({ width: 360, height: 640 })
+    await page.goto(`http://127.0.0.1:${PORT}${path}`)
+    await page.waitForSelector('#g-pass')
+    assert.equal(await art(), 0)
+    assert.ok(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`), path + ' scrolls sideways')
+    const widths = await page.evaluate(`[...document.querySelectorAll('#gate-card input, #gate-card .btn')].map((e) => Math.round(e.getBoundingClientRect().width))`) as number[]
+    assert.equal(new Set(widths).size, 1, path + ' has boxes and buttons of different widths: ' + widths)
+  }
   await page.close()
 })
 

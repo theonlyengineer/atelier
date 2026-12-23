@@ -565,6 +565,15 @@ its hash routes. Moving between auth pages is a `pushState` so Back works; a red
 `replaceState` so Back is not trapped; asking for the app signed out goes to `/signin?next=<hash>` and signing in
 returns there (only a hash or a `/join/` address is accepted as `next`). A regex in the dashboard's template literal needs its
 backslashes doubled.
+**The daemon decides which page a load is, before sending anything** (`pageRedirect`; Nizar's rule, 2026-12-23: the login
+page is never drawn for somebody signed in). The cookie is HttpOnly, so only the server can know: it redirects, and it puts
+who is asking and the first frame inside the document (`#start`), from which the page draws itself before the first paint.
+Never serve a page that shows one thing and asks later whether it was right, and never hide that with a delay or a
+spinner. After signing in the form stays until the first frame is there. The document is personal: `no-store`, no CORS header.
+**They are designed as one set, and built from shared pieces** (`field`, `errLine`, `go`, `googleButton`, `gateSay`): the form
+beside a picture of the product, which is dropped below 900px and on `/account`. Every button is the full width and the same
+height, labels are in sentence case, and the picture is inline SVG with nothing fetched. A new page uses the same pieces;
+look at it in both themes and at 360px before calling it done.
 
 **Anyone who can reach the daemon may sign up** (`auth.signup`, the sign-in page's *Create an account*). That account belongs to no project and grants nothing: its owner makes a project or opens an invite. Do not gate signup; an invite is how someone gets *into* a project, and its role.
 
