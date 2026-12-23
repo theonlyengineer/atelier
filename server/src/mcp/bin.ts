@@ -9,10 +9,10 @@
  * process spawned for them; both routes build the same server from `tools.ts`.
  */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { httpCall } from './client.ts'
+import { daemonOrigin, httpCall } from './client.ts'
 import { createSession } from './session.ts'
 import { buildServer } from './tools.ts'
 
-const server = buildServer(createSession(httpCall))
+const server = buildServer(createSession(httpCall), { origin: daemonOrigin })
 
 await server.connect(new StdioServerTransport())

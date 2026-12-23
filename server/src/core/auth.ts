@@ -3,30 +3,49 @@
  * receive, so every rule here is testable on its own and the daemon only has to
  * apply them.
  *
- * Two roles, per project: `admin` and `user`. A user can do everything in a
- * project except open its settings; an admin can also do that. The settings page
- * is the one a person's mistakes there cost somebody else — it holds the
- * project's credential, its deletion and its membership — so the line is drawn
- * around exactly that page and its routes, and nowhere else.
+ * Three roles, per project: `admin`, `user` and `reporter`. A user can do
+ * everything in a project except open its settings; an admin can also do that.
+ * The settings page is the one a person's mistakes there cost somebody else — it
+ * holds the project's credential, its deletion and its membership — so the line
+ * is drawn around exactly that page and its routes, and nowhere else.
+ *
+ * A reporter is a customer or a tester who files tickets and follows them, and
+ * does nothing else: no connection file, no runs, no assets, no workflows. The
+ * list of what they may call is REPORTER_ROUTES, an allow-list, because the
+ * default for a new route is a member route and a member route is far too much
+ * for someone who is not part of the team.
  */
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 
-export type Role = 'admin' | 'user'
-export const ROLES: readonly Role[] = ['admin', 'user']
+export type Role = 'admin' | 'user' | 'reporter'
+export const ROLES: readonly Role[] = ['admin', 'user', 'reporter']
 
-export const isRole = (v: unknown): v is Role => v === 'admin' || v === 'user'
+export const isRole = (v: unknown): v is Role => v === 'admin' || v === 'user' || v === 'reporter'
+
+/** Part of the team: may work in the project, and its agent may drive their browser. */
+export const isTeam = (role: Role | null): boolean => role === 'admin' || role === 'user'
 
 /** The session cookie. HttpOnly: a page's script never needs to read it. */
 export const SESSION_COOKIE = 'atelier_session'
-/** Sent by the extension, which has no cookie jar worth trusting. */
+/** An access token, sent by the extension and the phone app: neither has a cookie jar worth trusting. */
 export const SESSION_HEADER = 'x-atelier-session'
 /** Required on a cookie-authenticated write. It is not in the CORS allow-list, so
  *  a page on another origin cannot get a preflight past it. */
 export const UI_HEADER = 'x-atelier-ui'
 
-export const SESSION_DAYS = 30
+/** How long a sign-in lasts without being used. Using it starts the count again. */
+export const SESSION_DAYS = 60
+/** How long an access token lasts. Its expiry signs nobody out: the client trades its
+ *  refresh token for another. */
+export const ACCESS_MINUTES = 60
+/** Routes that make or renew a sign-in, so a dead access token sent with one is ignored.
+ *  Every other route answers it with 401, the public ones too: told "nobody is signed in",
+ *  a client would show the login to somebody who only needed a new token. */
+export const SIGNIN_ROUTES: ReadonlySet<string> = new Set([
+  '/api/auth.refresh', '/api/auth.login', '/api/auth.signup', '/api/auth.setup',
+  '/api/auth.exchange', '/api/auth.forgot', '/api/auth.linkInfo', '/api/auth.reset', '/api/auth.verify',
+])
 export const INVITE_DAYS = 7
-export const MIN_PASSWORD = 10
 
 export function normaliseEmail(raw: unknown): string {
   const email = String(raw ?? '').trim().toLowerCase()
@@ -38,8 +57,7 @@ export function normaliseEmail(raw: unknown): string {
 
 export function checkPassword(raw: unknown): string {
   const password = String(raw ?? '')
-  if (password.length < MIN_PASSWORD) throw new Error(`a password needs at least ${MIN_PASSWORD} characters`)
-  if (password.length > 200) throw new Error('that password is too long')
+  if (!password) throw new Error('a password is required')
   return password
 }
 
@@ -100,12 +118,34 @@ export const ADMIN_ROUTES: ReadonlySet<string> = new Set([
   '/api/invites.list',
   '/api/invites.create',
   '/api/invites.revoke',
+  // Which sites the QA button appears on. Not an agent tool, like the rest of the
+  // project's own settings: a string in a config file must not decide what a
+  // customer's browser draws on a page.
+  '/api/qa.domains.get',
+  '/api/qa.domains.set',
+])
+
+/** Every route a reporter may call, and no other member route. Tickets are further
+ *  narrowed in the handler: a reporter reaches only their own. */
+export const REPORTER_ROUTES: ReadonlySet<string> = new Set([
+  '/api/qa.config',
+  '/api/tickets.create',
+  '/api/tickets.list',
+  '/api/tickets.get',
+  '/api/tickets.comment',
+  '/api/tickets.update',
+  '/api/tickets.delete',
 ])
 
 /** Routes about the account rather than a project: no membership is asked for. */
 export const ACCOUNT_ROUTES: ReadonlySet<string> = new Set([
+  '/api/devices.sync',
   '/api/auth.me',
   '/api/auth.logout',
+  '/api/auth.sendVerification',
+  '/api/auth.changePassword',
+  '/api/auth.changeEmail',
+  '/api/auth.disconnectGoogle',
   '/api/projects.list',
   '/api/projects.create',
   '/api/projects.activate',
@@ -122,6 +162,15 @@ export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   '/api/auth.status',
   '/api/auth.setup',
   '/api/auth.login',
+  '/api/auth.refresh',
+  '/api/auth.signup',
+  // Trades the one-time code a Google sign-in ends with; useless without its verifier.
+  '/api/auth.exchange',
+  // What a link in a mail opens: whoever holds the link is the person it was sent to.
+  '/api/auth.forgot',
+  '/api/auth.linkInfo',
+  '/api/auth.reset',
+  '/api/auth.verify',
   '/api/auth.inviteInfo',
   '/api/auth.acceptInvite',
 ])
@@ -140,6 +189,7 @@ export function mayCall(path: string, role: Role | null): boolean {
   const need = accessFor(path)
   if (need === 'public' || need === 'account') return true
   if (role === null) return false
+  if (role === 'reporter') return need === 'member' && REPORTER_ROUTES.has(path)
   return need === 'member' ? true : role === 'admin'
 }
 

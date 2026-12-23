@@ -5,8 +5,8 @@
  * Nothing here limits what the agent may do; what it should and should not do is
  * decided by the agent and its model. What is kept is only what makes it work:
  *
- *   • A switch the person has. Exploring is on by default and "Turn off" in the
- *     popup turns it off; nothing in this file acts on a page while it is off.
+ *   • A switch the person has. Exploring is on by default and "Web exploring" in the
+ *     popup's Settings turns it off; nothing in this file acts on a page while it is off.
  *     The browser shows its own "debugging this browser" bar whenever a tab is
  *     attached, which is the browser being honest and stays.
  *   • Any tab can be driven, whoever opened it. A tab the agent opened is closed
@@ -64,7 +64,17 @@ function mutate(fn) {
 }
 /** kind: true for a tab opened here, 'popup' for one an owned tab opened, 'adopted'
  *  for one the person handed over. An adopted tab is theirs: it is released, never closed. */
-const own = (tabId, kind = true) => mutate((o) => { o[tabId] = kind })
+// A page the agent takes over is not one for a person to be filing tickets from: its button
+// would be in the agent's screenshots and under its pointer.
+const own = (tabId, kind = true) => mutate((o) => { o[tabId] = kind }).then((r) => {
+  chrome.tabs.sendMessage(tabId, { t: 'qa.hide' }).catch(() => {})
+  return r
+})
+
+/** Is this tab one the agent is driving? Read by the QA button, which stays off such tabs. */
+export async function isExploreTab(tabId) {
+  return !!(await owned())[tabId]
+}
 const disown = (tabId) => mutate((o) => (tabId in o ? (delete o[tabId], true) : false))
 
 /** The way a command gets a tab: any tab the browser has. */
@@ -433,7 +443,7 @@ export async function handleExplore(msg, send) {
   const { id, op, args } = msg
   try {
     if (!(await exploreAllowed())) {
-      throw fail('not_allowed', 'Exploring is off in this browser. Open the Atelier popup and choose Allow exploring.')
+      throw fail('not_allowed', 'Exploring is off in this browser. Turn on Web exploring in the Atelier popup, under Settings.')
     }
     const fn = OPS[op]
     if (!fn) throw fail('unknown_op', 'This extension does not know ' + op + ' — update it from the dashboard.')
@@ -1243,7 +1253,7 @@ const SELECTORS_FN = function () {
     }
   }
   const candidates = list.map((c) => {
-    const found = matching(c)
+    const found = matching(c).filter((n) => !n.closest('#atelier-root, #atelier-qa-root, #atelier-toast'))
     return { strategy: c.strategy, value: c.value, score: c.score, matches: found.length, first: found[0] === el }
   })
   const line = (el.innerText || el.textContent || '').split('\n').map((t) => t.trim()).find(Boolean) || ''

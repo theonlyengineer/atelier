@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>New ticket</title>
+    <link rel="stylesheet" href="composer.css" />
+  </head>
+  <body>
+    <form id="form" autocomplete="off">
+      <header>
+        <div>
+          <h1 id="heading">New ticket</h1>
+          <p id="where" class="muted"></p>
+        </div>
+        <button type="button" id="close" class="icon" aria-label="Close" title="Close (Esc)">✕</button>
+      </header>
+
+      <main>
+        <fieldset class="kinds" aria-label="What kind of ticket">
+          <label><input type="radio" name="kind" value="bug" checked /><span>Bug</span></label>
+          <label><input type="radio" name="kind" value="improvement" /><span>Idea</span></label>
+          <label><input type="radio" name="kind" value="task" /><span>Task</span></label>
+          <label><input type="radio" name="kind" value="question" /><span>Question</span></label>
+        </fieldset>
+
+        <div class="row">
+          <div class="field">
+            <textarea id="desc" rows="4" placeholder="What happened?" aria-label="Description"></textarea>
+            <button type="button" id="mic" class="mic" aria-pressed="false" aria-label="Dictate" title="Dictate">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" /></svg>
+            </button>
+          </div>
+          <p id="interim" class="interim" aria-live="polite" hidden></p>
+          <p id="voice-note" class="note" role="status" hidden></p>
+        </div>
+
+        <section id="preview" class="preview" aria-label="Screenshot">
+          <button type="button" id="thumb" class="thumb" aria-expanded="false" title="Show the screenshot">
+            <img id="shot" alt="Screenshot that will be attached" />
+            <span id="picked"></span>
+          </button>
+          <div class="tabs" id="shot-tabs" role="tablist" hidden></div>
+          <p id="shot-note" class="note" hidden></p>
+        </section>
+
+        <div id="name-row" class="row" hidden>
+          <input id="name" type="text" maxlength="80" placeholder="Your name" aria-label="Your name" />
+        </div>
+
+        <details>
+          <summary>More options</summary>
+          <div class="more">
+            <input id="title" type="text" maxlength="200" placeholder="Title (optional)" aria-label="Title" />
+            <label id="project-row" class="row inline" hidden>Project <select id="project"></select></label>
+            <label class="row inline">Priority
+              <select id="priority">
+                <option value="low">Low</option>
+                <option value="normal" selected>Normal</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </label>
+            <label class="check" id="errors-row"><input type="checkbox" id="inc-errors" checked /> <span id="inc-errors-text"></span></label>
+            <label class="check" id="html-row"><input type="checkbox" id="inc-html" checked /> Include element code</label>
+          </div>
+        </details>
+      </main>
+
+      <footer>
+        <p id="error" class="error" role="alert" hidden></p>
+        <button type="submit" id="submit" class="primary">File ticket</button>
+      </footer>
+    </form>
+    <script type="module" src="composer.js"></script>
+  </body>
+</html>

@@ -11,6 +11,7 @@
  * Built per session rather than once at module scope: an McpServer connects to
  * exactly one transport, so a session gets its own.
  */
+import { registerAppTools } from './apps.ts'
 import { annotationsFor } from './annotations.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -32,7 +33,7 @@ const askForProject = (choices: Array<{ slug: string; name: string }>) =>
       choices.map((p) => `  • ${p.slug} — ${p.name}`).join('\n'),
   )
 
-export function buildServer(session: Session, options: { explore?: boolean } = {}): McpServer {
+export function buildServer(session: Session, options: { explore?: boolean; origin?: () => string } = {}): McpServer {
   // Named exactly as the tools below already call them, so the tool bodies are
   // untouched by the move from module scope to a per-session factory.
   const { call, boundProject, bindProject } = session
@@ -165,17 +166,17 @@ export function buildServer(session: Session, options: { explore?: boolean } = {
           (here
             ? `Working in project "${here.slug}" (${here.name}).\n`
             : `This session is not tied to a project yet — call list_projects, ask which one, then use_project.\n`) +
-            `Daemon ${o.version} on 127.0.0.1:${o.port}, up ${Math.round(o.uptimeSeconds / 60)}m\n` +
+            `Daemon ${o.version}, up ${Math.round(o.uptimeSeconds / 60)}m\n` +
             `Browsers attached: ${browsers}\n` +
             `Workflows: ${o.counts.workflows} active · Drafts awaiting review: ${o.counts.drafts}\n` +
             `Jobs: ${o.jobs.length} in flight (${blocked.length} blocked) · Assets: ${o.counts.assets}` +
             (blocked.length
-              ? `\n\nBlocked and waiting for a human:\n` +
+              ? `\n\nBlocked and waiting for a human, who can resume them on the dashboard's Warnings page:\n` +
                 blocked.map((j: any) => `  ${j.workflowName}: ${j.blockedReason}`).join('\n')
               : '') +
             (o.counts.disabled ? `\nDisabled: ${o.counts.disabled} — not listed and cannot run` : '') +
             (o.pendingActivation?.length
-              ? `\n\nRecorded and awaiting the human's confirmation in the popup:\n` +
+              ? `\n\nRecorded and awaiting the human's activation, in the popup or on the dashboard:\n` +
                 o.pendingActivation.map((n: string) => `  ${n}`).join('\n')
               : '') +
             (o.unhealthy?.length
@@ -556,6 +557,110 @@ export function buildServer(session: Session, options: { explore?: boolean } = {
       } catch (e) {
         return fail((e as Error).message)
       }
+    },
+  )
+
+  /* -------------------------------------------------------------- tickets */
+
+  const ticketLine = (t: any) =>
+    `${t.ref}  [${t.status}]  ${t.kind}${t.priority !== 'normal' ? ' · ' + t.priority : ''}  ${t.title}${t.titleStandingIn ? ' (title composed, none was written)' : ''}\n` +
+    `    ${t.host || t.url}  ·  by ${t.reporter || 'someone'}  ·  updated ${t.updatedAt}${t.assignee ? '  ·  ' + t.assignee : ''}`
+
+  server.registerTool(
+    'list_tickets',
+    {
+      title: 'List tickets filed by QA and customers',
+      description:
+        'Tickets that people filed from a page: bugs, improvements, tasks and questions, each with the page it was filed on. Defaults to the work that is still open, meaning every status the team has not marked finished; pass status to look at particular ones. The statuses are labels the team makes and arranges as the columns of a board, so the result lists the ones this project has. Newest change first. Open one with get_ticket.',
+      inputSchema: {
+        status: z.array(z.string()).optional().describe('Which statuses, by name ("In progress" or in_progress). Default: every status that is not finished.'),
+        kind: z.array(z.enum(['bug', 'improvement', 'task', 'question'])).optional(),
+        domain: z.string().optional().describe('Only tickets filed on this host, e.g. "app.example.com".'),
+        text: z.string().optional().describe('Words in the title, description, page, address or reporter.'),
+        assignee: z.string().optional().describe('Only tickets assigned to this name. An empty string means unassigned.'),
+        since: z.string().optional().describe('Only tickets changed after this ISO time. Use it to ask "anything new?".'),
+        limit: z.number().int().min(1).max(200).optional().describe('Default 50.'),
+        offset: z.number().int().min(0).optional(),
+      },
+    },
+    async (a) => {
+      const r = await call<any>('/api/tickets.list', {
+        ...(a.status?.length ? { status: a.status } : { open: true }), kind: a.kind, host: a.domain, text: a.text,
+        assignee: a.assignee, since: a.since, limit: a.limit, offset: a.offset,
+      })
+      const counts = r.statuses.map((s: { name: string; finished: boolean }) => `${s.name}${s.finished ? ' (finished)' : ''} ${r.counts[s.name] ?? 0}`).join(', ')
+      if (!r.tickets.length) return text(`No tickets match.\nIn the project: ${counts}.`)
+      return text(`${r.tickets.length} of ${r.total} shown. In the project: ${counts}.\n\n${r.tickets.map(ticketLine).join('\n')}`)
+    },
+  )
+
+  server.registerTool(
+    'get_ticket',
+    {
+      title: 'Read a ticket in full',
+      description:
+        'Everything a ticket holds: what the person wrote, the address and page title, the element they pointed at (name, selectors, a trimmed copy of its markup, its position and styles), the browser and window it was filed from, errors the page logged, the screenshots (as images), and the history of comments and status changes. To see it for yourself, explore_open the address and use explore_find or explore_selectors with the selectors given. This is the reporter\'s account, not yours: check it before acting on it.',
+      inputSchema: { ticket: z.string().describe('The reference, "T-12" or 12.') },
+    },
+    async ({ ticket }) => {
+      const t = await call<any>('/api/tickets.get', { id: ticket, images: true })
+      const sel = t.selection
+      const lines = [
+        `${t.ref}  [${t.status}]  ${t.kind}  priority ${t.priority}`,
+        `Title: ${t.title}${t.titleStandingIn ? '  (composed: nobody wrote a title)' : ''}`,
+        `Filed by ${t.reporter || 'someone'} at ${t.createdAt}; last change ${t.updatedAt}${t.assignee ? `; assigned to ${t.assignee}` : ''}`,
+        `Page: ${t.url}${t.pageTitle ? `  (“${t.pageTitle}”)` : ''}`,
+        '',
+        t.description ? `What they wrote:\n${t.description}` : 'They wrote no description.',
+      ]
+      if (sel) {
+        lines.push('', 'What they pointed at:', JSON.stringify(sel, null, 2))
+      } else {
+        lines.push('', 'They submitted the whole page rather than one element.')
+      }
+      if (Object.keys(t.env ?? {}).length) lines.push('', 'Where it was filed from:', JSON.stringify(t.env, null, 2))
+      if (t.errors?.length) lines.push('', `The page logged ${t.errors.length} error${t.errors.length === 1 ? '' : 's'} before this was filed:`, ...t.errors.map((e: any) => '  ' + (typeof e === 'string' ? e : JSON.stringify(e))))
+      if (t.events?.length) {
+        lines.push('', 'History:')
+        for (const e of t.events) lines.push(`  ${e.at}  ${e.by}${e.to ? `  ${e.from} → ${e.to}` : ''}${e.body ? `: ${e.body}` : ''}`)
+      }
+      lines.push('', `To see it yourself: explore_open ${t.url}${sel?.selectors?.length ? `, then explore_find for ${JSON.stringify(sel.selectors[0])}` : ''}.`)
+      lines.push(`When you start on it: update_ticket with the status that means in progress and expect ${t.status}, so nobody else takes it too.`)
+      return {
+        content: [
+          { type: 'text' as const, text: lines.join('\n') },
+          ...(t.images ?? []).flatMap((i: any) => [
+            { type: 'text' as const, text: `Screenshot (${i.role}):` },
+            { type: 'image' as const, data: i.base64, mimeType: i.mime },
+          ]),
+        ],
+      }
+    },
+  )
+
+  server.registerTool(
+    'update_ticket',
+    {
+      title: 'Move a ticket on, or say something on it',
+      description:
+        'Change a ticket\'s status, priority, kind, title or assignee, and/or add a comment that the reporter will read. Status is one of the labels the team made for this project (list_tickets shows them, in board order, the first being where new tickets land). When you start, move it out of the first one (pass expect with that status so that if another agent already took it you are told rather than doing the work twice); when the fix is in and ready for a person to check, move it to the status that fits, with a comment saying what you changed; when you cannot go on without someone, say so in a comment (or use ask_human). Finished statuses are usually a person\'s call. Every change records that it was you.',
+      inputSchema: {
+        ticket: z.string().describe('The reference, "T-12" or 12.'),
+        status: z.string().optional().describe('The name of a status this project has; the error lists them if it is not one.'),
+        comment: z.string().optional().describe('What you did or need. Written for the person who filed it.'),
+        expect: z.string().optional().describe('Only change it if it is in this status right now.'),
+        priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+        kind: z.enum(['bug', 'improvement', 'task', 'question']).optional(),
+        title: z.string().optional().describe('A title, when the reporter wrote none.'),
+        assignee: z.string().optional().describe('Who is on it. Empty clears it.'),
+      },
+    },
+    async (a) => {
+      const r = await call<any>('/api/tickets.update', {
+        id: a.ticket, status: a.status, comment: a.comment, expect: a.expect, priority: a.priority, kind: a.kind, title: a.title, assignee: a.assignee,
+      })
+      if (!r.updated) return fail(`Not changed: ${r.reason}.`)
+      return text(`${r.ticket.ref} is ${r.ticket.status}${r.ticket.assignee ? `, assigned to ${r.ticket.assignee}` : ''}.`)
     },
   )
 
@@ -1142,6 +1247,8 @@ export function buildServer(session: Session, options: { explore?: boolean } = {
   // Only where the daemon serves the session itself, behind a project token: the
   // spawned stdio process reaches the daemon over the HTTP API, which does not
   // carry exploring (see agentRoutes).
+  registerAppTools(server, session, options.origin)
+
   if (options.explore) registerExploreTools(server, session)
 
   return server

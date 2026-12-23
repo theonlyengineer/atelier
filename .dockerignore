@@ -5,3 +5,5 @@ docs
 .git
 .gstack
 *.md
+.env
+.env.*

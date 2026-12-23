@@ -16,6 +16,7 @@ import { accountsExist } from '../db/accounts.ts'
 import { agentRoutes, routes, type ApiDeps } from '../http/api.ts'
 import { accountRoutes, authorize, type Caller, type Ctx } from '../http/accounts.ts'
 import { accessFor } from '../core/auth.ts'
+import { PUBLIC_ORIGIN } from '../paths.ts'
 import type { RawCall } from './session.ts'
 
 export function directCall(deps: () => ApiDeps, projectId: string, accountId: string | null = null): RawCall {
@@ -30,7 +31,7 @@ export function directCall(deps: () => ApiDeps, projectId: string, accountId: st
     return repo.withProject(scope, () => {
       if (route) return route(body, deps(), caller)
       const ctx: Ctx = {
-        caller, remote: 'mcp', sessionSecret: '', wantsToken: false,
+        caller, remote: 'mcp', sessionId: null, wantsToken: false, origin: PUBLIC_ORIGIN,
         startSession: () => {}, endSession: () => {},
       }
       return accountRoute!(body, deps(), ctx)

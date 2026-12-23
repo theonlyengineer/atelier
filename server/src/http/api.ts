@@ -18,6 +18,9 @@ import { runExplore, ExploreError } from '../core/explore.ts'
 import type { Workflow, WorkflowStatus } from '../types.ts'
 import { visibleBrowsers, type Caller } from './accounts.ts'
 import { askRoutes } from './asks.ts'
+import { ticketRoutes } from './tickets.ts'
+import { appRoutes } from './apps.ts'
+import { isTeam } from '../core/auth.ts'
 
 export interface ApiDeps {
   hub: Hub
@@ -40,7 +43,7 @@ type Handler = (body: any, deps: ApiDeps, caller?: Caller) => unknown
  * dashboard sat on stale data until the 25-second heartbeat came round.
  * Read-only is the exception you have to opt into.
  */
-const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health', 'export', 'me', 'inviteInfo', 'wait'])
+const READ_ONLY = new Set(['list', 'get', 'read', 'status', 'health', 'export', 'me', 'inviteInfo', 'linkInfo', 'forgot', 'wait', 'config'])
 
 export function mutates(path: string): boolean {
   const verb = path.split('.').pop() ?? ''
@@ -53,6 +56,8 @@ const missing = (name: string) => {
 
 export const routes: Record<string, Handler> = {
   ...askRoutes,
+  ...ticketRoutes,
+  ...appRoutes,
 
   /* ------------------------------------------------------------ projects */
 
@@ -523,7 +528,7 @@ export const agentRoutes: Record<string, Handler> = {
     // With accounts, a browser is a person's, and an agent in this project may
     // drive only the browsers of people who are in it.
     const hub = accounts.accountsExist()
-      ? d.hub.scoped((c) => c.accountId !== null && accounts.roleIn(c.accountId, projectId) !== null)
+      ? d.hub.scoped((c) => c.accountId !== null && isTeam(accounts.roleIn(c.accountId, projectId)))
       : d.hub
     return runExplore(hub, projectId, String(op), args, caller?.kind === 'agent' ? caller.accountId : null)
   },

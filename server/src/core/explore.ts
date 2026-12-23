@@ -100,7 +100,7 @@ function clientFor(hub: Hub, profileId: string | null, want?: string, owner?: st
       throw new ExploreError(`No connected browser is called "${want}". Connected: ${all.map((c) => `"${c.label}"`).join(', ')} (explore_browsers lists them).`, 'no_browser')
     }
     if (named.length > 1) throw new ExploreError(`More than one browser is called "${want}"; use its id from explore_browsers.`, 'no_browser')
-    if (!named[0]!.explore) throw new ExploreError(`Exploring is off in "${named[0]!.label}". The person has to allow it in that browser's Atelier popup.`, 'not_allowed')
+    if (!named[0]!.explore) throw new ExploreError(`Exploring is off in "${named[0]!.label}". The person has to turn on Web exploring in that browser's Atelier popup, under Settings.`, 'not_allowed')
     return named[0]!
   }
   // An agent that belongs to a person drives that person's browser unless it names another.
@@ -121,7 +121,7 @@ function clientFor(hub: Hub, profileId: string | null, want?: string, owner?: st
   return allowed
 }
 const offError = () =>
-  new ExploreError('Exploring is off in this browser. Ask the person to open the Atelier popup and choose “Allow exploring”, then try again.', 'not_allowed')
+  new ExploreError('Exploring is off in this browser. Ask the person to open the Atelier popup and turn on Web exploring under Settings, then try again.', 'not_allowed')
 
 function ensureGroup(projectId: string, name: string, color?: string) {
   const clean = name.trim().slice(0, 60)

@@ -25,7 +25,7 @@ Three steps, and there is nothing to configure between them.
 docker compose up -d
 ```
 
-No `.env`, no environment variables, nothing to generate. State lives on a named
+No `.env` you have to write, nothing to generate. State lives on a named
 volume, so workflows, assets and tokens survive a rebuild.
 
 *(If you would rather run it on the host: `npm install && npm run build && npm
@@ -37,9 +37,22 @@ password. The account you make becomes admin of every project. Invite others fro
 an *admin* (can open project settings) or a *user* (can use everything else).
 The extension asks you to sign in from its popup.
 
+**Email (optional).** With a Brevo API key Atelier can confirm addresses, reset forgotten passwords and
+mail invites. Put two lines in `.env` beside `docker-compose.yaml` and run `docker compose up -d`:
+
+```
+ATELIER_MAIL_KEY=<API key, allowed to send transactional email>
+ATELIER_MAIL_FROM=Atelier <atelier@your-domain>
+```
+
+For *Continue with Google*, make an OAuth **web** client in Google Cloud whose redirect address is
+`<your address>/auth/google/callback`, and add `ATELIER_GOOGLE_ID` and `ATELIER_GOOGLE_SECRET` the same way.
+
+The sender has to be verified at Brevo. Without these lines everything works except what needs them.
+
 **2. Load the extension.**
 
-Open **`http://127.0.0.1:7717`** and go to **Connect**. The first card walks you
+Open **`https://at.nh66.org`** and go to **Connect**. The first card walks you
 through it, and its first line turns to *Connected* by itself the moment the
 extension reaches the daemon — so you know it worked without looking anywhere
 else. The daemon carries its own copy of the extension, so this needs no
@@ -59,13 +72,8 @@ card says *out of date* when the browser is running an older copy than the one
 the daemon carries — download it again, replace the folder, and press reload on
 `chrome://extensions`.
 
-The extension finds the daemon on localhost by itself. There is nothing to paste
-and no settings page.
-
-It asks for **local network access**, which recent Chrome requires before
-anything may reach `127.0.0.1` — without it the popup can see nothing and its
-buttons do nothing. If you are on a Chrome old enough not to know that
-permission it is ignored with a warning, and everything still works.
+The extension talks to `https://at.nh66.org`. The address is built in, here and in
+the phone app: there is nothing to paste and no setting for it.
 
 It asks for **no site access at install time.** Permission is requested for one
 origin at a time, at the moment you start recording on it — so the guarantee
@@ -74,7 +82,7 @@ browser, not just promised here.
 
 **3. Connect your agent.**
 
-Open **`http://127.0.0.1:7717`**, go to **Connect**, and download the
+Open **`https://at.nh66.org`**, go to **Connect**, and download the
 `.mcp.json`. Drop it beside a repository. Claude Code has the tools.
 
 ```json
@@ -82,7 +90,7 @@ Open **`http://127.0.0.1:7717`**, go to **Connect**, and download the
   "mcpServers": {
     "atelier": {
       "type": "http",
-      "url": "http://127.0.0.1:7717/mcp",
+      "url": "https://at.nh66.org/mcp",
       "headers": { "Authorization": "Bearer …" }
     }
   }
@@ -100,7 +108,7 @@ not a repo file.
 > to say where it is, a session there asks which project to work in when there
 > is more than one.
 
-`docker-compose.yaml` publishes the port to **`127.0.0.1` on the host and
+`https://at.nh66.org` reaches the daemon through a proxy that terminates TLS. `docker-compose.yaml` publishes the port to **`127.0.0.1` on the host and
 nowhere else**, and that is the security posture rather than a default worth
 changing. Inside a container loopback means the container, so the daemon binds
 `0.0.0.0` there and its own loopback check stands down; what keeps it private is
@@ -209,7 +217,7 @@ and repointing changes only where the step looks, never what it does.
 
 ## Where to look
 
-**`http://127.0.0.1:7717`** — the dashboard. It updates live; there is nothing
+**`https://at.nh66.org`** — the dashboard. It updates live; there is nothing
 to refresh.
 
 Everything below the header belongs to **one project**, named in the switcher at
@@ -238,10 +246,9 @@ has to go on — including an agent, which reads `list_assets` rather than the
 pixels — so `describe_asset` writes it and `list_assets` returns it.
 
 The dashboard and the extension popup are deliberately different things. The
-**popup** is the action surface: what needs you now, and the workflows recorded
-on the page you are looking at. It says how many live elsewhere rather than
-listing them, because a list you scan past to find the two that apply costs more
-than it gives. The **dashboard** is where everything is, with detail.
+**popup** is about the site you are looking at: its workflows, its tickets, and
+which sites this browser may use. Jobs that need you are counted on the toolbar
+icon and handled on the dashboard. The **dashboard** is where everything is, with detail.
 
 If the page will not load at all, the daemon is not running — `docker compose up
 -d`, or check `~/.atelier/atelierd.log`.
@@ -272,6 +279,20 @@ not change project because somebody clicked a menu in another window.
 
 Workflow names are unique *per project*, so "the export workflow" is a name you
 can have once per client rather than once ever.
+
+## Tickets for your coding agents
+
+People who test your product, or use it, can file a ticket straight from the page they are looking at.
+
+1. An admin lists the sites the team tests (**Enable reporting on this site** in the extension's **Tickets** tab, or the project's settings page on the dashboard): `app.example.com`, `*.example.com`, or `localhost:3000`.
+2. Everyone with the extension allows those sites once, in the **Sites** tab. A round button then appears on them, and it can be dragged anywhere.
+3. Click it to **select an element** (click, or drag a box; ↑ and ↓ move to the parent and child), **report the whole page**, or open the tickets. The ticket carries a picture of the element and of the page, the full address, the window size and browser, the element's selectors and trimmed markup (never what was typed into it), and the errors the page logged. Typing is optional: press the microphone and say it.
+4. The popup's **Tickets** tab lists the ones filed on the site you are on. Clicking one, or **Open tickets** in the button's menu, takes you to the **Tickets** page of the dashboard: a board with a column per status. The statuses are labels your team makes: add, rename, reorder and remove them. Tickets are shown, not edited, on the dashboard: agents move them and comment (`update_ticket`). The person who filed a ticket can delete it until it is moved from **New**, there or in the popup, and can comment on it after that. Filter by kind and site, search, and click a ticket to open it in a drawer with what was said and shown, and its activity.
+5. Agents use `list_tickets`, `get_ticket` (screenshots included) and `update_ticket`.
+
+Taking the picture needs the browser's "all sites" permission: **Screenshots** in the **Sites** tab. Without it a ticket is still filed, and says it has no screenshot.
+
+Give customers the **reporter** role: they can file tickets and follow their own, and nothing else in the project.
 
 ## Moving workflows between installs
 
@@ -350,7 +371,7 @@ Exploring is on by default and nothing restricts what the agent does with it: it
 address, list every tab you have open (`explore_browser_tabs`), take any of them up by name
 (`explore_attach`) and drive it. It works in front of you: its tab comes forward when it acts, and
 a cursor travels to each click, hover and field so you can follow; `focus: false` on open keeps a
-tab out of sight. Your switch is **Turn off** in the extension popup, which stops everything and
+tab out of sight. Your switch is **Web exploring** in the extension's **Settings**, which stops everything and
 closes the tabs it opened (yours are let go, not closed).
 Cross-site iframes need Chrome 125 or later.
 Chrome shows its "debugging this browser" bar on a tab while it is driven. The extension
@@ -373,7 +394,7 @@ stays correct while the words around it rot.
 ## When something goes wrong
 
 A job that hits a login wall, a captcha, a changed page, or a closed browser does
-not fail — it **parks**. You get one notification, the popup shows what it needs,
+not fail — it **parks**. You get one notification, the dashboard's **Warnings** page shows what it needs,
 and **Resume** retries the exact step it stopped on. Claude is told to wait
 rather than retry.
 
@@ -382,15 +403,15 @@ sensible retry is a human looking at the screen.
 
 ## What is deliberately absent
 
-- **No settings page.** Ports are probed, profiles are detected, timeouts are
+- **No settings page.** The address is built in, profiles are detected, timeouts are
   worked out when a workflow is saved. Nothing that can be derived is asked.
 - **No inference about what you meant.** You say what each step acts on, what it
   does, and who supplies its value. Nothing is guessed from a trace, because a
   trace does not contain intent.
 - **No review queue.** A recording becomes a workflow the moment it is saved. You
   activate it; you are never asked to go and prompt something else to finish it.
-- **No cloud.** The daemon binds `127.0.0.1`. Assets never leave the machine
-  unless you copy them into a repo.
+- **No third-party storage.** Workflows, assets and tickets live on the machine the
+  daemon runs on, and leave it only when somebody signed in downloads them.
 - **No unscoped automation.** Every workflow carries an origin allowlist and
   replay refuses to act outside it.
 
@@ -404,3 +425,7 @@ verify the assembled bytes against `sha256` before registering them. Each chunk
 also has `chunkSha256`; `length: 0` retrieves metadata without image bytes.
 Chunks are bounded to 65,536 bytes and remain scoped to the connection's project.
 A daemon-side path is not a download destination on another machine.
+
+## Android app
+
+`android/` holds a phone app for the dashboard: sign in, review and run workflows, answer an agent's questions, browse assets, manage a project and its people. Sign in with the same account as the dashboard. Build it with `./gradlew :app:installDebug` from `android/`.

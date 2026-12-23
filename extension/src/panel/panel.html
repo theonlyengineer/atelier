@@ -7,105 +7,156 @@
     <link rel="stylesheet" href="panel.css" />
   </head>
   <body>
-    <!-- Offline is the one piece of chrome that is always allowed to shout,
-         because nothing else in the popup means anything when it is true. It
-         retries on its own, so the copy says what is happening rather than
-         handing out an instruction that is usually wrong. -->
-    <div id="offline" class="banner" hidden>
-      <strong>Not connected</strong>
-      <span id="offline-why">Checking…</span>
-      <button id="retry" class="ghost retry">Retry now</button>
-    </div>
+    <div class="app">
+    <header class="top">
+      <button id="back" class="icon-btn" type="button" aria-label="Back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <span id="logo" class="logo" aria-hidden="true">A</span>
+      <h1 id="title">Workflows</h1>
+      <a id="dashboard-link" class="dash-link" href="#" target="_blank" rel="noopener">Dashboard <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M17 14v5H5V7h5"/></svg></a>
+    </header>
 
-    <!-- Once the daemon has accounts this browser has to be somebody's. Static
-         HTML, never redrawn: the poll runs every two seconds and would eat a
-         half-typed password. -->
-    <section id="signin-section" hidden>
-      <div id="signin-prompt">
-        <h2 class="label">You are signed out</h2>
-        <p class="hint">This Atelier needs you signed in before this browser can work for it.</p>
-        <button id="signin-show" class="primary">Sign in</button>
+    <main id="content">
+      <p id="unattached" class="strip" hidden>This browser has not attached. Reload Atelier at chrome://extensions.</p>
+
+      <div id="offline" class="empty" hidden>
+        <div class="empty-mark bad">!</div>
+        <strong>Not connected</strong>
+        <p id="offline-why" class="hint">Checking…</p>
+        <button id="retry" class="primary">Retry now</button>
       </div>
-      <div id="signin-form" hidden>
-        <h2 class="label">Sign in to Atelier</h2>
-        <input id="signin-email" type="email" placeholder="Email" autocomplete="username" />
-        <input id="signin-pass" type="password" placeholder="Password" autocomplete="current-password" />
-        <p id="signin-err" class="hint signin-err" role="alert"></p>
-        <button id="signin-go" class="primary">Sign in</button>
+
+      <!-- Static HTML, never redrawn: the poll would eat a half-typed password. -->
+      <form id="signin-section" class="login" hidden novalidate>
+        <span class="logo" aria-hidden="true">A</span>
+        <h2>Sign in to Atelier</h2>
+        <input id="signin-email" type="email" placeholder="Email" aria-label="Email" autocomplete="username" />
+        <input id="signin-pass" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
+        <p id="signin-err" class="hint err" role="alert"></p>
+        <button id="signin-go" type="submit" class="primary wide">Sign in</button>
+        <button id="signin-google" type="button" class="ghost wide">Continue with Google</button>
+        <a id="signin-forgot" class="hint" target="_blank" rel="noreferrer">Forgot your password?</a>
+      </form>
+
+      <div id="view-home" role="tabpanel" hidden>
+        <section id="access-section" class="card notice" hidden>
+          <span class="card-title grow" id="access-title"></span>
+          <button id="access-allow" class="primary">Allow</button>
+        </section>
+
+        <section id="explore-this" class="card notice" hidden>
+          <span class="grow" id="explore-this-text"></span>
+          <button id="explore-adopt" class="ghost" hidden>Let the agent use this tab</button>
+          <button id="explore-release" class="ghost" hidden>Take it back</button>
+        </section>
+        <section id="here-section">
+          <h2 class="label" id="here-label">This site</h2>
+          <ul id="here" class="group"></ul>
+          <p id="here-empty" class="blank" hidden></p>
+        </section>
       </div>
-    </section>
 
-    <!-- What just happened, when something did. Empty and invisible the rest of
-         the time: a popup with a permanent status line is a popup spending its
-         one screen on reassurance. -->
-    <p id="said" class="said" hidden></p>
-
-    <!-- Sites a workflow acts on that this browser has not been allowed to touch.
-         An import brings the workflow and never the permission, and a browser
-         grants that only to a click made here, so it is one button for all of
-         them: one prompt, and every imported workflow can run. -->
-    <section id="access-section" hidden>
-      <h2 class="label label-alert">Needs access</h2>
-      <ul id="access" class="list"></ul>
-      <button id="access-allow" class="primary access-allow"></button>
-    </section>
-
-    <!-- Exploring lets an agent open and drive pages of its own in tab groups.
-         It stays off until this button, which is the consent: the browser
-         shows its own prompt, and removing the permission turns it off. -->
-    <section id="explore-section">
-      <div class="explore-row">
-        <span id="explore-text" class="explore-text">Let your agent explore the web</span>
-        <button id="explore-allow" class="ghost">Allow</button>
-        <button id="explore-close" class="ghost" hidden>Close its tabs</button>
-        <button id="explore-off" class="ghost" hidden>Turn off</button>
+      <div id="view-wf" role="tabpanel" hidden>
+        <p id="wf-info" class="hint"></p>
+        <button id="wf-run" class="primary wide"></button>
+        <section id="wf-fix-section" hidden>
+          <h2 class="label">Steps to repoint</h2>
+          <ul id="wf-fix" class="group"></ul>
+        </section>
+        <button id="wf-open" type="button" class="link">Open on the dashboard</button>
       </div>
-      <div class="explore-row" id="explore-this" hidden>
-        <span class="explore-text" id="explore-this-text"></span>
-        <button id="explore-adopt" class="ghost" hidden>Let the agent use this tab</button>
-        <button id="explore-release" class="ghost" hidden>Take it back</button>
+
+      <div id="view-qa" role="tabpanel" hidden>
+        <div id="qa-off" class="card notice" hidden>
+          <span class="card-title grow">Reporting is off</span>
+          <button id="qa-enable" class="primary">Turn on</button>
+        </div>
+
+        <section id="qa-list-section" hidden>
+          <h2 class="label" id="qa-list-label"></h2>
+          <ul id="qa-list" class="group"></ul>
+          <p id="qa-list-empty" class="blank" hidden>No tickets for this site yet.</p>
+        </section>
+
+        <div id="qa-empty" class="empty compact" hidden>
+          <div class="empty-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM14 7v10"/></svg></div>
+          <strong id="qa-title"></strong>
+          <p id="qa-intro" class="hint"></p>
+          <select id="qa-project" aria-label="Project" hidden></select>
+          <button id="qa-add-site" class="primary" hidden>Enable reporting on this site</button>
+        </div>
+
+        <div id="qa-open-group" class="group" hidden>
+          <button type="button" id="qa-open" class="row nav-row"><span class="grow">All my tickets<small id="qa-unseen" hidden></small></span><span class="chev" aria-hidden="true">›</span></button>
+        </div>
       </div>
-    </section>
 
-    <!-- Needs you: first, because it is the only thing that is your move. -->
-    <section id="blocked-section" hidden>
-      <h2 class="label label-alert">Needs you</h2>
-      <ul id="blocked" class="cards"></ul>
-    </section>
+      <div id="view-settings" role="tabpanel" hidden>
+        <section id="acct-section">
+          <h2 class="label">Account</h2>
+          <div class="group">
+            <div class="row"><span id="acct-avatar" class="avatar"></span><span class="grow"><span id="acct-who">Not signed in</span><small id="acct-email"></small></span>
+              <button id="acct-signout" class="ghost" hidden>Sign out</button></div>
+          </div>
+        </section>
 
-    <section id="running-section" hidden>
-      <h2 class="label">Running</h2>
-      <ul id="running" class="cards"></ul>
-    </section>
+        <section>
+          <h2 class="label">Agent</h2>
+          <div class="group">
+            <label class="row"><span class="grow">Web exploring<small id="explore-text">Let your agent open and use its own tabs</small></span><input type="checkbox" role="switch" id="explore-on" /></label>
+            <button type="button" id="explore-close" class="row nav-row" hidden><span class="grow">Close the agent’s tabs</span></button>
+          </div>
+        </section>
 
-    <!--
-      The workflows recorded on the site you are looking at.
+        <section>
+          <h2 class="label">Tickets</h2>
+          <div class="group">
+            <label class="row"><span class="grow">Report button<small>Show it on supported sites</small></span><input type="checkbox" role="switch" id="qa-on" /></label>
+          </div>
+        </section>
 
-      The popup is the surface you reach for *while on a page*, so it shows what
-      that page can do and nothing else. Everything a project holds is a
-      dashboard question, and the line below says how much of it there is so the
-      filtering is visible rather than mysterious.
-    -->
-    <section id="here-section">
-      <h2 class="label"><span id="here-label">On this page</span></h2>
-      <ul id="here" class="list"></ul>
-      <p id="here-empty" class="hint" hidden></p>
-    </section>
+        <p id="version" class="version"></p>
+      </div>
 
-    <section id="record-section">
+      <div id="view-sites" role="tabpanel" hidden>
+        <section id="sites-pending-section" hidden>
+          <h2 class="label">Needs permission</h2>
+          <ul id="sites-pending" class="group"></ul>
+        </section>
+        <section id="sites-allowed-section" hidden>
+          <h2 class="label">Allowed</h2>
+          <ul id="sites-allowed" class="group"></ul>
+        </section>
+        <section id="sites-denied-section" hidden>
+          <h2 class="label">Denied</h2>
+          <ul id="sites-denied" class="group"></ul>
+        </section>
+        <p id="qa-none" class="blank" hidden>No sites yet.</p>
+        <section id="shots-section" class="card notice" hidden>
+          <span class="grow">Screenshots<small>All sites</small></span>
+          <button id="qa-allow2" class="ghost">Allow</button>
+        </section>
+      </div>
+
+    </main>
+
+    <div id="record-section" class="action-bar" hidden>
+      <p id="record-live" class="hint" hidden></p>
       <button id="record" class="record">
         <span class="record-dot"></span>
         <span id="record-label">Record a workflow</span>
       </button>
-      <p id="record-live" class="hint" hidden></p>
-    </section>
+    </div>
 
-    <p class="foot">
-      <span id="elsewhere" class="muted"></span>
-      <span id="account" class="muted" hidden><span id="account-name"></span> · <a id="signout" href="#" class="quiet">Sign out</a></span>
-      <a id="settings-link" href="#" class="quiet">Server</a>
-      <a id="dashboard-link" href="#" target="_blank" rel="noopener">Dashboard ↗</a>
-    </p>
+    <nav id="tabs" class="tabs" role="tablist" aria-label="Atelier">
+      <button type="button" role="tab" data-view="home" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Workflows</span></button>
+      <button type="button" role="tab" data-view="qa" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM14 7v10"/></svg><span>Tickets</span><span id="qa-badge" class="badge" hidden></span></button>
+      <button type="button" role="tab" data-view="sites" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></svg><span>Sites</span><span id="sites-badge" class="badge" hidden></span></button>
+      <button type="button" role="tab" data-view="settings" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></button>
+    </nav>
+    </div>
+
+    <!-- Only for tabs that cannot be drawn on: it floats, so nothing moves. -->
+    <p id="said" class="said" role="status" hidden></p>
 
     <!-- Atelier's own dialog. The browser's confirm() is modal to the whole
          window and cannot be styled, and a popup that raises one is a popup

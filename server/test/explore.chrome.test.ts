@@ -13,11 +13,12 @@
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extensionFor } from './extcopy.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SRC = join(HERE, '..', '..', 'extension')
@@ -144,12 +145,9 @@ before(async () => {
   sessionId = init.res.headers.get('mcp-session-id')!
   await rpc('notifications/initialized', {}, sessionId)
 
-  const dir = mkdtempSync(join(tmpdir(), 'atelier-ext-'))
-  cpSync(SRC, dir, { recursive: true })
+  const dir = extensionFor(PORT)
   // Only in this copy: a way for the test to hand the worker a command directly.
   writeFileSync(join(dir, 'src', 'background.js'), readFileSync(join(dir, 'src', 'background.js'), 'utf-8') + '\nglobalThis.__handleExplore = handleExplore\nglobalThis.__adoptTab = adoptTab\nglobalThis.__send = send\n')
-  const proto = readFileSync(join(dir, 'src', 'protocol.js'), 'utf-8').replace(/CANDIDATE_PORTS = \[[^\]]*\]/, `CANDIDATE_PORTS = [${PORT}]`)
-  writeFileSync(join(dir, 'src', 'protocol.js'), proto)
 
   const puppeteer = (await import('puppeteer-core')).default
   browser = await puppeteer.launch({

@@ -1,0 +1,271 @@
+/**
+ * Tickets through the extension as shipped, in real Chrome: the form, the worker, the
+ * daemon and the tickets page, with nothing stubbed between them.
+ *
+ * What the page-side script does is covered in qa.chrome.test.ts, where it can be taken
+ * apart. This is the other half: that the form files what it was shown, that the daemon
+ * keeps it, and that the full-screen view reads it back. Host access cannot be granted from
+ * a test (the browser grants it to a click in the extension), so the button on a real site
+ * is the one thing here that is not exercised end to end.
+ */
+import { test, before, after } from 'node:test'
+import { createServer } from 'node:http'
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { extensionFor } from './extcopy.ts'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const SRC = join(HERE, '..', '..', 'extension')
+const CHROME = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => p && existsSync(p))
+
+process.env.ATELIER_HOME = mkdtempSync(join(tmpdir(), 'atelier-xqa-'))
+const PORT = 7815
+const BASE = `http://127.0.0.1:${PORT}`
+const WHO = { email: 'lin@example.com', password: 'correct horse battery' }
+const SITE = 'shop.example.com'
+const PAGE_PORT = 7816
+const PAGE = `<!doctype html><html><head><title>Shop</title></head><body style="margin:0"><h1>Checkout</h1><button id="pay" style="margin:40px;padding:20px 40px">Pay now</button></body></html>`
+
+const { startDaemon } = await import('../src/daemon.ts')
+
+let stop: () => void
+let pageServer: ReturnType<typeof createServer>
+let projectId = ''
+let browser: any
+let extId = ''
+let cookie = ''
+const api = async (path: string, body: unknown = {}) => {
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, 'x-atelier-ui': '1' }, body: JSON.stringify(body) })
+  const j = await res.json()
+  return { status: res.status, ...j }
+}
+const PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+before(async () => {
+  if (!CHROME) return
+  stop = (await startDaemon(PORT)).close
+  pageServer = createServer((_q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(PAGE) }).listen(PAGE_PORT)
+  const dir = extensionFor(PORT)
+  // What one person's Allow click would leave behind for a site: the host permission, nothing wider.
+  const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf-8'))
+  manifest.host_permissions.push('*://localhost/*', '<all_urls>')
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
+  const puppeteer = (await import('puppeteer-core')).default
+  browser = await puppeteer.launch({ executablePath: CHROME, headless: true, pipe: true, enableExtensions: [dir], args: ['--no-sandbox', '--disable-gpu'] })
+  const worker = await browser.waitForTarget((t: any) => t.type() === 'service_worker', { timeout: 15000 })
+  extId = new URL(worker.url()).host
+})
+after(async () => {
+  await browser?.close()
+  stop?.()
+  pageServer?.close()
+})
+const skip = { skip: CHROME ? false : 'no Chrome on this machine' }
+const ext = (p: string) => `chrome-extension://${extId}/${p}`
+const errors = (page: any) => {
+  const list: string[] = []
+  page.on('pageerror', (e: any) => list.push(String(e)))
+  return list
+}
+
+test('a person signs in at the popup, an admin adds a site, and the form files a ticket the tickets page shows', skip, async () => {
+  const made = await fetch(`${BASE}/api/auth.setup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Lin', ...WHO }) })
+  cookie = /atelier_session=([^;]+)/.exec(made.headers.get('set-cookie') ?? '')![0]!
+  const overview = await api('/api/overview')
+  projectId = overview.result.activeProject?.id ?? overview.result.projects?.[0]?.id
+  assert.ok(projectId, 'there is a project to file into')
+
+  // The popup: sign in, then the Tickets view, where an admin adds the site.
+  const popup = await browser.newPage()
+  const popupErrors = errors(popup)
+  await popup.goto(ext('src/panel/panel.html'))
+  await popup.waitForFunction(`!document.getElementById('signin-section').hidden`, { timeout: 15000 })
+  await popup.type('#signin-email', WHO.email)
+  await popup.type('#signin-pass', WHO.password)
+  await popup.click('#signin-go')
+  await popup.waitForFunction(`document.getElementById('signin-section').hidden`, { timeout: 15000 })
+  // The site in front is this popup's own page, so the project's list is set the other way it
+  // can be, and the popup shows it.
+  await api('/api/qa.domains.set', { projectId, domains: [SITE] })
+  await popup.evaluate(`chrome.runtime.sendMessage({ t: 'panel.qa.sync' })`)
+  await popup.click('#tabs [data-view=sites]')
+  await popup.waitForFunction(`document.getElementById('sites-allowed').textContent.includes('${SITE}')`, { timeout: 10000 })
+  await popup.click('#tabs [data-view=home]')
+  assert.equal(await popup.$eval('#view-home', (e: any) => e.hidden), false)
+
+  // The form, as an extension page: told what to show the way the page script tells it.
+  const form = await browser.newPage()
+  const formErrors = errors(form)
+  await form.goto(ext('src/qa/composer.html') + '#abc123')
+  await form.waitForFunction(`document.getElementById('form')`)
+  await form.evaluate(`window.postMessage({ nonce: 'abc123', t: 'init', payload: {
+    project: { id: '${projectId}', name: 'Shop', role: 'admin' }, projects: [{ id: '${projectId}', name: 'Shop', role: 'admin' }],
+    host: '${SITE}', accounts: true,
+    env: { url: 'https://${SITE}/cart?x=1', title: 'Cart', viewport: { w: 1000, h: 700 }, dpr: 2, language: 'en-GB', timezone: 'UTC', userAgent: 'UA' },
+    errors: [{ kind: 'error', message: 'boom' }],
+    selection: { kind: 'element', name: 'Pay now', tag: 'button', rect: { x: 1, y: 2, w: 90, h: 30 }, selectors: [{ css: '#pay', matches: 1 }], html: '<button id="pay">Pay now</button>' },
+    shots: [{ role: 'element', mime: 'image/png', base64: '${PX}' }, { role: 'page', mime: 'image/png', base64: '${PX}' }],
+  } }, '*')`)
+  await form.waitForFunction(`document.getElementById('where').textContent === '${SITE}'`)
+  assert.match(await form.$eval('#heading', (e: any) => e.textContent), /New ticket/)
+  assert.equal(await form.$eval('#picked', (e: any) => e.textContent), 'Pay now')
+  // The picture opens to choose between the element and the page.
+  assert.equal(await form.$eval('#shot-tabs', (e: any) => e.hidden), true)
+  await form.click('#thumb')
+  assert.equal(await form.$eval('#shot-tabs', (e: any) => e.children.length), 2)
+  await form.click('#thumb')
+  // Voice typing without a microphone says so in words and leaves the text alone.
+  await form.type('#desc', 'Pay does nothing')
+  await form.click('[name=kind][value=bug] + span')
+  await form.click('summary')
+  assert.match(await form.$eval('#inc-errors-text', (e: any) => e.textContent), /1 page error$/)
+  await form.type('#title', 'Pay is dead')
+  // Opened as a page of its own it is not on the site it says it is, and the worker will not
+  // take its word for where a ticket came from.
+  await form.click('#submit')
+  await form.waitForFunction(`!document.getElementById('error').hidden`, { timeout: 10000 })
+  assert.match(await form.$eval('#error', (e: any) => e.textContent), /page they are about/)
+  assert.equal((await api('/api/tickets.list', { projectId })).result.tickets.length, 0)
+
+  const filed = await api('/api/tickets.create', {
+    projectId, kind: 'bug', title: 'Pay is dead', description: 'Pay does nothing', url: `https://${SITE}/cart`,
+    selection: { kind: 'element', name: 'Pay now', tag: 'button' }, errors: [{ kind: 'error', message: 'boom' }],
+    screenshots: [{ role: 'element', mime: 'image/png', base64: PX }, { role: 'page', mime: 'image/png', base64: PX }],
+  })
+  assert.equal(filed.status, 200, JSON.stringify(filed))
+  const listed = await api('/api/tickets.list', { projectId })
+  const t = listed.result.tickets[0]
+  assert.equal(t.title, 'Pay is dead')
+  assert.equal(t.status, 'New')
+  assert.equal(t.host, SITE)
+  const full = await api('/api/tickets.get', { projectId, id: t.ref })
+  assert.equal(full.result.screenshots.length, 2)
+
+  // The dashboard reads it back, with its picture, and moves it on. The popup's button goes there.
+  const view = await browser.newPage()
+  const viewErrors = errors(view)
+  const [cname, cvalue] = cookie.split(';')[0].split('=')
+  await view.setCookie({ name: cname, value: cvalue, url: BASE })
+  await view.goto(`${BASE}/#tickets`)
+  await view.waitForSelector('.tk-row', { timeout: 15000 })
+  assert.match(await view.$eval('.tk-row', (e: any) => e.textContent), /Pay is dead/)
+  await view.click('.tk-row')
+  await view.waitForFunction(`document.querySelector('#tk-detail h1')?.textContent.includes('Pay is dead')`)
+  await view.waitForFunction(`[...document.querySelectorAll('#tk-detail img')].some((i) => i.complete && i.naturalWidth > 0)`, { timeout: 10000 })
+  // Read-only: it shows the ticket and has nothing that changes it. An agent's move is what changes it.
+  assert.equal(await view.$$eval('#tk-detail select, #tk-detail textarea, #tk-send', (e: any[]) => e.length), 0)
+  await api('/api/tickets.update', { projectId, id: t.ref, status: 'In progress', comment: 'Looking now' })
+  await view.waitForFunction(`document.querySelector('.tk-col[data-col="In progress"] .tk-row')?.textContent.includes('Pay is dead')`, { timeout: 15000 })
+  await view.waitForFunction(`document.querySelector('#tk-detail')?.textContent.includes('Looking now')`, { timeout: 15000 })
+  const after = await api('/api/tickets.get', { projectId, id: t.ref })
+  assert.equal(after.result.status, 'In progress')
+
+  // The popup's Open tickets goes to that page of the dashboard, for the ticket asked for.
+  // The dashboard is already open in a tab, so that tab is the one taken to the ticket.
+  await view.evaluate(`history.replaceState(null, '', '#tickets')`)
+  await popup.evaluate(`chrome.runtime.sendMessage({ t: 'qa.open', ref: ${JSON.stringify(t.ref)} })`)
+  await view.waitForFunction(`location.hash === '#tickets/' + encodeURIComponent(${JSON.stringify(t.ref)})`, { timeout: 8000 })
+  assert.ok(!existsSync(join(SRC, 'src', 'tickets')), 'the extension has no tickets page of its own')
+
+  assert.deepEqual([...popupErrors, ...formErrors, ...viewErrors], [], 'no page raised an error')
+  for (const p of [popup, form, view]) await p.close()
+})
+
+/** A node inside a closed shadow root, by class, through the browser's own tree rather than the page's. */
+async function boxOf(page: any, cls: string, nth = 0) {
+  const cdp = await page.createCDPSession()
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+    const found: any[] = []
+    const walk = (n: any) => {
+      const a = n.attributes ?? []
+      const i = a.indexOf('class')
+      if (i >= 0 && a[i + 1].split(/\s+/).includes(cls)) found.push(n)
+      for (const k of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) walk(k)
+      if (n.contentDocument) walk(n.contentDocument)
+    }
+    walk(root)
+    if (!found[nth]) return null
+    const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: found[nth].backendNodeId })
+    const q = model.content
+    return { x: (q[0] + q[4]) / 2, y: (q[1] + q[5]) / 2 }
+  } finally {
+    await cdp.detach()
+  }
+}
+const click = async (page: any, cls: string, nth = 0) => {
+  let at: any = null
+  const until = Date.now() + 8000
+  while (!(at = await boxOf(page, cls, nth)) && Date.now() < until) await new Promise((r) => setTimeout(r, 150))
+  assert.ok(at, `no .${cls} to click`)
+  await page.mouse.click(at.x, at.y)
+}
+
+test('on a site the project supports, the real button picks an element and the real form files it', skip, async () => {
+  // The admin lists the site; the worker is asked to look again, which registers the scripts.
+  await api('/api/qa.domains.set', { projectId, domains: [SITE, `localhost:${PAGE_PORT}`] })
+  const ctl = await browser.newPage()
+  await ctl.goto(ext('src/panel/panel.html'))
+  await ctl.evaluate(`chrome.runtime.sendMessage({ t: 'panel.qa.sync' })`)
+  const status = await ctl.evaluate(`chrome.runtime.sendMessage({ t: 'panel.qa.status' })`)
+  assert.ok(status.granted.includes(`localhost:${PAGE_PORT}`), `the site is allowed here: ${JSON.stringify(status)}`)
+  await ctl.close()
+
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1000, height: 700 })
+  const pageErrors = errors(page)
+  await page.goto(`http://localhost:${PAGE_PORT}/`)
+  await page.bringToFront()
+  await click(page, 'bubble')
+  await click(page, 'item', 0) // Select an element
+  const pay = await page.$eval('#pay', (e: Element) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+  await page.mouse.move(pay.x, pay.y)
+  await page.mouse.click(pay.x, pay.y)
+
+  // The form is the extension's own page in a frame on the site.
+  const frame = await (async () => {
+    const until = Date.now() + 15000
+    while (Date.now() < until) {
+      const f = page.frames().find((x: any) => x.url().includes('/src/qa/composer.html'))
+      if (f) return f
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    throw new Error('the form never opened (the picture or the frame was refused)')
+  })()
+  await frame.waitForFunction(`document.getElementById('where').textContent.length > 0`, { timeout: 10000 })
+  assert.equal(await frame.$eval('#name-row', (e: any) => e.hidden), true, 'a signed-in person is not asked their name')
+  assert.match(await frame.$eval('#picked', (e: any) => e.textContent), /Pay now/)
+  // The frame is as tall as the form, never taller than the window, and the button stays in reach.
+  const fits = () => frame.evaluate(`(() => { const r = document.getElementById('submit').getBoundingClientRect(); return { h: innerHeight, inside: r.top >= 0 && r.bottom <= innerHeight } })()`)
+  await new Promise((r) => setTimeout(r, 400))
+  const closed = await fits()
+  await frame.click('summary')
+  await frame.waitForFunction(`document.querySelector('details').open && innerHeight > ${closed.h}`, { timeout: 5000 })
+  assert.equal(closed.inside, true)
+  assert.equal((await fits()).inside, true, 'File ticket with everything open')
+  const size = page.viewport()
+  await page.setViewport({ width: 900, height: 380 })
+  await new Promise((r) => setTimeout(r, 500))
+  assert.equal((await fits()).inside, true, 'File ticket in a short window')
+  await page.setViewport(size)
+  await frame.click('summary')
+  await frame.type('#desc', 'The pay button does nothing')
+  await frame.click('#submit')
+  await frame.waitForFunction(`document.getElementById('submit') === null || document.getElementById('submit').disabled === false`).catch(() => {})
+
+  const until = Date.now() + 10000
+  let t: any
+  while (Date.now() < until && !(t = (await api('/api/tickets.list', { projectId, host: `localhost:${PAGE_PORT}` })).result.tickets[0])) await new Promise((r) => setTimeout(r, 200))
+  assert.ok(t, 'the ticket was filed')
+  const full = (await api('/api/tickets.get', { projectId, id: t.ref })).result
+  assert.equal(full.url, `http://localhost:${PAGE_PORT}/`)
+  assert.equal(full.description, 'The pay button does nothing')
+  assert.match(full.selection.name, /Pay now/)
+  assert.equal(full.selection.tag, 'button')
+  assert.deepEqual(full.screenshots.map((s: any) => s.role).sort(), ['element', 'page'])
+  assert.deepEqual(pageErrors, [])
+  await page.close()
+})

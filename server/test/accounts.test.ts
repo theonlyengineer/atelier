@@ -66,8 +66,8 @@ test('before any account exists the daemon is open, and says so', async () => {
 })
 
 test('the first account is made with ordinary credentials, and only the first can be made', async () => {
-  const weak = await call('/api/auth.setup', { email: 'ada@example.com', name: 'Ada', password: 'short' })
-  assert.match(weak.error!, /at least/)
+  const empty = await call('/api/auth.setup', { email: 'ada@example.com', name: 'Ada', password: '' })
+  assert.match(empty.error!, /password is required/)
 
   const ok = await call('/api/auth.setup', { email: 'Ada@Example.com', name: 'Ada', password: 'correct horse battery' })
   assert.equal(ok.status, 200)
@@ -248,6 +248,62 @@ test('a browser that presents a session is let in and works in its own project',
   assert.ok(frames.some((f) => f.t === 'hello.ok'))
 })
 
+test('an access token runs out and is renewed; the refresh token is the sign-in', async () => {
+  const { open } = await import('../src/db/index.ts')
+  const { SESSION_DAYS } = await import('../src/core/auth.ts')
+  const ask = async (path: string, body: unknown, token?: string) => {
+    const r = await fetch(`${BASE}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-atelier-client': 'app', ...(token ? { 'x-atelier-session': token } : {}) }, body: JSON.stringify(body) })
+    return { status: r.status, body: (await r.json()) as any }
+  }
+  const signIn = async () => (await ask('/api/auth.login', { email: 'ada@example.com', password: 'correct horse battery' })).body.result
+  const s = await signIn()
+  const left = () => {
+    const r = open().prepare(`SELECT MAX(expires_at) AS at FROM session`).get() as any
+    return (Date.parse(r.at) - Date.now()) / 86_400_000
+  }
+  assert.equal(SESSION_DAYS, 60)
+  assert.ok(left() > 59.9 && left() <= 60, 'sixty days')
+  assert.equal((await ask('/api/overview', {}, s.token)).status, 200)
+  assert.equal((await ask('/api/overview', {}, s.refresh)).status, 401, 'the refresh token opens nothing itself')
+
+  open().prepare(`UPDATE access SET expires_at = '2000-01-01T00:00:00.000Z'`).run()
+  // Public routes say so too, or a client would take "nobody is signed in" for the answer.
+  for (const path of ['/api/overview', '/api/auth.status']) {
+    const r = await ask(path, {}, s.token)
+    assert.deepEqual([r.status, r.body.signIn, r.body.ended], [401, true, undefined], path)
+  }
+  // Two at once, as the popup and the worker do: both work.
+  const two = await Promise.all([1, 2].map(() => ask('/api/auth.refresh', { refresh: s.refresh })))
+  for (const r of two) assert.equal((await ask('/api/auth.status', {}, r.body.result.token)).body.result.signedIn.name, 'Ada')
+
+  // Being used starts the sixty days again.
+  open().prepare(`UPDATE session SET expires_at = ?`).run(new Date(Date.now() + 3 * 86_400_000).toISOString())
+  assert.equal((await ask('/api/overview', {}, two[0]!.body.result.token)).status, 200)
+  assert.ok(left() > 59.9)
+
+  // Signing out with an access token ends the refresh token and every access token.
+  assert.equal((await ask('/api/auth.logout', {}, two[0]!.body.result.token)).status, 200)
+  assert.equal((await ask('/api/overview', {}, two[1]!.body.result.token)).status, 401)
+  const over = await ask('/api/auth.refresh', { refresh: s.refresh })
+  assert.deepEqual([over.status, over.body.ended], [401, true])
+  // And so does its time running out.
+  const old = await signIn()
+  open().prepare(`UPDATE session SET expires_at = '2000-01-01T00:00:00.000Z'`).run()
+  assert.equal((await ask('/api/auth.refresh', { refresh: old.refresh })).body.ended, true)
+  assert.equal((await ask('/api/overview', {}, old.token)).status, 401)
+})
+
+test('a page in use has its cookie renewed, and one whose sign-in ended is refused', async () => {
+  const { open } = await import('../src/db/index.ts')
+  const cookie = (await call('/api/auth.login', { email: 'ada@example.com', password: 'correct horse battery' })).cookie!
+  open().prepare(`UPDATE session SET expires_at = ?`).run(new Date(Date.now() + 86_400_000).toISOString())
+  const ask = () => fetch(`${BASE}/api/overview`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, 'x-atelier-ui': '1' }, body: '{}' })
+  assert.match((await ask()).headers.get('set-cookie')!, new RegExp(`Max-Age=${60 * 86400}`))
+  assert.equal((await ask()).headers.get('set-cookie'), null, 'once a day is enough')
+  open().prepare(`UPDATE session SET expires_at = '2000-01-01T00:00:00.000Z'`).run()
+  assert.equal((await ask()).status, 401)
+})
+
 test('bad passwords are refused alike for a missing account and a wrong one, and repeated failures are throttled', async () => {
   const a = await call('/api/auth.login', { email: 'nobody@example.com', password: 'whatever long' })
   const b = await call('/api/auth.login', { email: 'ada@example.com', password: 'whatever long' })
@@ -309,4 +365,30 @@ test('a job may only be handed to the browser of someone in its project, with or
   assert.equal(hub.clientFor('mine', keep)?.profileId, 'mine')
   assert.equal(hub.clientFor('theirs', keep), undefined, 'a recorded profile outside the project is not used')
   assert.equal(hub.clientFor(null)?.profileId, 'mine', 'unrestricted, as before accounts')
+})
+
+test('the phone app is handed its session token and no cookie, as the extension is', async () => {
+  const login = (client?: string) =>
+    fetch(`${BASE}/api/auth.login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(client ? { 'x-atelier-client': client } : {}) },
+      body: JSON.stringify({ email: 'bo@example.com', password: 'another long password' }),
+    })
+  const app = await login('app')
+  assert.equal(app.headers.get('set-cookie'), null)
+  const body: any = await app.json()
+  assert.ok(typeof body.result?.token === 'string' && body.result.token.length > 20)
+  const page = await login()
+  assert.ok(page.headers.get('set-cookie'))
+  assert.equal(((await page.json()) as any).result?.token, undefined)
+})
+
+test('anyone can make an account once the install has one, and it belongs to no project', async () => {
+  const email = 'walkin@example.com'
+  const made = await call('/api/auth.signup', { name: 'Walk In', email, password: 'a long enough password' })
+  assert.equal(made.status, 200, made.error)
+  const again = await call('/api/auth.signup', { name: 'Walk In', email, password: 'a long enough password' })
+  assert.notEqual(again.status, 200, 'the same email twice')
+  const o = await call('/api/overview', {}, { cookie: made.cookie })
+  assert.equal(o.result.noProject, true)
 })

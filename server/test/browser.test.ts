@@ -706,11 +706,12 @@ test('nothing in the panel reaches for the browser’s own prompt, confirm or al
 const PANEL_DIR = join(HERE, '..', '..', 'extension', 'src', 'panel')
 const PANEL_HTML = readFileSync(join(PANEL_DIR, 'panel.html'), 'utf-8')
 // The popup is a module in the extension and a plain script here, so its imports are
-// inlined: backend.js with its exports dropped, and the ports it takes from protocol.js.
-const BACKEND_JS = readFileSync(join(PANEL_DIR, '..', 'backend.js'), 'utf-8')
-  .replace(/^import .*$/m, 'const CANDIDATE_PORTS = [7717, 7718, 7719, 7720]')
-  .replace(/^export /gm, '')
-const PANEL_JS = BACKEND_JS + '\n' + readFileSync(join(PANEL_DIR, 'panel.js'), 'utf-8').replace(/^import .*backend\.js.*$/m, '')
+// inlined, with their exports dropped.
+const BACKEND_JS = readFileSync(join(PANEL_DIR, '..', 'backend.js'), 'utf-8').replace(/^export /gm, '')
+const SHARED_JS = readFileSync(join(PANEL_DIR, '..', 'qa', 'shared.js'), 'utf-8').replace(/^export /gm, '')
+const PANEL_JS = BACKEND_JS + '\n' + SHARED_JS + '\n' + readFileSync(join(PANEL_DIR, 'panel.js'), 'utf-8')
+  .replace(/^import .*backend\.js.*$/m, '')
+  .replace(/^import .*shared\.js.*$/m, '')
 const PANEL_CSS = readFileSync(join(PANEL_DIR, 'panel.css'), 'utf-8')
 
 /**
@@ -725,7 +726,7 @@ async function popupWith(
   origin = 'https://example.test',
   /** Refuse every request the popup makes for itself, the way a browser that
    *  gates the loopback address space per document does. */
-  opts: { blockDirectFetch?: boolean; jobs?: unknown[]; denied?: string[]; signedOut?: boolean } = {},
+  opts: { blockDirectFetch?: boolean; denied?: string[]; signedOut?: boolean; qa?: unknown; role?: string; tickets?: unknown[]; noPage?: boolean } = {},
 ) {
   const page = await browser.newPage()
   await page.setContent(PANEL_HTML.replace(/<script[\s\S]*?<\/script>/, ''))
@@ -737,14 +738,22 @@ async function popupWith(
     window.__signedOut = ${opts.signedOut ? 'true' : 'false'}
     window.__denied = ${JSON.stringify(opts.denied ?? [])}
     window.__requested = []
-    const answer = (path) => path.indexOf('/health') >= 0
-      ? { ok: true }
-      : { ok: true, result: { port: 7717, jobs: ${JSON.stringify(opts.jobs ?? [])},
+    window.__removed = []
+    window.__toasts = []
+    window.__store = {}
+    window.__refuse = false
+    window.__tickets = ${JSON.stringify(opts.tickets ?? [])}
+    window.__qa = ${JSON.stringify(opts.qa ?? null)}
+    window.__role = ${JSON.stringify(opts.role ?? null)}
+    const answer = (path) => path.indexOf('/tickets.list') >= 0
+      ? { ok: true, result: { tickets: window.__tickets } }
+      : { ok: true, result: { port: 7717, role: window.__role, jobs: [],
                               browsers: [{ label: 'chrome' }],
                               workflows: ${JSON.stringify(workflows)} } }
     window.chrome = {
       runtime: {
         id: 'x',
+        getManifest: () => ({ version: '9.9.9' }),
         sendMessage: (msg) => {
           window.__sent.push(msg)
           // The worker's road is the one that still works.
@@ -753,19 +762,32 @@ async function popupWith(
             if (window.__signedOut) return Promise.resolve({ error: 'sign in first', signIn: true })
             return Promise.resolve({ ok: true, result: answer(msg.path).result })
           }
+          if (msg.t === 'panel.qa.status') return Promise.resolve(window.__qa || { on: true, projects: [], granted: [], missing: [], known: false, shots: true, unseen: 0 })
+          if (msg.t === 'panel.qa.sync') return Promise.resolve({ ok: true })
           if (msg.t === 'panel.login') {
             window.__signedOut = msg.password !== 'right'
+            if (!window.__signedOut) return saveSession({ refresh: 'r', token: 't', expiresIn: 3600 }).then(() => ({ ok: true })) // as the worker does
             return Promise.resolve(window.__signedOut ? { error: 'email or password is not right' } : { ok: true })
           }
           return Promise.resolve({ recording: null, state: {} })
         },
         onMessage: { addListener: () => {} },
       },
-      storage: { local: { get: async () => ({ session: window.__session || '' }) } },
+      storage: { local: {
+        get: async (keys) => Object.fromEntries([].concat(keys).filter((k) => k in window.__store).map((k) => [k, window.__store[k]])),
+        set: async (more) => { Object.assign(window.__store, more) },
+        remove: async (keys) => { for (const k of [].concat(keys)) delete window.__store[k] },
+      } },
+      // The popup says what happened on the page under it, when there is one it may draw on.
+      scripting: { executeScript: async (o) => {
+        if (${opts.noPage ? 'true' : 'false'}) throw new Error('Cannot access a chrome:// URL')
+        window.__toasts.push({ text: o.args[0], bad: o.args[1], tab: o.target.tabId })
+      } },
       tabs: { query: async () => [{ id: 1, url: ${JSON.stringify(origin)} + '/somewhere' }], create: () => {} },
       permissions: {
         contains: async (q) => !q.origins.some((o) => window.__denied.includes(o)),
-        request: async (q) => { window.__requested.push(q.origins); window.__denied = window.__denied.filter((d) => !q.origins.includes(d)); return true },
+        request: async (q) => { window.__requested.push(q.origins); if (window.__refuse) return false; window.__denied = window.__denied.filter((d) => !q.origins.includes(d)); return true },
+        remove: async (q) => { window.__removed.push(...q.origins); window.__denied = [...window.__denied, ...q.origins]; return true },
       },
     }
     window.close = () => { window.__closed = true }
@@ -775,7 +797,10 @@ async function popupWith(
       if (at >= 0) window.__daemonCalls.push(u.slice(at))
       if (window.__blocked) throw new TypeError('Failed to fetch')
       // The daemon answered, and the answer was: sign in.
-      if (window.__signedOut && at >= 0) return { ok: false, status: 401, json: async () => ({ ok: false, error: 'sign in first' }) }
+      if (window.__signedOut && at >= 0) {
+        const no = { ok: false, status: 401, json: async () => ({ ok: false, signIn: true, error: 'sign in first' }) }
+        return { ...no, clone: () => no }
+      }
       return { ok: true, json: async () => answer(u) }
     }
   `)
@@ -799,7 +824,7 @@ const wf = (name: string, origins: string[], over: Record<string, unknown> = {})
   ...over,
 })
 
-test('the popup lists the workflows of the page you are on, and counts the rest', skip, async () => {
+test('the popup lists the workflows of the page you are on, and no others', skip, async () => {
   const page = await popupWith([
     wf('generate-image', ['https://example.test']),
     wf('export-invoices', ['https://elsewhere.test']),
@@ -809,41 +834,130 @@ test('the popup lists the workflows of the page you are on, and counts the rest'
     `[...document.querySelectorAll('#here .wf-name')].map(e => e.textContent)`,
   )
   assert.deepEqual(listed, ['generate-image'])
-  const rest = await page.evaluate(`document.getElementById('elsewhere').textContent`)
-  assert.match(rest as string, /2 more workflows elsewhere/)
   await page.close()
 })
 
-test('sites an import brought but this browser was never given are offered in one button', skip, async () => {
-  const page = await popupWith(
-    [
-      wf('a', ['https://one.test']),
-      wf('b', ['https://one.test']),
-      wf('c', ['https://two.test']),
-      wf('off', ['https://three.test'], { status: 'disabled' }),
-      wf('fine', ['https://example.test']),
-    ],
-    'https://example.test',
-    { denied: ['https://one.test/*', 'https://two.test/*', 'https://three.test/*'] },
-  )
-  await page.waitForFunction(`!document.getElementById('access-section').hidden`)
-  const sites = await page.evaluate(`[...document.querySelectorAll('#access li')].map(e => e.textContent)`)
-  assert.deepEqual(sites, ['one.test', 'two.test'], 'each site once, and not one a disabled workflow wants')
-  assert.equal(await page.evaluate(`document.getElementById('access-allow').textContent`), 'Allow 2 sites')
+const SITES = [
+  wf('a', ['https://one.test']),
+  wf('b', ['https://one.test']),
+  wf('c', ['https://two.test']),
+  wf('off', ['https://three.test'], { status: 'disabled' }),
+  wf('fine', ['https://example.test']),
+]
+const NEED = ['https://one.test/*', 'https://two.test/*', 'https://three.test/*']
+const listed = (page: any, id: string) => page.evaluate(`[...document.querySelectorAll('#${id} .site > span')].map(e => e.textContent)`)
+const press = (page: any, label: string) => page.click(`[aria-label="${label}"]`)
 
-  await page.click('#access-allow')
-  await page.waitForFunction(`document.getElementById('access-section').hidden`)
-  assert.deepEqual(
-    await page.evaluate(`window.__requested`),
-    [['https://one.test/*', 'https://two.test/*']],
-    'one request for all of them, so one prompt',
-  )
+test('the Sites tab says which sites need permission, and Allow asks for that one', skip, async () => {
+  const page = await popupWith(SITES, 'https://example.test', { denied: NEED })
+  await page.click('#tabs [data-view=sites]')
+  assert.deepEqual(await listed(page, 'sites-pending'), ['one.test', 'two.test'], 'each site once, and not one a disabled workflow wants')
+  assert.deepEqual(await listed(page, 'sites-allowed'), ['example.test'])
+  assert.equal(await page.evaluate(`document.getElementById('sites-badge').textContent`), '2')
+  await press(page, 'Allow one.test')
+  await page.waitForFunction(`document.getElementById('sites-allowed').textContent.includes('one.test')`)
+  assert.deepEqual(await page.evaluate(`window.__requested`), [['https://one.test/*']])
+  assert.deepEqual(await listed(page, 'sites-pending'), ['two.test'])
   await page.close()
 })
 
-test('nothing is offered when every site is already allowed', skip, async () => {
-  const page = await popupWith([wf('a', ['https://example.test'])])
-  assert.equal(await page.evaluate(`document.getElementById('access-section').hidden`), true)
+test('a site that was denied is remembered as denied, and can be allowed later', skip, async () => {
+  const page = await popupWith(SITES, 'https://example.test', { denied: NEED })
+  await page.click('#tabs [data-view=sites]')
+  await press(page, 'Deny one.test')
+  await page.waitForFunction(`document.getElementById('sites-denied').textContent.includes('one.test')`)
+  assert.deepEqual(await page.evaluate(`window.__store.deniedSites`), ['one.test'])
+  assert.deepEqual(await page.evaluate(`window.__requested`), [], 'saying no asks for nothing')
+  await press(page, 'Allow one.test')
+  await page.waitForFunction(`document.getElementById('sites-allowed').textContent.includes('one.test')`)
+  assert.deepEqual(await page.evaluate(`window.__store.deniedSites`), [])
+  // Refusing the browser's own prompt is a no as well.
+  await page.evaluate(`window.__refuse = true`)
+  await press(page, 'Allow two.test')
+  await page.waitForFunction(`document.getElementById('sites-denied').textContent.includes('two.test')`)
+  await page.close()
+})
+
+test('removing a site asks first, then gives the permission back', skip, async () => {
+  const page = await popupWith(SITES, 'https://example.test')
+  await page.click('#tabs [data-view=sites]')
+  await press(page, 'Remove one.test')
+  assert.equal(await page.evaluate(`document.getElementById('modal').hidden`), false)
+  assert.deepEqual(await page.evaluate(`window.__removed`), [], 'nothing happens until it is confirmed')
+  await page.click('#modal-go')
+  await page.waitForFunction(`document.getElementById('sites-denied').textContent.includes('one.test')`)
+  assert.ok(((await page.evaluate(`window.__removed`)) as string[]).includes('https://one.test/*'))
+  await page.close()
+})
+
+test('the Workflows tab asks for the site in front only, and for nothing when it is allowed', skip, async () => {
+  const needs = await popupWith(SITES, 'https://example.test', { denied: ['https://example.test/*'] })
+  await needs.waitForFunction(`!document.getElementById('access-section').hidden`)
+  await needs.click('#access-allow')
+  await needs.waitForFunction(`document.getElementById('access-section').hidden`)
+  assert.deepEqual(await needs.evaluate(`window.__requested`), [['https://example.test/*']])
+  await needs.close()
+  const fine = await popupWith(SITES, 'https://example.test', { denied: NEED })
+  assert.equal(await fine.evaluate(`document.getElementById('access-section').hidden`), true, 'other sites are the Sites tab\'s business')
+  await fine.close()
+})
+
+const QA = (over: Record<string, unknown> = {}) => ({
+  on: true, known: true, shots: true, unseen: 0, granted: ['example.test'], missing: [], denied: [],
+  projects: [{ id: 'p1', name: 'Shop', role: 'admin', domains: ['example.test'] }], ...over,
+})
+
+test('the Tickets tab lists this site’s tickets, and one opens on the dashboard', skip, async () => {
+  const page = await popupWith([], 'https://example.test', { qa: QA(), tickets: [{ ref: 'T-3', title: 'Pay is dead', status: 'New' }] })
+  await page.click('#tabs [data-view=qa]')
+  await page.waitForFunction(`document.querySelectorAll('#qa-list li').length === 1`)
+  assert.match((await page.evaluate(`document.getElementById('qa-list').textContent`)) as string, /Pay is dead.*T-3 · New/)
+  await page.click('#qa-list button')
+  assert.equal(((await page.evaluate(`window.__sent.find(m => m.t === 'qa.open')`)) as any).ref, 'T-3')
+  await page.close()
+})
+
+test('a ticket that can still be taken back has Delete in the Tickets tab, after a question', skip, async () => {
+  const page = await popupWith([], 'https://example.test', { qa: QA(), tickets: [
+    { id: 'a', ref: 'T-4', title: 'Mine', status: 'New', canDelete: true }, { id: 'b', ref: 'T-3', title: 'Started', status: 'In progress', canDelete: false },
+  ] })
+  await page.click('#tabs [data-view=qa]')
+  await page.waitForFunction(`document.querySelectorAll('#qa-list li').length === 2`)
+  assert.equal(await page.$('[aria-label="Delete T-3"]'), null)
+  await press(page, 'Delete T-4')
+  assert.equal(await page.evaluate(`document.getElementById('modal').hidden`), false)
+  assert.equal(await page.evaluate(`window.__daemonCalls.includes('/api/tickets.delete')`), false)
+  await page.evaluate(`window.__tickets = window.__tickets.slice(1)`)
+  await page.click('#modal-go')
+  await page.waitForFunction(`document.querySelectorAll('#qa-list li').length === 1`)
+  assert.equal(await page.evaluate(`window.__daemonCalls.includes('/api/tickets.delete')`), true)
+  assert.equal(await page.evaluate(`window.__toasts[0].text`), 'T-4 was deleted.')
+  await page.close()
+})
+
+test('a site with no reporting can be enabled by an admin, and only by an admin', skip, async () => {
+  const projects = (role: string) => [{ id: 'p1', name: 'Shop', role, domains: ['other.test'] }]
+  const admin = await popupWith([], 'https://example.test', { qa: QA({ projects: projects('admin') }) })
+  await admin.click('#tabs [data-view=qa]')
+  await admin.waitForFunction(`!document.getElementById('qa-add-site').hidden`)
+  await admin.click('#qa-add-site')
+  await admin.waitForFunction(`window.__daemonCalls.includes('/api/qa.domains.set')`)
+  assert.deepEqual(await admin.evaluate(`window.__requested`), [['*://example.test/*']])
+  await admin.close()
+  const user = await popupWith([], 'https://example.test', { qa: QA({ projects: projects('user') }) })
+  await user.click('#tabs [data-view=qa]')
+  await user.waitForFunction(`document.getElementById('qa-intro').textContent.includes('Ask an admin')`)
+  assert.equal(await user.evaluate(`document.getElementById('qa-add-site').hidden`), true)
+  await user.close()
+})
+
+test('a reporter has no Workflows tab and nothing to record with', skip, async () => {
+  const page = await popupWith([], 'https://example.test', { role: 'reporter', qa: QA({ projects: [{ id: 'p1', name: 'Shop', role: 'reporter', domains: ['example.test'] }] }) })
+  await page.waitForFunction(`!document.getElementById('view-qa').hidden`)
+  const seen = (sel: string) => page.evaluate(`getComputedStyle(document.querySelector('${sel}')).display !== 'none'`)
+  assert.equal(await seen('#tabs [data-view=home]'), false)
+  assert.equal(await seen('#record-section'), false)
+  await page.waitForFunction(`!document.getElementById('qa-open-group').hidden`)
   await page.close()
 })
 
@@ -854,12 +968,16 @@ test('the popup says which site it is filtering by, so the filter is never a mys
   await page.close()
 })
 
-test('a workflow row opens its page on the dashboard rather than expanding in the popup', skip, async () => {
+test('a workflow row opens its page in the popup, and that links to the dashboard', skip, async () => {
   const page = await popupWith([wf('generate-image', ['https://example.test'])])
   await page.evaluate(`window.__opened = null; chrome.tabs.create = (o) => { window.__opened = o.url }`)
   await page.click('#here .wf-head')
-  const url = await page.evaluate(`window.__opened`)
-  assert.match(url as string, /#workflow\/generate-image$/)
+  assert.equal(await page.evaluate(`document.getElementById('title').textContent`), 'generate-image')
+  assert.match((await page.evaluate(`document.getElementById('wf-info').textContent`)) as string, /4 steps\s+· produces image/)
+  await page.click('#wf-open')
+  assert.equal(await page.evaluate(`window.__opened`), 'https://at.nh66.org/#workflow/generate-image')
+  await page.click('#back')
+  assert.equal(await page.evaluate(`document.getElementById('view-home').hidden`), false)
   await page.close()
 })
 
@@ -902,11 +1020,12 @@ test('a decaying step can be repointed from the popup, which is where the page i
       },
     }),
   ])
-  const note = await page.evaluate(`document.querySelector('#here .step-note').textContent`)
+  await page.click('#here .wf-head')
+  const note = await page.evaluate(`document.querySelector('#wf-fix .step-note').textContent`)
   assert.equal(note, 'Click Generate')
 
   await page.evaluate(`window.__closed = false`)
-  await page.click('#here .step-row button')
+  await page.click('#wf-fix button')
   await page.waitForFunction(`window.__sent.some(m => m.t === 'panel.step.repoint')`)
   const sent = (await page.evaluate(`window.__sent.find(m => m.t === 'panel.step.repoint')`)) as any
   assert.equal(sent.workflowName, 'generate-image')
@@ -916,7 +1035,7 @@ test('a decaying step can be repointed from the popup, which is where the page i
 
 test('a healthy workflow offers no repair, so a control is never a control that does nothing', skip, async () => {
   const page = await popupWith([wf('generate-image', ['https://example.test'])])
-  assert.equal(await page.evaluate(`document.querySelectorAll('#here .step-row').length`), 0)
+  assert.equal(await page.evaluate(`document.getElementById('wf-fix-section').hidden`), true)
   await page.close()
 })
 
@@ -1369,9 +1488,8 @@ test('a daemon that wants a person gets a sign-in form, not a claim that it is d
   // that is refused a session must say so, and must not ask the worker as well.
   const page = await popupWith([wf('generate-image', ['https://example.test'])], 'https://example.test', { signedOut: true })
   assert.equal(await page.evaluate(`document.getElementById('offline').hidden`), true, 'not reported as offline')
-  assert.equal(await page.evaluate(`document.body.classList.contains('signedout')`), true)
+  assert.equal(await page.evaluate(`document.getElementById('tabs').hidden`), true, 'the form is the whole popup')
   assert.equal(await page.evaluate(`window.__sent.some(m => m.t === 'panel.daemon')`), false, 'a 401 is an answer, so there is no second opinion')
-  await page.click('#signin-show')
   await page.type('#signin-email', 'ada@example.com')
   await page.type('#signin-pass', 'wrong')
   await page.click('#signin-go')
@@ -1382,12 +1500,33 @@ test('a daemon that wants a person gets a sign-in form, not a claim that it is d
   await page.close()
 })
 
+test('signing in while an older read is still on its way does not leave the form up', skip, async () => {
+  const page = await popupWith([wf('generate-image', ['https://example.test'])], 'https://example.test', { signedOut: true })
+  // A slow connection: the answer is what was true when it was asked for, and arrives a second later.
+  await page.evaluate(`(() => {
+    const quick = window.fetch
+    window.__started = 0
+    window.fetch = async (u) => { window.__started++; const r = await quick(u); await new Promise((ok) => setTimeout(ok, 1000)); return r }
+  })()`)
+  await page.type('#signin-email', 'ada@example.com')
+  await page.type('#signin-pass', 'right')
+  assert.equal(await page.evaluate(`window.__started`), 0, 'signed out, the popup asks nothing')
+  await page.evaluate(`delete window.__store.signedOut`) // not known yet, as when the popup first opens
+  await page.waitForFunction(`window.__started > 0`)
+  await page.click('#signin-go')
+  // The poll is stopped, so only the read that sign-in asked for can take the form away.
+  await page.evaluate(`clearInterval(timer)`)
+  await page.waitForFunction(`document.getElementById('signin-section').hidden`, { timeout: 5000 })
+  assert.equal(await page.evaluate(`window.__store.session`), 'r', 'and the late answer did not undo the sign-in')
+  await page.close()
+})
+
 test('and its buttons still do what they say', skip, async () => {
   const page = await popupWith([wf('generate-image', ['https://example.test'])], 'https://example.test', {
     blockDirectFetch: true,
   })
   await page.evaluate(`window.__sent.length = 0`)
-  await page.evaluate(`[...document.querySelectorAll('#here button')].find(b => b.textContent === 'Test run').click()`)
+  await page.evaluate(`document.querySelector('#here .play').click()`)
   await page.waitForFunction(`window.__sent.some(m => m.t === 'panel.daemon' && m.path === '/api/workflows.test')`)
   await page.close()
 })
@@ -1400,12 +1539,9 @@ test('a refusal from the daemon is an answer, not a reason to ask again elsewher
     window.__sent.length = 0
     window.fetch = async () => ({ ok: true, json: async () => ({ ok: false, error: 'it is disabled' }) })
   `)
-  await page.evaluate(`[...document.querySelectorAll('#here button')].find(b => b.textContent === 'Test run').click()`)
-  await page.waitForFunction(`!document.getElementById('said').hidden`)
-  assert.match(
-    (await page.evaluate(`document.getElementById('said').textContent`)) as string,
-    /it is disabled/,
-  )
+  await page.evaluate(`document.querySelector('#here .play').click()`)
+  await page.waitForFunction(`window.__toasts.length > 0`)
+  assert.match((await page.evaluate(`window.__toasts[0].text`)) as string, /it is disabled/)
   assert.equal(
     await page.evaluate(`window.__sent.filter(m => m.t === 'panel.daemon').length`),
     0,
@@ -1426,6 +1562,8 @@ test('the manifest asks for nothing the browser does not have', skip, async () =
     // Exploring. Chrome refuses "debugger" as an optional permission and drops it,
     // so it has to be here, and it is the reason 0.6.0 shows an install warning.
     'debugger', 'tabGroups', 'webNavigation',
+    // Signing in with Google: the window Chrome opens and the address it comes back to.
+    'identity',
   ])
   const manifest = JSON.parse(
     readFileSync(join(HERE, '..', '..', 'extension', 'manifest.json'), 'utf-8'),
@@ -1456,8 +1594,8 @@ test('the manifest asks for nothing the browser does not have', skip, async () =
 /** Press a button the way a hand does, with the list rebuilding in between. */
 async function clickThrough(page: any, label: string, disturb: () => Promise<void>) {
   const at = (await page.evaluate(`(() => {
-    const b = [...document.querySelectorAll('#here button, #blocked button')]
-      .find(x => x.textContent === ${JSON.stringify(label)})
+    const b = [...document.querySelectorAll('#here button')]
+      .find(x => x.title === ${JSON.stringify(label)})
     if (!b) return null
     const r = b.getBoundingClientRect()
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
@@ -1514,56 +1652,29 @@ test('nothing is redrawn while nothing has changed', skip, async () => {
   await page.close()
 })
 
-test('a blocked job can be resumed and cancelled', skip, async () => {
-  // The two that had no error handling at all, so a failure was silent and a
-  // success that left the job blocked looked identical to it.
-  const page = await popupWith([], 'https://example.test', {
-    jobs: [
-      {
-        id: 'j1',
-        workflowName: 'generate-image',
-        status: 'blocked',
-        stepIndex: 2,
-        stepCount: 5,
-        blockedReason: 'Sign in first',
-        isTest: false,
-      },
-    ],
+for (const noPage of [false, true]) {
+  test(`a failed action says why, ${noPage ? 'in the popup when the tab cannot be drawn on' : 'on the page under the popup'}`, skip, async () => {
+    const page = await popupWith([wf('generate-image', ['https://example.test'])], 'https://example.test', { noPage })
+    await page.evaluate(`
+      window.fetch = async () => ({ ok: true, json: async () => ({ ok: false, error: 'no browser attached' }) })
+    `)
+    await page.evaluate(`document.querySelector('#here .play').click()`)
+    if (noPage) {
+      await page.waitForFunction(`!document.getElementById('said').hidden`)
+      assert.match((await page.evaluate(`document.getElementById('said').textContent`)) as string, /no browser attached/)
+      assert.equal(await page.evaluate(`document.getElementById('said').className`), 'said bad')
+    } else {
+      await page.waitForFunction(`window.__toasts.length > 0`)
+      assert.deepEqual(await page.evaluate(`window.__toasts[0]`), { text: 'no browser attached', bad: true, tab: 1 })
+      assert.equal(await page.evaluate(`document.getElementById('said').hidden`), true, 'said once, not twice')
+    }
+    await page.close()
   })
-  await page.waitForFunction(`document.querySelectorAll('#blocked .card').length === 1`)
-  await page.evaluate(`window.__daemonCalls.length = 0`)
-
-  await page.evaluate(`[...document.querySelectorAll('#blocked button')].find(b => b.textContent === 'Resume').click()`)
-  await page.waitForFunction(`window.__daemonCalls.includes('/api/jobs.resume')`)
-  // And it says so, because resuming into the same obstacle parks the job
-  // again, which on screen is indistinguishable from nothing happening.
-  await page.waitForFunction(`!document.getElementById('said').hidden`)
-  assert.match(
-    (await page.evaluate(`document.getElementById('said').textContent`)) as string,
-    /resumed/i,
-  )
-
-  await page.evaluate(`[...document.querySelectorAll('#blocked button')].find(b => b.textContent === 'Cancel').click()`)
-  await page.waitForFunction(`window.__daemonCalls.includes('/api/jobs.cancel')`)
-  await page.close()
-})
-
-test('a failed action says why, rather than going quiet', skip, async () => {
-  const page = await popupWith([wf('generate-image', ['https://example.test'])])
-  await page.evaluate(`
-    window.fetch = async () => ({ ok: true, json: async () => ({ ok: false, error: 'no browser attached' }) })
-  `)
-  await page.evaluate(`[...document.querySelectorAll('#here button')].find(b => b.textContent === 'Test run').click()`)
-  await page.waitForFunction(`!document.getElementById('said').hidden`)
-  const shown = (await page.evaluate(`document.getElementById('said').textContent`)) as string
-  assert.match(shown, /no browser attached/)
-  assert.equal(await page.evaluate(`document.getElementById('said').className`), 'said bad')
-  await page.close()
-})
+}
 
 test('a click lands even when the state genuinely changed mid-press', skip, async () => {
   // The signature check covers a redraw that would have changed nothing. This
-  // is the other half: a running job advancing a step is entitled to redraw,
+  // is the other half: a workflow that has just been saved is entitled to redraw,
   // and must still not do it in the middle of somebody pressing a button.
   const page = await popupWith([wf('generate-image', ['https://example.test'])])
   await page.evaluate(`window.__daemonCalls.length = 0`)
@@ -1571,10 +1682,11 @@ test('a click lands even when the state genuinely changed mid-press', skip, asyn
   await clickThrough(page, 'Test run', async () => {
     await page.evaluate(`(() => {
       const moved = { ok: true, result: { port: 7717,
-        jobs: [{ id: 'j9', workflowName: 'generate-image', status: 'running',
-                 stepIndex: 3, stepCount: 5, blockedReason: null, isTest: true }],
+        jobs: [],
         browsers: [{ label: 'chrome' }],
         workflows: [{ name: 'generate-image', status: 'active', produces: 'image', steps: 4,
+                      origins: ['https://example.test'], inputs: [], health: { state: 'ok' } },
+                    { name: 'second', status: 'active', produces: 'image', steps: 1,
                       origins: ['https://example.test'], inputs: [], health: { state: 'ok' } }] } }
       window.fetch = async (url) => {
         const u = String(url); const at = u.indexOf('/api/')
@@ -1589,7 +1701,7 @@ test('a click lands even when the state genuinely changed mid-press', skip, asyn
     timeout: 4000,
   })
   // And the change it was holding is drawn once the click is through.
-  await page.waitForFunction(`document.querySelectorAll('#running .card').length === 1`, {
+  await page.waitForFunction(`document.querySelectorAll('#here .wf').length === 2`, {
     timeout: 4000,
   })
   await page.close()
@@ -1687,5 +1799,16 @@ test('the name a row is given still finds the row when it can', skip, async () =
   assert.equal(step.target, 'Newscaster')
   assert.equal(step.identifier, null, 'not kept as a selector, because it resolves elsewhere')
   assert.ok(step.selectors.some((s: any) => s.strategy === 'testid'), 'the row is still findable')
+  await page.close()
+})
+
+test('screenshots are allowed from the Sites tab, and a refusal is said', skip, async () => {
+  const page = await popupWith([], 'https://example.test', { qa: QA({ shots: false }) })
+  await page.click('#tabs [data-view=sites]')
+  await page.waitForFunction(`!document.getElementById('shots-section').hidden`)
+  await page.evaluate(`window.__refuse = true`)
+  await page.click('#qa-allow2')
+  await page.waitForFunction(`window.__toasts.some((t) => t.bad && /not allowed/.test(t.text))`)
+  assert.deepEqual(await page.evaluate(`window.__requested`), [['<all_urls>']])
   await page.close()
 })

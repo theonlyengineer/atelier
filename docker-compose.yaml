@@ -1,10 +1,10 @@
 # Atelier's daemon.
 #
 #   docker compose up -d
-#   open http://127.0.0.1:7717  →  Connect  →  Download
+#   open https://at.nh66.org  →  Connect  →  Download   (a proxy forwards it here)
 #
-# That is the whole of it. There is no .env to write, nothing to generate and
-# nothing to choose: the image is built from this checkout, the state lives on a
+# That is the whole of it. There is no .env you have to write, nothing to generate
+# and nothing to choose (email is the one extra, see environment below): the image is built from this checkout, the state lives on a
 # named volume, and each project's MCP token is issued when the project is
 # created. Drop the downloaded .mcp.json beside a repository and Claude Code has
 # the tools — pointed at that project, because the token says so.
@@ -29,6 +29,17 @@ services:
       # re-recording everything, so it is a named volume rather than an
       # anonymous one, and it survives a rebuild.
       - atelier-data:/data
+    environment:
+      # Account email (confirming an address, resetting a password, invites), through Brevo. Put
+      # both in .env, which is not committed: ATELIER_MAIL_KEY=<API key> and
+      # ATELIER_MAIL_FROM=Atelier <atelier@your-domain>. Without them email is off.
+      ATELIER_MAIL_KEY: ${ATELIER_MAIL_KEY:-}
+      ATELIER_MAIL_FROM: ${ATELIER_MAIL_FROM:-}
+      # Sign in with Google: an OAuth web client whose redirect address is <this server>/auth/google/callback.
+      ATELIER_GOOGLE_ID: ${ATELIER_GOOGLE_ID:-}
+      ATELIER_GOOGLE_SECRET: ${ATELIER_GOOGLE_SECRET:-}
+      # Who the privacy page (/privacy) says to write to.
+      ATELIER_CONTACT: ${ATELIER_CONTACT:-}
     restart: unless-stopped
 
 volumes:

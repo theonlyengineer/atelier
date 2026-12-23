@@ -223,6 +223,8 @@ export function deleteProject(id: string): boolean {
   if (activeProject().id === id) throw new Error('this is the active project — switch to another one first')
 
   const held = projectContents(id)
+  const apps = Number((open().prepare(`SELECT count(*) AS n FROM app WHERE project_id = ?`).get(id) as { n: number }).n)
+  if (apps > 0) throw new Error(`"${project.name}" is not empty — it holds ${apps} published apps. Delete those first.`)
   const total = held.workflows + held.jobs + held.assets + held.drafts
   if (total > 0) {
     throw new Error(

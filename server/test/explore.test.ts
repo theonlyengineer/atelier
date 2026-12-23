@@ -117,7 +117,7 @@ test('a browser that has not allowed exploring is told to the agent in the perso
   await connect(false)
   const r = await tool('explore_open', { url: 'example.com' })
   assert.equal(r.error, true)
-  assert.match(r.text, /Exploring is off in this browser.*Allow exploring/)
+  assert.match(r.text, /Exploring is off in this browser.*Web exploring under Settings/)
   assert.equal(asked.length, 0, 'the browser was never asked')
 })
 

@@ -164,7 +164,11 @@ test('the dashboard opens on the overview, which shows a little of everything', 
   // rather than asking which section you wanted.
   assert.equal(await page.evaluate(`document.querySelectorAll('.kpi').length`), 3)
   assert.ok(await page.evaluate(`!!document.querySelector('#chart-runs svg')`), 'a runs chart')
-  assert.ok(await page.evaluate(`!!document.querySelector('#chart-donut svg')`), 'an outcomes chart')
+  // Scrollbars are the thin kind everywhere, including inside a drawer or a column.
+  for (const sel of ['body', '.main', '#tk-board', '#tk-detail', '.nav']) {
+    assert.equal(await page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(sel)})).scrollbarWidth`), 'thin', sel)
+  }
+  assert.equal(await page.evaluate(`!!document.querySelector('#chart-donut')`), false, 'the outcomes chart only repeated the runs chart')
   assert.ok(await page.evaluate(`document.querySelectorAll('#ov-workflows .row').length > 0`), 'a workflow summary')
   assert.equal(
     await page.evaluate(`[...document.querySelectorAll('.main > [role="tabpanel"]')].filter(p => !p.hidden).length`),
@@ -173,18 +177,27 @@ test('the dashboard opens on the overview, which shows a little of everything', 
   await page.close()
 })
 
-test('anything that needs a human stays visible on every tab', skip, async () => {
-  // The whole risk of tabbing a status page: putting the reason you opened it
-  // behind a click. A parked job and a detached browser never move.
+test('what needs a human has its own Warnings page, with a count, and no other page carries it', skip, async () => {
+  // The cards used to sit above every tab, so a page about tickets opened with an
+  // agent's question and a parked job on top of it. They live on one tab now and
+  // the sidebar says how many are waiting.
   const page = await open()
-  for (const tab of ['overview', 'workflows', 'runs', 'assets', 'log']) {
+  for (const tab of ['overview', 'workflows', 'runs', 'assets', 'tickets']) {
     await page.evaluate(`location.hash = '#${tab}'`)
     await new Promise((r) => setTimeout(r, 100))
     const shown = await page.evaluate(
       `(() => { const el = document.querySelector('#attention > *'); return !!el && el.offsetHeight > 0 })()`,
     )
-    assert.equal(shown, true, `the attention band must be visible on #${tab}`)
+    assert.equal(shown, false, `the cards must not show on #${tab}`)
   }
+  await page.evaluate(`location.hash = '#warnings'`)
+  await new Promise((r) => setTimeout(r, 100))
+  assert.equal(
+    await page.evaluate(`(() => { const el = document.querySelector('#attention > *'); return !!el && el.offsetHeight > 0 })()`),
+    true,
+    'the cards show on the Warnings page',
+  )
+  assert.ok(Number(await page.evaluate(`document.getElementById('badge-warnings').textContent`)) >= 1, 'the tab counts them')
   await page.close()
 })
 
@@ -196,6 +209,7 @@ test('a state is stated once, with the fix in one place', skip, async () => {
   // themselves live once, on Connect, where they can be followed step by step —
   // the band on the overview points there rather than restating them.
   const page = await open()
+  await page.evaluate(`location.hash = '#warnings'`)
   const instructions = await page.evaluate(
     `document.body.innerText.split('chrome://extensions').length - 1`,
   )
@@ -225,7 +239,7 @@ test('the sidebar carries the sections of one project and nothing else', skip, a
   const tabs = (await page.evaluate(
     `[...document.querySelectorAll('.nav [data-tab]')].map(b => b.dataset.tab)`,
   )) as string[]
-  assert.deepEqual(tabs, ['overview', 'workflows', 'runs', 'assets', 'connect'])
+  assert.deepEqual(tabs, ['overview', 'workflows', 'runs', 'assets', 'apps', 'tickets', 'warnings', 'connect'])
   // Projects is the frame, not a section of one project, so it lives up in the
   // header beside the switcher.
   assert.equal(await page.evaluate(`!!document.querySelector('.head [data-tab="projects"]')`), true)
@@ -1708,7 +1722,7 @@ test('the card says not connected until a browser says hello, then says connecte
 
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`)
   await new Promise<void>((resolve) => ws.on('open', () => {
-    ws.send(JSON.stringify({ t: 'hello', profileId: 'dash-ext', label: 'Dash Chrome', browser: 'chrome', version: '0.0.1', session: SESSION }))
+    ws.send(JSON.stringify({ t: 'hello', profileId: 'dash-ext', label: 'Dash Chrome', browser: 'chrome', version: '0.0.1', session: accounts.openAccess(accounts.sessionFor(SESSION)!.sessionId).token }))
     resolve()
   }))
   await page.waitForFunction(`/connected/.test(document.getElementById('ext-status').textContent) && !/not connected/.test(document.getElementById('ext-status').textContent)`, { timeout: 8000 })
@@ -2285,10 +2299,10 @@ test('an admin makes an invite link from the page, and the person it is for can 
   await admin.click('[data-invite-new]')
   await admin.waitForSelector('.pp-link code', { timeout: 8000 })
   const link = (await admin.evaluate(`document.querySelector('.pp-link code').textContent`)) as string
-  assert.match(link, new RegExp('^http://127\\.0\\.0\\.1:' + PORT + '/\\?invite='), 'the link is built from the address the page was opened at')
+  assert.match(link, new RegExp('^http://127\\.0\\.0\\.1:' + PORT + '/join/'), 'the link is built from the address the page was opened at')
   await admin.close()
 
-  const guest = await openAsSession(null, new URL(link).pathname + new URL(link).search)
+  const guest = await openAsSession(null, new URL(link).pathname)
   await guest.waitForSelector('#g-name', { timeout: 8000 }).catch(async (e: Error) => { throw new Error(e.message + ' | gate: ' + (await guest.evaluate(`document.getElementById('gate-card').textContent`)) + ' | link ' + link) })
   assert.match(await guest.evaluate(`document.getElementById('gate-card').textContent`), /Join Invite Page/)
   await guest.type('#g-name', 'Guest Gina')
@@ -2300,9 +2314,142 @@ test('an admin makes an invite link from the page, and the person it is for can 
   await guest.close()
 
   // Used once: the same link now says so.
-  const again = await openAsSession(null, new URL(link).pathname + new URL(link).search)
+  const again = await openAsSession(null, new URL(link).pathname)
   await again.waitForFunction(`/not valid/.test(document.getElementById('gate-card').textContent)`, { timeout: 8000 })
   await again.close()
+})
+
+test('sign in and sign up are pages with addresses of their own, and Back walks them', skip, async () => {
+  const page = await openAsSession(null, '/#workflows')
+  // Asking for the app signed out lands on the sign-in page, remembering where you were going.
+  await page.waitForFunction(`location.pathname === '/signin' && !!document.getElementById('g-email')`, { timeout: 8000 })
+  assert.match(await page.evaluate(`location.search`), /next=%23workflows/)
+  assert.match(await page.title(), /^Sign in/)
+  assert.equal(await page.evaluate(`document.querySelector('#gate-card').tagName`), 'FORM')
+  assert.match(await page.evaluate(`document.querySelector('#gate-card h1').textContent`), /Sign in/)
+  // The link to the other page is a link, and following it is a step in history.
+  await page.click('#gate-card a[data-page]')
+  await page.waitForFunction(`location.pathname === '/signup' && !!document.getElementById('g-name')`, { timeout: 8000 })
+  assert.match(await page.title(), /^Create an account/)
+  await page.goBack()
+  await page.waitForFunction(`location.pathname === '/signin' && !!document.getElementById('g-email') && !document.getElementById('g-name')`, { timeout: 8000 })
+  // A page that was asked for directly is that page.
+  await page.goto(`http://127.0.0.1:${PORT}/signup`)
+  await page.waitForFunction(`!!document.getElementById('g-name')`, { timeout: 8000 })
+  await page.close()
+})
+
+test('signing up from the page makes an account and lands in the app, on the page that was asked for', skip, async () => {
+  const page = await openAsSession(null, '/#runs')
+  await page.waitForFunction(`location.pathname === '/signin'`, { timeout: 8000 })
+  await page.click('#gate-card a[data-page]')
+  await page.waitForFunction(`location.pathname === '/signup'`, { timeout: 8000 })
+  await page.waitForSelector('#g-name')
+  await page.type('#g-name', 'Walk In')
+  await page.type('#g-email', 'walkin-page@example.com')
+  await page.type('#g-pass', 'a perfectly fine password')
+  // Enter in a field submits the form, as a person (and a password manager) expects.
+  await page.keyboard.press('Enter')
+  // No project yet: the welcome page, with its own address.
+  await page.waitForFunction(`location.pathname === '/welcome' && /not in a project/.test(document.getElementById('gate-card').textContent)`, { timeout: 8000 })
+  assert.match(await page.title(), /^Welcome/)
+  await page.close()
+})
+
+test('a signed-in person who opens the sign-in page is sent to the app', skip, async () => {
+  const user = makeUser(adminActive().id, 'already@example.com')
+  const page = await openAsSession(user.secret, '/signin')
+  await page.waitForFunction(`location.pathname === '/' && document.querySelectorAll('.kpi').length > 0`, { timeout: 8000 })
+  await page.close()
+})
+
+test('a reporter gets the dashboard with only the Tickets page, and the admin sees the same page', skip, async () => {
+  const project = ownProject('Reporter Page')
+  const a = accounts.createAccount('rep-page@example.com', 'Rae Porter', 'not-a-real-hash')
+  accounts.grant(a.id, project.id, 'reporter')
+  accounts.setActiveFor(a.id, project.id)
+  const secret = accounts.openSession(a.id).secret
+
+  const page = await openAsSession(secret)
+  await page.waitForFunction(`location.hash === '#tickets' && document.getElementById('tk-board')`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`document.body.hasAttribute('data-reporter')`), true)
+  const shown = await page.evaluate(`[...document.querySelectorAll('.nav [data-tab]')].filter(b => getComputedStyle(b).display !== 'none').map(b => b.dataset.tab)`)
+  assert.deepEqual(shown, ['tickets'])
+  await page.waitForFunction(`document.getElementById('tk-board').textContent.includes('have not filed anything')`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`!document.body.classList.contains('authing')`), true)
+  await page.close()
+
+  // The team's own view of the same page: no filter hidden away, the Mine switch offered.
+  const admin = await open()
+  await admin.evaluate(`location.hash = '#tickets'`)
+  await admin.waitForFunction(`document.getElementById('panel-tickets') && !document.getElementById('panel-tickets').hidden && !document.getElementById('tk-mine-wrap').hidden`, { timeout: 8000 })
+  await admin.close()
+})
+
+test('tickets are a board of columns the team arranges; one ticket opens in a drawer; the arrangement is kept', skip, async () => {
+  const store = await import('../src/db/tickets.ts')
+  const project = ownProject('Board')
+  const user = makeUser(project.id, 'board@example.com')
+  accounts.setActiveFor(user.account.id, project.id)
+  const file = (title: string) => store.createTicket({
+    projectId: project.id, kind: 'bug', title, description: 'It is broken', url: 'https://shop.test/x', pageTitle: '', selection: null,
+    env: {}, errors: [], screenshots: [], reporterId: null, reporter: 'Rae',
+  })
+  file('First one'); file('Second one')
+  const page = await openAsSession(user.secret, '/#tickets')
+  await page.waitForSelector('.tk-col', { timeout: 8000 })
+  const names = () => page.evaluate(`[...document.querySelectorAll('.tk-col')].map(c => c.dataset.col)`)
+  const inCol = (c: string) => page.evaluate(`[...document.querySelectorAll('.tk-col[data-col="${c}"] .tk-row .t')].map(e => e.textContent)`)
+  assert.deepEqual(await names(), ['New', 'In progress', 'Blocked', 'Done', 'Closed', 'Archived'])
+  assert.deepEqual((await inCol('New')).sort(), ['First one', 'Second one'])
+
+  // No list beside the board: a ticket opens in a drawer over it, and closes again.
+  assert.equal(await page.evaluate(`document.getElementById('tk-detail').hidden`), true)
+  await page.click('.tk-row[data-tk="T-1"]')
+  await page.waitForFunction(`!document.getElementById('tk-detail').hidden && document.querySelector('#tk-detail h1')?.textContent.includes('First one')`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`getComputedStyle(document.getElementById('tk-detail')).position`), 'fixed')
+  assert.equal(await page.evaluate(`location.hash`), '#tickets/T-1')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(`document.getElementById('tk-detail').hidden && location.hash === '#tickets'`, { timeout: 8000 })
+
+  // Atelier only shows tickets: nothing on the board or in the drawer edits one.
+  assert.equal(await page.evaluate(`document.querySelectorAll('.tk-row[draggable]').length`), 0, 'cards are not draggable')
+  await page.click('.tk-row[data-tk="T-1"]')
+  await page.waitForFunction(`!document.getElementById('tk-detail').hidden && document.querySelector('#tk-detail h1')`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`document.querySelectorAll('#tk-detail select, #tk-detail textarea, #tk-detail input, #tk-send').length`), 0, 'the drawer has no controls that change a ticket')
+  assert.match(await page.evaluate(`document.querySelector('#tk-detail .chip.status').textContent`), /New/)
+  await page.keyboard.press('Escape')
+  // An agent moves it; the board shows where it went.
+  store.updateTicket(store.findTicket(project.id, 'T-2')!.id, { status: 'In progress' }, { kind: 'agent', id: null, name: 'an agent' })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(`document.querySelector('.tk-col[data-col="In progress"] .tk-row')`, { timeout: 8000 })
+
+  const drag = (what: string, over: string, x: number) => page.evaluate(`(() => {
+    const dt = new DataTransfer()
+    const el = document.querySelector(${JSON.stringify(what)})
+    el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }))
+    const target = document.querySelector(${JSON.stringify(over)})
+    const r = target.closest('.tk-col').getBoundingClientRect()
+    target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + ${x} }))
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + ${x} }))
+    el.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }))
+  })()`)
+  // Dragging a column header moves the column, and it is still there after a reload.
+  await drag('[data-colhead="Blocked"]', '.tk-col[data-col="New"] .tk-colhead', 2)
+  await page.waitForFunction(`document.querySelector('.tk-col').dataset.col === 'Blocked'`, { timeout: 8000 })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('.tk-col', { timeout: 8000 })
+  assert.deepEqual((await names()).slice(0, 3), ['Blocked', 'New', 'In progress'])
+  assert.deepEqual(store.statuses(project.id).map((x) => x.name).slice(0, 2), ['Blocked', 'New'])
+
+  // A new column is a new status, with its own place on the board.
+  await page.click('#tk-add')
+  await page.waitForSelector('#ask-input')
+  await page.type('#ask-input', 'In review')
+  await page.click('#ask-go')
+  await page.waitForFunction(`[...document.querySelectorAll('.tk-col')].some(c => c.dataset.col === 'In review')`, { timeout: 8000 })
+  assert.ok(store.statuses(project.id).some((x) => x.name === 'In review'))
+  await page.close()
 })
 
 test('signing out returns to the sign-in screen', skip, async () => {
@@ -2320,6 +2467,7 @@ test('a question from an agent is on the dashboard for its owner, answered with 
   const project = adminActive()
   const page = await openAsSession(SESSION)
   await page.waitForSelector('.kpi', { timeout: 8000 })
+  await page.evaluate(`location.hash = '#warnings'`)
   const made = asks.createAsk({ projectId: project.id, accountId: me.id, kind: 'question', title: 'Ship it?', detail: 'Tests are green.', options: ['Yes', 'No'] })
   // It appears on its own, ahead of everything else, and the tab says so.
   await page.waitForSelector('#attention [data-ask-input]', { timeout: 8000 }).catch(() => {})
@@ -2346,4 +2494,97 @@ test('a question from an agent is on the dashboard for its owner, answered with 
   await theirs.waitForSelector('.kpi', { timeout: 8000 })
   assert.doesNotMatch(await theirs.evaluate(`document.getElementById('attention').textContent`), /Private to the owner/)
   asks.expireAsk(second.id)
+})
+
+test('a blocked run is resumed or cancelled on the Warnings page', skip, async () => {
+  // The only place a person can: the extension's popup counts blocked runs and no longer lists them.
+  const w = repo.saveWorkflow({
+    name: 'gets-blocked', description: 'test', status: 'active', origins: ['https://a.test'], profileId: null, inputs: [], produces: 'none',
+    steps: [{ id: 'b1', kind: 'click', note: 'Click Go', timeoutMs: 15000, selectors: [{ strategy: 'id', value: '#g', score: 92 }] }],
+  } as never)
+  const job = repo.createJob(w.id, {}, 3)
+  repo.updateJob(job.id, { status: 'blocked', blockedReason: 'Sign in first' })
+  const page = await open()
+  await page.evaluate(`location.hash = '#warnings'`)
+  const button = (what: string) => `[data-job=${what}][data-id="${job.id}"]`
+  await page.waitForSelector(button('resume'))
+  const asked: string[] = []
+  page.on('request', (r: any) => { if (/jobs\./.test(r.url())) asked.push(new URL(r.url()).pathname) })
+  await page.click(button('resume'))
+  for (let i = 0; i < 40 && !asked.length; i++) await new Promise((r) => setTimeout(r, 50))
+  assert.deepEqual(asked, ['/api/jobs.resume'])
+  repo.updateJob(job.id, { status: 'blocked', blockedReason: 'Still not signed in' })
+  await page.reload()
+  await page.waitForSelector(button('cancel'))
+  await page.click(button('cancel'))
+  await page.waitForFunction(`!document.querySelector('${button('cancel')}')`, { timeout: 5000 })
+  assert.equal(repo.getJob(job.id)!.status, 'cancelled')
+  await page.close()
+})
+
+test('the drawer offers Delete to the person who filed the ticket, while it is new', skip, async () => {
+  const store = await import('../src/db/tickets.ts')
+  const project = ownProject('Withdraw')
+  const user = makeUser(project.id, 'withdraw@example.com')
+  accounts.setActiveFor(user.account.id, project.id)
+  const file = (title: string, reporterId: string | null) => store.createTicket({
+    projectId: project.id, kind: 'bug', title, description: '', url: 'https://shop.test/x', pageTitle: '', selection: null,
+    env: {}, errors: [], screenshots: [], reporterId, reporter: 'Rae',
+  })
+  file('Mine', user.account.id); file('Not mine', null); const moved = file('Mine, started', user.account.id)
+  store.updateTicket(moved.id, { status: 'In progress' }, { kind: 'agent', id: null, name: 'an agent' })
+  const page = await openAsSession(user.secret, '/#tickets')
+  const show = async (ref: string, title: string) => {
+    await page.waitForSelector(`.tk-row[data-tk="${ref}"]`, { timeout: 8000 })
+    await page.click(`.tk-row[data-tk="${ref}"]`)
+    await page.waitForFunction(`document.querySelector('#tk-detail h1')?.textContent === ${JSON.stringify(title)}`, { timeout: 8000 })
+  }
+  for (const [ref, title] of [['T-2', 'Not mine'], ['T-3', 'Mine, started']] as const) {
+    await show(ref, title)
+    assert.equal(await page.$('#tk-delete'), null, title)
+    assert.equal(!!(await page.$('#tk-say')), ref === 'T-3', 'only its owner comments, and only once it is moved')
+    if (ref === 'T-3') {
+      await page.type('#tk-say', 'Still happ')
+      // An agent speaks while they are typing: the drawer redraws and the words stay.
+      store.updateTicket(moved.id, {}, { kind: 'agent', id: null, name: 'an agent' }, { comment: 'Which browser?' })
+      await page.evaluate(`refreshTickets()`)
+      await page.waitForFunction(`document.getElementById('tk-detail').textContent.includes('Which browser?')`)
+      await page.keyboard.type('ening')
+      assert.equal(await page.$eval('#tk-say', (e: any) => e.value), 'Still happening')
+      await page.click('#tk-comment button')
+      await page.waitForFunction(`document.querySelector('.tkd-feed').textContent.includes('Still happening') && document.getElementById('tk-say').value === ''`, { timeout: 8000 })
+      assert.equal(store.events(moved.id).at(-1)!.body, 'Still happening')
+    }
+    await page.keyboard.press('Escape')
+  }
+  await show('T-1', 'Mine')
+  await page.click('#tk-delete')
+  await page.waitForFunction(`document.getElementById('ask').open`)
+  assert.ok(store.findTicket(project.id, 'T-1'), 'nothing goes until it is confirmed')
+  await page.evaluate(`[...document.querySelectorAll('#ask button')].find((b) => b.textContent === 'Delete ticket').click()`)
+  await page.waitForFunction(`document.getElementById('tk-detail').hidden && !document.querySelector('.tk-row[data-tk="T-1"]')`, { timeout: 8000 })
+  assert.equal(store.findTicket(project.id, 'T-1'), null)
+  await page.close()
+})
+
+test('a page whose sign-in ends shows the login and asks for nothing more; a failing server does not', skip, async () => {
+  const { open } = await import('../src/db/index.ts')
+  const project = ownProject('Expiry')
+  const user = makeUser(project.id, 'expiry@example.com')
+  accounts.setActiveFor(user.account.id, project.id)
+  const page = await openAsSession(user.secret, '/#tickets')
+  await page.waitForSelector('.tk-col', { timeout: 8000 })
+  // The server is in trouble: that signs nobody out.
+  await page.evaluate(`window.__real = window.fetch; window.fetch = async () => new Response('<html>bad gateway', { status: 502 })`)
+  await page.evaluate(`refreshTickets()`)
+  assert.equal(await page.evaluate(`document.body.classList.contains('authing')`), false)
+  await page.evaluate(`window.fetch = window.__real`)
+  open().prepare(`DELETE FROM session WHERE account_id = ?`).run(user.account.id)
+  await page.evaluate(`Promise.all([refreshTickets(), refreshTickets()])`)
+  await page.waitForFunction(`location.pathname === '/signin' && document.getElementById('g-email')`, { timeout: 8000 })
+  const seen: string[] = []
+  page.on('request', (r: any) => seen.push(r.url()))
+  await new Promise((r) => setTimeout(r, 8000)) // longer than the board's own poll
+  assert.deepEqual(seen, [])
+  await page.close()
 })

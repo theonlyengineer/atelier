@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Voice typing</title>
+    <style>
+      :root { color-scheme: light dark }
+      body { margin: 0; padding: 18px; font: 14px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; gap: 12px; height: 100vh; box-sizing: border-box }
+      h1 { font-size: 15px; margin: 0 }
+      #said { flex: 1; overflow: auto; border: 1px solid #8884; border-radius: 10px; padding: 10px; white-space: pre-wrap }
+      #state { color: #888; font-size: 13px; margin: 0 }
+      button { font: 600 14px system-ui; padding: 9px 14px; border-radius: 9px; border: 0; background: #c4562f; color: #fff; cursor: pointer }
+    </style>
+  </head>
+  <body>
+    <h1>Voice typing for your ticket</h1>
+    <p id="state">Starting…</p>
+    <div id="said" aria-live="polite"></div>
+    <button id="stop" type="button">Stop and close</button>
+    <script type="module" src="voice.js"></script>
+  </body>
+</html>

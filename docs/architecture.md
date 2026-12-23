@@ -30,7 +30,7 @@ deliberately no fallback to whichever project the dashboard is showing.
 
 ## People
 
-Until an account exists the daemon has no notion of a person; making the first
+Until an account exists the daemon has no concept of a person; making the first
 one switches the gate on. After that a project has *members*, each an `admin` or
 a `user`, and the project a person is looking at is theirs (`account.active_project`)
 rather than the daemon's. That one decision runs through the rest: the dashboard

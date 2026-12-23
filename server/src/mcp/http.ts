@@ -16,6 +16,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ApiDeps } from '../http/api.ts'
 import { directCall } from './direct.ts'
+import { originFor } from '../paths.ts'
 import { createSession, type BoundProject } from './session.ts'
 import { buildServer } from './tools.ts'
 
@@ -36,7 +37,7 @@ export function createMcpEndpoint(
 ): McpEndpoint {
   const transports = new Map<string, StreamableHTTPServerTransport>()
 
-  async function open(project: BoundProject, accountId: string | null): Promise<StreamableHTTPServerTransport> {
+  async function open(project: BoundProject, accountId: string | null, origin: string): Promise<StreamableHTTPServerTransport> {
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => {
@@ -63,7 +64,7 @@ export function createMcpEndpoint(
     // transport is the SDK's own and satisfies its own interface at runtime.
     const session = createSession(directCall(deps, project.id, accountId))
     session.bindProject(project)
-    await buildServer(session, { explore: true }).connect(transport as SdkTransport)
+    await buildServer(session, { explore: true, origin: () => origin }).connect(transport as SdkTransport)
     return transport
   }
 
@@ -74,7 +75,7 @@ export function createMcpEndpoint(
       // No session id means this should be an initialize call. The transport
       // itself rejects anything else with a 400, so there is no second copy of
       // that rule here to fall out of step with the spec.
-      const transport = existing ?? (await open(project, accountId))
+      const transport = existing ?? (await open(project, accountId, originFor(req.headers)))
       await transport.handleRequest(req, res)
     },
     openSessions: () => transports.size,
