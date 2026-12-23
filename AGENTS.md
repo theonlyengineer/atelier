@@ -85,6 +85,9 @@ android/        Kotlin, Jetpack Compose: the dashboard as a phone app (see the A
   are each heavy, and other work shares the machine: look at free memory first, run at most two of them at a time and
   never beside an Android build, and finish a build with `./gradlew --stop`, whose background process otherwise stays.
 - Source uses `.ts` import specifiers; `rewriteRelativeImportExtensions` emits `.js`.
+- **Finished work is merged into `main` (Nizar's rule, 2026-12-23).** Develop on a branch, run the build and every suite on
+  what will be merged, check the change in the running product, then push, open a pull request and merge it. Do not leave
+  finished work on a branch, and do not merge anything with a failing or unrun check: say what is missing instead.
 - `ATELIER_HOME` and `ATELIER_PORT` isolate a test instance. Use them rather than
   touching `~/.atelier`.
 
