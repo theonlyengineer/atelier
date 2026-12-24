@@ -46,3 +46,6 @@ export const MAX_FILES = 10
 /** A comment on one file. */
 export const MAX_NOTE = 500
 export const MAX_FILES_BYTES = 25 * 1024 * 1024
+
+/** A project's name, with its owner's when two in the list are called the same. */
+export const projectLabel = (p, all) => (p.owner && all.some((x) => x.id !== p.id && x.name === p.name) ? `${p.owner}/${p.name}` : p.name)

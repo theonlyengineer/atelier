@@ -2,6 +2,7 @@
  * Typed data access. Everything that touches SQL lives here so the rest of the
  * server deals in the shapes from types.ts and nothing else.
  */
+import { slugify } from '../core/names.ts'
 import { randomUUID } from 'node:crypto'
 import { newToken, open, nowIso } from './index.ts'
 import type { Asset, Job, JobStatus, Step, Workflow, WorkflowStatus } from '../types.ts'
@@ -25,6 +26,9 @@ export interface Project {
   id: string
   name: string
   slug: string
+  /** The account whose project it is, and that account's name in addresses. */
+  ownerId: string | null
+  owner: string | null
   note: string | null
   /** The bearer token an agent presents on /mcp to work in this project. */
   token: string
@@ -50,35 +54,34 @@ const rowToProject = (r: Record<string, unknown>): Project => ({
   id: String(r.id),
   name: String(r.name),
   slug: String(r.slug),
+  ownerId: r.owner_id ? String(r.owner_id) : null,
+  owner: r.owner ? String(r.owner) : null,
   note: r.note ? String(r.note) : null,
   token: String(r.token ?? ''),
   createdAt: String(r.created_at),
 })
 
-export const slugify = (name: string) =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48)
+export { slugify }
+
+/** A project row with its owner's name, which every address and label of it needs. */
+const PROJECTS = `SELECT p.*, (SELECT handle FROM account WHERE id = p.owner_id) AS owner FROM project p`
 
 export function listProjects(): Project[] {
-  return (open().prepare(`SELECT * FROM project ORDER BY created_at`).all() as Array<
+  return (open().prepare(`${PROJECTS} ORDER BY p.created_at`).all() as Array<
     Record<string, unknown>
   >).map(rowToProject)
 }
 
 export function getProject(id: string): Project | null {
-  const r = open().prepare(`SELECT * FROM project WHERE id = ?`).get(id) as
+  const r = open().prepare(`${PROJECTS} WHERE p.id = ?`).get(id) as
     | Record<string, unknown>
     | undefined
   return r ? rowToProject(r) : null
 }
 
-export function getProjectBySlug(slug: string): Project | null {
-  const r = open().prepare(`SELECT * FROM project WHERE slug = ?`).get(slug) as
-    | Record<string, unknown>
-    | undefined
+/** By its name among one owner's. With no owner, among those from before there were accounts. */
+function bySlug(ownerId: string | null, slug: string): Project | null {
+  const r = open().prepare(`${PROJECTS} WHERE p.owner_id IS ? AND p.slug = ?`).get(ownerId, slug) as Record<string, unknown> | undefined
   return r ? rowToProject(r) : null
 }
 
@@ -140,17 +143,17 @@ export function setActiveProject(id: string): Project {
   return project
 }
 
-export function createProject(name: string, note?: string): Project {
+export function createProject(name: string, note?: string, ownerId: string | null = null): Project {
   const trimmed = (name ?? '').trim()
   if (!trimmed) throw new Error('a project needs a name')
   const slug = slugify(trimmed)
   if (!slug) throw new Error('a project needs a name with at least one letter or digit')
-  if (getProjectBySlug(slug)) throw new Error(`a project called "${slug}" already exists`)
+  if (bySlug(ownerId, slug)) throw new Error(`you already have a project called "${slug}"`)
 
   const id = randomUUID()
   open()
-    .prepare(`INSERT INTO project (id, name, slug, note, token, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(id, trimmed, slug, nz(note), newToken(), nowIso())
+    .prepare(`INSERT INTO project (id, name, slug, note, token, created_at, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, trimmed, slug, nz(note), newToken(), nowIso(), ownerId)
   return getProject(id)!
 }
 
@@ -166,7 +169,7 @@ export function createProject(name: string, note?: string): Project {
 export function projectByToken(token: string): Project | null {
   const trimmed = (token ?? '').trim()
   if (!trimmed) return null
-  const r = open().prepare(`SELECT * FROM project WHERE token = ?`).get(trimmed) as
+  const r = open().prepare(`${PROJECTS} WHERE p.token = ?`).get(trimmed) as
     | Record<string, unknown>
     | undefined
   return r ? rowToProject(r) : null
@@ -190,8 +193,9 @@ export function renameProject(id: string, name: string): Project {
   const project = getProject(id)
   if (!project) throw new Error(`no project ${id}`)
   const slug = slugify(trimmed)
-  const clash = getProjectBySlug(slug)
-  if (clash && clash.id !== id) throw new Error(`a project called "${slug}" already exists`)
+  if (!slug) throw new Error('a project needs a name with at least one letter or digit')
+  const clash = bySlug(project.ownerId, slug)
+  if (clash && clash.id !== id) throw new Error(`${project.owner ?? 'this Atelier'} already has a project called "${slug}"`)
   // The id does not change, so nothing inside the project has to move.
   open().prepare(`UPDATE project SET name = ?, slug = ? WHERE id = ?`).run(trimmed, slug, id)
   return getProject(id)!

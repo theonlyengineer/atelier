@@ -315,3 +315,31 @@ test('a workflow from before value modes keeps its inputs when one is edited', (
     ['prompt'],
   )
 })
+
+test('a database from before projects had owners keeps everything, and gives each to its first admin', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { execFileSync } = await import('node:child_process')
+  const { mkdtempSync, readFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const home = mkdtempSync(join(tmpdir(), 'atelier-v10-'))
+  const old = new DatabaseSync(join(home, 'atelier.db'))
+  // The tables as they were: a slug unique on the whole server, and nobody named.
+  old.exec(readFileSync(new URL('../src/db/schema.sql', import.meta.url), 'utf-8')
+    .replace('slug       TEXT NOT NULL,', 'slug       TEXT NOT NULL UNIQUE,').replace(/created_at TEXT NOT NULL,\n  -- Whose it is[\s\S]*?REFERENCES account\(id\)\n/, 'created_at TEXT NOT NULL\n')
+    .replace(/email_verified_at TEXT,\n  --.*\n  handle TEXT/, 'email_verified_at TEXT'))
+  old.exec(`INSERT INTO meta VALUES ('schema_version', '10');
+    INSERT INTO account (id, email, name, password_hash, created_at) VALUES ('a', 'a@x.y', 'Nia', '', '1'), ('b', 'b@x.y', 'Nia', '', '2');
+    INSERT INTO project (id, name, slug, token, created_at) VALUES ('p', 'One', 'one', 't1', '1'), ('q', 'Two', 'two', 't2', '2');
+    INSERT INTO membership VALUES ('a', 'p', 'admin', '1'), ('b', 'p', 'admin', '2'), ('a', 'q', 'user', '1'), ('b', 'q', 'admin', '3');
+    INSERT INTO ticket (id, project_id, number, kind, created_at, updated_at) VALUES ('t', 'p', 1, 'bug', '1', '1')`)
+  assert.equal(old.prepare(`SELECT count(*) AS n FROM pragma_table_info('project') WHERE name = 'owner_id'`).get()!.n, 0, 'it really is an old one')
+  old.close()
+  const out = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', `
+    const r = await import('./src/db/repo.ts'); const { open } = await import('./src/db/index.ts'); const db = open()
+    console.log(JSON.stringify({ p: r.listProjects().map((p) => [p.id, p.owner, p.slug, p.token]), members: db.prepare('select count(*) n from membership').get().n,
+      tickets: db.prepare('select count(*) n from ticket').get().n, broken: db.prepare('pragma foreign_key_check').all().length, fk: db.prepare('pragma foreign_keys').get().foreign_keys,
+      refs: db.prepare("select count(*) n from sqlite_master where sql like '%project_v11%'").get().n }))`],
+    { cwd: new URL('..', import.meta.url).pathname, env: { ...process.env, ATELIER_HOME: home }, encoding: 'utf-8' })
+  assert.deepEqual(JSON.parse(out), { p: [['p', 'nia', 'one', 't1'], ['q', 'nia-2', 'two', 't2']], members: 4, tickets: 1, broken: 0, fk: 1, refs: 0 })
+})

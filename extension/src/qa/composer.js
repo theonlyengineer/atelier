@@ -10,7 +10,7 @@
  * its frame in a closed shadow root, so the site cannot read that address or learn the
  * nonce, and so cannot slip in a ticket of its own.
  */
-import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE } from './shared.js'
+import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE, projectLabel } from './shared.js'
 
 const $ = (id) => document.getElementById(id)
 const nonce = location.hash.slice(1)
@@ -35,7 +35,7 @@ function start(p) {
   $('where').textContent = p.host
   if (p.projects.length > 1) {
     $('project-row').hidden = false
-    for (const pr of p.projects) $('project').append(new Option(pr.name, pr.id))
+    for (const pr of p.projects) $('project').append(new Option(projectLabel(pr, p.projects), pr.id))
   }
   if (!p.accounts) {
     $('name-row').hidden = false
@@ -361,7 +361,7 @@ $('form').onsubmit = async (e) => {
     },
   }).catch((err) => ({ error: String(err?.message || err) }))
   busy(false)
-  if (res?.ok) return tell('done', { ref: res.ticket.ref })
+  if (res?.ok) return tell('done', { ref: res.ticket.ref, projectId: $('project-row').hidden ? init.projects[0].id : $('project').value })
   fail(res?.signIn ? 'You are signed out. Sign in from the Atelier icon in the toolbar, then file it again.' : res?.error || 'The ticket was not filed.')
 }
 

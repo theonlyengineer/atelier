@@ -44,9 +44,7 @@ function showProject(id: string) {
 
 /** A project the signed-in admin belongs to, as one they made would be. */
 function ownProject(name: string, note?: string) {
-  const p = repo.createProject(name, note)
-  accounts.grant(accounts.accountForLogin(ADMIN.email)!.id, p.id, 'admin')
-  return p
+  return accounts.createProjectFor(accounts.accountForLogin(ADMIN.email)!.id, name, note)
 }
 
 async function setupAccount() {
@@ -2097,8 +2095,8 @@ test('the Projects page lists projects as cards and opens one on its own page', 
   const mine = ownProject('Cards test', 'a note for the card')
   const page = await open()
   await page.evaluate(`location.hash = '#projects'`)
-  await page.waitForSelector(`[data-open-project="${mine.slug}"]`, { timeout: 8000 })
-  const card = (await page.evaluate(`document.querySelector('[data-open-project="${mine.slug}"]').innerText`)) as string
+  await page.waitForSelector(`[data-open-project$="/${mine.slug}"]`, { timeout: 8000 })
+  const card = (await page.evaluate(`document.querySelector('[data-open-project$="/${mine.slug}"]').innerText`)) as string
   assert.match(card, /Cards test/)
   assert.match(card, /a note for the card/)
   assert.match(card, /Empty/)
@@ -2107,8 +2105,8 @@ test('the Projects page lists projects as cards and opens one on its own page', 
   assert.equal(await page.evaluate(`!!document.getElementById('proj-form')`), false, 'the old form and its hint are gone')
 
   // A card's own button does what it says and does not also open the card.
-  await page.click(`[data-open-project="${mine.slug}"]`)
-  await page.waitForFunction(`location.hash === '#project/${mine.slug}'`, { timeout: 4000 })
+  await page.click(`[data-open-project$="/${mine.slug}"]`)
+  await page.waitForFunction(`/^#project\\/[a-z0-9-]+\\/${mine.slug}$/.test(location.hash)`, { timeout: 4000 })
   await page.waitForSelector('#project-one .wd-name', { timeout: 4000 })
   assert.equal(await page.evaluate(`document.querySelector('#project-one .wd-name').textContent`), 'Cards test')
   assert.equal(await page.evaluate(`document.getElementById('tab-projects').getAttribute('aria-selected')`), 'true')
@@ -2288,7 +2286,7 @@ test('an admin can open project settings and sees the people in it; a user canno
 
   const admin = await open()
   await admin.evaluate(`location.hash = '#projects'`)
-  await admin.waitForSelector('[data-open-project="roles-page"]', { timeout: 8000 })
+  await admin.waitForSelector('[data-open-project$="/roles-page"]', { timeout: 8000 })
   await admin.evaluate(`location.hash = '#project/roles-page'`)
   await admin.waitForSelector('.pp-row', { timeout: 8000 })
   const people = await admin.evaluate(`[...document.querySelectorAll('.pp-row .pp-who')].map(e => e.textContent)`)
@@ -2423,6 +2421,50 @@ test('signing in goes from the form to the filled app, with nothing in between',
   await page.close()
 })
 
+test('the address is the project on screen: it follows a switch, keeps old links, and says when there is none', skip, async () => {
+  const mine = accounts.createAccount('owner-page@example.com', 'Olu Page', 'not-a-real-hash')
+  const theirs = accounts.createAccount('other-page@example.com', 'Una Other', 'not-a-real-hash')
+  const a = accounts.createProjectFor(mine.id, 'Website')
+  const b = accounts.createProjectFor(theirs.id, 'Website')
+  accounts.grant(mine.id, b.id, 'user')
+  accounts.setActiveFor(mine.id, a.id)
+  const secret = accounts.openSession(mine.id).secret
+  // An old link, with the part after # that only the browser knows.
+  const { page, seen, at } = await watched(secret, '/#assets')
+  assert.deepEqual([seen, at], [['app:filled'], '/olu-page/website#assets'])
+  // Two called the same are told apart where they are listed.
+  assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('#proj-menu .meta')].map((e) => e.textContent.split(' ')[0])`), ['olu-page/website', 'una-other/website'])
+  await page.evaluate(`document.querySelector('#proj-menu [data-switch="${b.id}"]').click()`)
+  await page.waitForFunction(`location.pathname + location.hash === '/una-other/website#assets'`, { timeout: 8000 })
+  await page.reload()
+  await page.waitForFunction(`location.pathname === '/una-other/website' && latest.activeProject.id === '${b.id}'`, { timeout: 8000 })
+  await page.evaluate(`goProject(latest.projects.find((p) => p.id === '${a.id}'))`)
+  assert.equal(await page.evaluate(`location.hash`), '#project/olu-page/website')
+  await page.waitForFunction(`/Website/.test(document.getElementById('project-one').textContent) && /olu-page\\/website/.test(document.getElementById('project-one').textContent)`, { timeout: 8000 })
+  await page.waitForFunction(`/>Owner</.test(document.getElementById('project-one').innerHTML)`, { timeout: 8000 })
+  await page.close()
+  const none = await watched(secret, '/una-other/secret')
+  assert.deepEqual([none.seen, none.at], [['page:Project not found'], '/una-other/secret'])
+  await none.page.click('#gate-go')
+  await none.page.waitForFunction(`location.pathname === '/una-other/website'`, { timeout: 8000 })
+  await none.page.close()
+})
+
+test('signing in goes back to the project and the page that was asked for', skip, async () => {
+  const { hashPassword } = await import('../src/core/auth.ts')
+  const a = accounts.createAccount('deep@example.com', 'Dee Plink', await hashPassword('a fine password'))
+  accounts.createProjectFor(a.id, 'First')
+  accounts.createProjectFor(a.id, 'Second')
+  const page = await openAsSession(null, '/dee-plink/second#assets')
+  await page.waitForSelector('#g-pass')
+  await page.type('#g-email', 'deep@example.com')
+  await page.type('#g-pass', 'a fine password')
+  await page.click('#gate-go')
+  await page.waitForFunction(`location.pathname + location.hash === '/dee-plink/second#assets' && !document.body.classList.contains('authing')`, { timeout: 8000 })
+  assert.equal(await page.evaluate(`latest.activeProject.name`), 'Second')
+  await page.close()
+})
+
 test('the server sends each person to their page, and the page is theirs alone', async () => {
   const user = makeUser(repo.createProject('Sent there').id, 'sent-there@example.com')
   const get = (path: string, secret?: string) => fetch(`http://127.0.0.1:${PORT}${path}`, { redirect: 'manual', headers: secret ? { cookie: 'atelier_session=' + secret } : {} })
@@ -2489,7 +2531,7 @@ test('signing up from the page makes an account and lands in the app, on the pag
 test('a signed-in person who opens the sign-in page is sent to the app', skip, async () => {
   const user = makeUser(adminActive().id, 'already@example.com')
   const page = await openAsSession(user.secret, '/signin')
-  await page.waitForFunction(`location.pathname === '/' && document.querySelectorAll('.kpi').length > 0`, { timeout: 8000 })
+  await page.waitForFunction(`/^\\/[a-z0-9-]+\\/[a-z0-9-]+$/.test(location.pathname) && document.querySelectorAll('.kpi').length > 0`, { timeout: 8000 })
   await page.close()
 })
 

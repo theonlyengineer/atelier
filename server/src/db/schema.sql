@@ -27,14 +27,17 @@ CREATE TABLE IF NOT EXISTS profile (
 CREATE TABLE IF NOT EXISTS project (
   id         TEXT PRIMARY KEY,
   name       TEXT NOT NULL,
-  slug       TEXT NOT NULL UNIQUE,
+  slug       TEXT NOT NULL,
   note       TEXT,
   -- The bearer token an agent presents on /mcp. Per project rather than per
   -- daemon: the token is what says where a session is working, so handing one
   -- out is the whole of "connect this repo to this project" and nothing has to
   -- be chosen afterwards. Generated on creation; never blank.
   token      TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  -- Whose it is: the account that made it. Its slug is unique among theirs (project_owner_slug_idx),
+  -- so two people can each have a "website". NULL only before there are accounts.
+  owner_id   TEXT REFERENCES account(id)
 );
 
 CREATE TABLE IF NOT EXISTS workflow (
@@ -198,7 +201,9 @@ CREATE TABLE IF NOT EXISTS account (
   active_project TEXT,
   created_at    TEXT NOT NULL,
   -- When the person showed that the address is theirs, by using a link sent to it.
-  email_verified_at TEXT
+  email_verified_at TEXT,
+  -- The person's name in addresses, /<handle>/<project>. Unique, and it never changes.
+  handle TEXT
 );
 
 -- A Google account that signs in to one here. Known by Google's own id for it: an address can change

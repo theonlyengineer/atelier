@@ -32,6 +32,7 @@ server/         TypeScript, Node 22+, no native deps
     db/tickets.ts   tickets, their history, a project's QA sites
     core/tickets.ts kinds, the default statuses, the site-pattern rules. Pure.
     http/tickets.ts the ticket and QA-site routes
+    core/names.ts   owner/name: slugs, reserved words, a project's address. Pure.
     core/auth.ts    roles, the route classification, passwords. Pure.
     http/accounts.ts  who is calling, what they may do, and the account routes
     core/runner.ts  the job state machine
@@ -84,6 +85,10 @@ android/        Kotlin, Jetpack Compose: the dashboard as a phone app (see the A
 - **Mind the machine's memory.** The suites that start Chrome (`browser`, `dashboard`, `*.chrome`) and an Android build
   are each heavy, and other work shares the machine: look at free memory first, run at most two of them at a time and
   never beside an Android build, and finish a build with `./gradlew --stop`, whose background process otherwise stays.
+  Run suites under a hard limit, so that one that runs away is stopped and not the machine:
+  `systemd-run --user --scope -q -p MemoryMax=2G -p MemorySwapMax=0 node … --test test/x.test.ts`.
+  Never compare files or pictures with `assert.deepEqual`: when they differ it writes the difference out byte by byte, and an
+  8 KB file took 10 GB that way (2026-12-24). Use `assert.ok(a.equals(b))`.
 - Source uses `.ts` import specifiers; `rewriteRelativeImportExtensions` emits `.js`.
 - **Finished work is merged into `main` (Nizar's rule, 2026-12-23).** Develop on a branch, run the build and every suite on
   what will be merged, check the change in the running product, then push, open a pull request and merge it. Do not leave
@@ -439,8 +444,8 @@ routes are admin routes, so none of the three has an MCP tool — the same excep
 default), `get_ticket` (with the screenshots as images and a hint for reproducing) and
 `update_ticket`, whose `expect` is the status the agent believes the ticket has, so two
 agents cannot both take the same one. A ticket's `description` is what the reporter wrote
-and nothing else; an empty title is composed **at display time** and marked, never
-stored, for the reason a workflow's description is never invented. **A status is a label the
+and nothing else; an empty title is composed **at display time** and never
+stored (an agent is told; the dashboard does not mark it, since the form asks for no title), for the reason a workflow's description is never invented. **A status is a label the
 team makes, never a fixed list.** A project starts with New, In progress, Blocked, Done, Closed and
 Archived (made on the first read, which also moves tickets filed under the old `in_progress`-style keys
 onto the label that means the same) and adds, renames, reorders and removes them freely
@@ -564,6 +569,18 @@ registered services: change that page in the same change.
 - Google wants a public privacy page: `/privacy` (`http/privacy.ts`). It states what the code does and nothing more, so a
   change to what is stored, or to who receives it, changes that page too.
 - The first account is made with a password. A person with no password sets one by the reset link.
+
+**A project is `owner/name`, like a repository, and that is its address** (Nizar's decision, 2026-12-24). `core/names.ts` holds
+the rules. A name is unique among its owner's projects and nobody else's, so never look a project up by its bare name
+across the server: `pickProject` takes the list the caller may see and refuses a name two of them have.
+- The owner is the account that made or imported it (`project.owner_id`), not a role. Other admins can do everything an admin
+  can, but cannot remove or demote the owner, because the address carries their name.
+- An owner's name in addresses (`account.handle`) is made from their name when the account is made and does not change.
+  It cannot be a word the server answers at: a new first segment of an address goes in `RESERVED`, and a test checks.
+- `/<owner>/<project>` is the same for everybody in the project, with the sections after it as a hash (`#tickets/T-3`).
+  Opening it makes it that person's project on screen, before the first frame. `/` sends a person to theirs, and the
+  browser carries the hash along, so links from before this work. Not being in it and it not existing get the same page.
+- Whoever is signed out comes back to the exact address after signing in, with Google too.
 
 **What a person looks at belongs to the person.** `account.active_project`,
 not `meta.active_project`: several people use one daemon, and one global answer

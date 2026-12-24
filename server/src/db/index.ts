@@ -9,8 +9,9 @@ import { chmodSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DB_PATH, ensureDirs } from '../paths.ts'
+import { ownerName } from '../core/names.ts'
 
-const SCHEMA_VERSION = 10
+const SCHEMA_VERSION = 11
 
 /**
  * A project's bearer token.
@@ -193,9 +194,39 @@ function migrate(db: DatabaseSync): void {
   backfillStepValues(db)
   backfillTags(db)
 
+  /* ---- v11: a project belongs to somebody ----------------------------- */
+
+  if (!columns('account').includes('handle')) db.exec(`ALTER TABLE account ADD COLUMN handle TEXT`)
+  for (const a of db.prepare(`SELECT id, name FROM account WHERE handle IS NULL ORDER BY created_at, id`).all() as Array<{ id: string; name: string }>) {
+    const taken = (n: string) => !!db.prepare(`SELECT 1 FROM account WHERE handle = ?`).get(n)
+    db.prepare(`UPDATE account SET handle = ? WHERE id = ?`).run(ownerName(a.name, taken), a.id)
+  }
+  // The old rule, a slug unique on the whole server, is part of the table, so the table is rebuilt.
+  // Nobody wrote down who made a project; its first admin is who did.
+  if (!columns('project').includes('owner_id')) {
+    db.exec(`PRAGMA foreign_keys = OFF`)
+    db.exec(`
+      BEGIN;
+      CREATE TABLE project_v11 (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, note TEXT, token TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, owner_id TEXT REFERENCES account(id)
+      );
+      INSERT INTO project_v11 (id, name, slug, note, token, created_at, owner_id)
+        SELECT p.id, p.name, p.slug, p.note, p.token, p.created_at,
+          (SELECT m.account_id FROM membership m WHERE m.project_id = p.id AND m.role = 'admin' ORDER BY m.created_at, m.rowid LIMIT 1)
+        FROM project p;
+      DROP TABLE project;
+      ALTER TABLE project_v11 RENAME TO project;
+      COMMIT;
+    `)
+    db.exec(`PRAGMA foreign_keys = ON`)
+  }
+
   // Indexes last, once every column they name is guaranteed to exist.
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS project_token_idx ON project(token);
+    CREATE UNIQUE INDEX IF NOT EXISTS project_owner_slug_idx ON project(COALESCE(owner_id, ''), slug);
+    CREATE UNIQUE INDEX IF NOT EXISTS account_handle_idx ON account(handle);
     CREATE INDEX IF NOT EXISTS workflow_project_idx ON workflow(project_id);
     CREATE INDEX IF NOT EXISTS job_project_idx ON job(project_id);
     CREATE INDEX IF NOT EXISTS asset_project_idx ON asset(project_id);

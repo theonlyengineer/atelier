@@ -10,6 +10,7 @@
  *
  * On when ATELIER_GOOGLE_ID and ATELIER_GOOGLE_SECRET are set.
  */
+import { PROJECT_PATH } from '../core/names.ts'
 import { createHash } from 'node:crypto'
 import * as accounts from '../db/accounts.ts'
 import { hashSecret, newSecret, normaliseEmail } from '../core/auth.ts'
@@ -73,7 +74,7 @@ function spend<T extends { at: number }>(map: Map<string, T>, key: string, life:
 /** The only places a code is ever sent: an extension's own address, and the phone app's. */
 const EXTENSION = /^https:\/\/[a-p]{32}\.chromiumapp\.org\/$/
 const APP = /^dev\.atelier\.app(\.test)?:\/signed-in$/
-const NEXT = /^(#\S*|\/join\/[A-Za-z0-9_-]+|\/account)$/
+const NEXT = { test: (n: string) => /^(#\S*|\/join\/[A-Za-z0-9_-]+|\/account)$/.test(n) || /^[^#]+(#\S*)?$/.test(n) && PROJECT_PATH.test(n.split('#')[0]!) }
 const s256 = (s: string): string => createHash('sha256').update(s).digest('base64url')
 
 /** What to answer: go there, holding this secret if there is one. */

@@ -23,7 +23,7 @@ test('a PNG written with every row filter decodes to the same pixels', () => {
     const out = decodePng(writePng(37, 23, src, type))
     assert.equal(out.width, 37)
     assert.equal(out.height, 23)
-    assert.deepEqual(Array.from(out.data), Array.from(src))
+    assert.ok(Buffer.from(out.data).equals(Buffer.from(src)), 'the same pixels')
   }
 })
 

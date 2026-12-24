@@ -11,6 +11,7 @@
  * Built per session rather than once at module scope: an McpServer connects to
  * exactly one transport, so a session gets its own.
  */
+import { fullName, pickProject } from '../core/names.ts'
 import { registerAppTools } from './apps.ts'
 import { annotationsFor } from './annotations.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -24,13 +25,13 @@ const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] })
 const fail = (s: string) => ({ content: [{ type: 'text' as const, text: s }], isError: true })
 
 /** How a NeedsProject refusal is put to the model: ask, do not guess. */
-const askForProject = (choices: Array<{ slug: string; name: string }>) =>
+const askForProject = (choices: Array<{ slug: string; name: string; owner: string | null }>) =>
   fail(
     'This session is not tied to a project yet, and there is more than one.\n\n' +
       'Ask the person you are working with which of these to use, then call use_project ' +
       'with it. Do not choose for them — putting one client\'s work in another client\'s ' +
       'project is not a mistake anyone notices quickly.\n\n' +
-      choices.map((p) => `  • ${p.slug} — ${p.name}`).join('\n'),
+      choices.map((p) => `  • ${fullName(p)} — ${p.name}`).join('\n'),
   )
 
 export function buildServer(session: Session, options: { explore?: boolean; origin?: () => string } = {}): McpServer {
@@ -82,11 +83,11 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
               const c = p.contents
               const mark = here && here.id === p.id ? '→ ' : '  '
               const dash = active?.id === p.id ? '   [the dashboard is showing this one]' : ''
-              return `${mark}${p.slug} — ${p.name}\n      ${c.workflows} workflows · ${c.jobs} runs · ${c.assets} assets · ${c.drafts} recordings${dash}`
+              return `${mark}${fullName(p)} — ${p.name}\n      ${c.workflows} workflows · ${c.jobs} runs · ${c.assets} assets · ${c.drafts} recordings${dash}`
             })
             .join('\n') +
             (here
-              ? `\n\nThis session is working in "${here.slug}".`
+              ? `\n\nThis session is working in "${fullName(here)}".`
               : '\n\nThis session is not tied to a project yet. Ask which one to use, then call use_project.'),
         )
       } catch (e) {
@@ -101,19 +102,19 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
       title: 'Work in a project for this session',
       description:
         "Tie this session to a project. Everything afterwards — listing workflows, running them, storing assets — happens inside it. This is per session and does not move the dashboard: the person you are working with may be looking at something else, deliberately. Ask them which project before calling this; do not pick one yourself.",
-      inputSchema: { project: z.string().describe('Project slug, name, or id, from list_projects.') },
+      inputSchema: { project: z.string().describe('The project as list_projects shows it ("owner/name"), or its id.') },
     },
     async ({ project }) => {
       try {
         const { projects } = await call<{ projects: any[] }>('/api/projects.list', {})
-        const hit = projects.find((p) => p.slug === project || p.id === project || p.name === project)
+        const hit = pickProject(projects, project)
         if (!hit) {
           return fail(
-            `No project "${project}". There is: ${projects.map((p) => p.slug).join(', ')}`,
+            `No project "${project}". There is: ${projects.map(fullName).join(', ')}`,
           )
         }
-        bindProject({ id: hit.id, name: hit.name, slug: hit.slug })
-        return text(`Working in "${hit.name}" (${hit.slug}) for the rest of this session.`)
+        bindProject({ id: hit.id, name: hit.name, slug: hit.slug, owner: hit.owner })
+        return text(`Working in "${hit.name}" (${fullName(hit)}) for the rest of this session.`)
       } catch (e) {
         return fail((e as Error).message)
       }
@@ -164,7 +165,7 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
         const blocked = o.jobs.filter((j: any) => j.status === 'blocked')
         return text(
           (here
-            ? `Working in project "${here.slug}" (${here.name}).\n`
+            ? `Working in project "${fullName(here)}" (${here.name}).\n`
             : `This session is not tied to a project yet — call list_projects, ask which one, then use_project.\n`) +
             `Daemon ${o.version}, up ${Math.round(o.uptimeSeconds / 60)}m\n` +
             `Browsers attached: ${browsers}\n` +

@@ -153,7 +153,7 @@ test('the pages for a forgotten password and a new address work in a browser', s
     await says('Choose a new password')
     await page.type('#g-pass', 'a brand new one')
     await page.click('#gate-go')
-    await page.waitForFunction(`!document.body.classList.contains('authing') && location.pathname === '/'`, { timeout: 10000 })
+    await page.waitForFunction(`!document.body.classList.contains('authing') && /^\\/[a-z0-9-]+\\/default$/.test(location.pathname)`, { timeout: 10000 })
 
     // The name in the header opens the account; a frame arriving does not close it.
     await page.waitForSelector('#who:not([hidden])')

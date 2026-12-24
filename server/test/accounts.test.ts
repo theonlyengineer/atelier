@@ -110,7 +110,7 @@ test('a request carrying only a cookie cannot write: the page-only header is req
 test('an admin makes a second project and is its admin', async () => {
   const made = await call('/api/projects.create', { name: 'Second' }, admin)
   assert.equal(made.status, 200)
-  projectB = repo.getProjectBySlug('second')!
+  projectB = (repo.listProjects().find((p) => p.slug === 'second') ?? null)!
   const list = await call('/api/projects.list', {}, admin)
   assert.deepEqual(list.result.projects.map((p: any) => p.role).sort(), ['admin', 'admin'])
 })
@@ -184,9 +184,9 @@ test('a project never loses its last admin', async () => {
 
   const bo = members.find((m: any) => m.email === 'bo@example.com')
   assert.equal((await call('/api/members.setRole', { projectId: projectA.id, accountId: bo.id, role: 'admin' }, admin)).status, 200)
-  // With a second admin the first may step down.
-  assert.equal((await call('/api/members.setRole', { projectId: projectA.id, accountId: ada.id, role: 'user' }, admin)).status, 200)
-  assert.equal((await call('/api/members.setRole', { projectId: projectA.id, accountId: ada.id, role: 'admin' }, member)).status, 200)
+  // Another admin cannot put out the person whose project it is: its address carries their name.
+  for (const path of ['/api/members.setRole', '/api/members.remove']) assert.match((await call(path, { projectId: projectA.id, accountId: ada.id, role: 'user' }, member)).error!, /this is their project/)
+  assert.deepEqual((await call('/api/members.list', { projectId: projectA.id }, admin)).result.members.map((m: any) => m.owner), [true, false])
   assert.equal((await call('/api/members.setRole', { projectId: projectA.id, accountId: bo.id, role: 'user' }, member)).status, 200)
 })
 
@@ -339,7 +339,7 @@ test('an agent can drive only the browsers of people who are in its project', as
   const hub = new Hub()
   const ada = accounts.accountForLogin('ada@example.com')!
   const bo = accounts.accountForLogin('bo@example.com')!
-  const second = repo.getProjectBySlug('second')!
+  const second = (repo.listProjects().find((p) => p.slug === 'second') ?? null)!
   // Ada is in both projects; make a third person who is only in the first.
   const outsider = accounts.createAccount('out@example.com', 'Out', 'x')
   accounts.grant(outsider.id, repo.activeProject().id, 'user')
@@ -391,4 +391,63 @@ test('anyone can make an account once the install has one, and it belongs to no 
   assert.notEqual(again.status, 200, 'the same email twice')
   const o = await call('/api/overview', {}, { cookie: made.cookie })
   assert.equal(o.result.noProject, true)
+})
+
+test('a project is unique to its owner, like a repository, and its address is the same for everybody in it', async () => {
+  const join = async (name: string, email: string) => {
+    const r = await call('/api/auth.signup', { email, name, password: 'correct horse battery' })
+    return { cookie: r.cookie!, id: r.result.account.id as string }
+  }
+  const sam = await join('Sam Lee', 'sam@example.com')
+  const other = await join('Sam Lee', 'sam2@example.com')
+  const api = await join('API', 'api@example.com')
+  const make = (who: Who, name: string) => call('/api/projects.create', { name }, who)
+
+  // The complaint: a name somebody else has is free to you.
+  const a = (await make(sam, 'Website')).result.project
+  const b = await make(other, 'Website')
+  assert.equal(b.status, 200, b.error)
+  assert.deepEqual([a.owner, a.slug, b.result.project.owner, b.result.project.slug], ['sam-lee', 'website', 'sam-lee-2', 'website'])
+  assert.match((await make(sam, 'website')).error!, /you already have a project called "website"/)
+  assert.equal((await make(api, 'Website')).result.project.owner, 'api-2', 'an owner is never called something the server answers at')
+  // A rename follows the same rule.
+  const c = (await make(sam, 'Shop')).result.project
+  assert.match((await call('/api/projects.rename', { id: c.id, name: 'Website' }, sam)).error!, /sam-lee already has a project called "website"/)
+
+  // Being in two with the same name: each at its own address, which did not change when somebody joined.
+  const token = (await call('/api/invites.create', { projectId: a.id, role: 'user' }, sam)).result
+  assert.equal((await call('/api/auth.acceptInvite', { token: token.token }, other)).status, 200)
+  const to = async (path: string, who: Who) => { const r = await fetch(BASE + path, { redirect: 'manual', headers: who.cookie ? { cookie: who.cookie } : {} }); return [r.status, r.headers.get('location')] }
+  const showing = async (who: Who) => (await call('/api/overview', {}, who)).result.activeProject.id
+  assert.deepEqual(await to('/sam-lee/website', sam), [200, null])
+  assert.deepEqual(await to('/sam-lee/website', other), [200, null])
+  assert.equal(await showing(other), a.id)
+  assert.deepEqual(await to('/', other), [302, '/sam-lee/website'])
+  assert.deepEqual(await to('/sam-lee-2/website', other), [200, null])
+  assert.equal(await showing(other), b.result.project.id)
+  assert.equal(await showing(sam), a.id, 'what one person opens moves nobody else')
+
+  // Not in it, and not there at all, are the same answer; and looking changes nothing.
+  const page = async (path: string) => (await (await fetch(BASE + path, { headers: { cookie: sam.cookie } })).text()).match(/"missing":(true|false)/)![1]
+  assert.deepEqual([await page('/sam-lee-2/website'), await page('/nobody/nothing'), await page('/sam-lee/website')], ['true', 'true', 'false'])
+  // Signed out, it is asked for again after signing in, by a password or by Google.
+  assert.deepEqual(await to('/sam-lee/website', {}), [302, '/signin?next=%2Fsam-lee%2Fwebsite'])
+  assert.deepEqual(await to('/signin?next=' + encodeURIComponent('/sam-lee/website#tickets/T-3'), sam), [302, '/sam-lee/website#tickets/T-3'])
+  // By name in a download, among the projects of whoever asks; a name they have two of is not guessed at.
+  assert.equal((await get('/mcp.json?project=sam-lee/website', other)).status, 200)
+  assert.equal((await get('/mcp.json?project=website', other)).status, 404)
+  assert.equal((await get('/mcp.json?project=sam-lee-2/website', sam)).status, 404)
+})
+
+test('no address the server answers at can be an owner', async () => {
+  const { RESERVED, PROJECT_PATH } = await import('../src/core/names.ts')
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../src/daemon.ts', import.meta.url), 'utf-8') + readFileSync(new URL('../src/http/dashboard.ts', import.meta.url), 'utf-8')
+  const first = new Set([...source.matchAll(/(?:pathname|path) ?(?:===|\.startsWith\() ?'\/([a-z-]+)/g)].map((m) => m[1]!))
+  // Those matched by a pattern as well: /^\/apk\/… was missed once, and downloads came back as the dashboard.
+  for (const m of source.matchAll(/\/\^\\{1,2}\/(\(?[a-z|-]+\)?)(?=\\)/g)) for (const w of m[1]!.replace(/[()]/g, '').split('|')) first.add(w)
+  for (const w of ['apk', 'asset', 'join']) assert.ok(first.has(w), `${w} was found`)
+  assert.ok(first.size > 12, 'the addresses were found')
+  for (const w of first) { assert.ok(RESERVED.includes(w), w); assert.equal(PROJECT_PATH.test(`/${w}/x`), false, w) }
+  for (const w of ['join', 'reset', 'verify']) assert.ok(RESERVED.includes(w), w)
 })

@@ -84,9 +84,9 @@ const owned = (t: store.Ticket, who: Who) => {
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v]).map(String)
 
 function projectCards(caller: Caller | undefined) {
-  if (caller?.kind === 'account') return accounts.projectsOf(caller.account.id).map(({ project, role }) => ({ id: project.id, name: project.name, role }))
+  if (caller?.kind === 'account') return accounts.projectsOf(caller.account.id).map(({ project, role }) => ({ id: project.id, name: project.name, slug: project.slug, owner: project.owner, role }))
   if (caller?.kind === 'agent') return []
-  return repo.listProjects().map((p) => ({ id: p.id, name: p.name, role: 'admin' as Role }))
+  return repo.listProjects().map((p) => ({ id: p.id, name: p.name, slug: p.slug, owner: p.owner, role: 'admin' as Role }))
 }
 
 function teamOnly(caller: Caller | undefined) {

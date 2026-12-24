@@ -121,13 +121,15 @@ const originOf = (url) => {
  * Tickets live on the dashboard, one click from here: its Tickets page, in the tab that already
  * has the dashboard open or a new one. Opening it counts as having looked.
  */
-async function openTickets(ref) {
+async function openTickets(ref, projectId) {
   const origin = await deps.backendOrigin()
   if (!origin) return
   await chrome.storage.local.set({ [SEEN]: new Date().toISOString() })
-  const url = `${origin}/#tickets${ref ? `/${encodeURIComponent(ref)}` : ''}`
+  // At the project's own address, so it opens the right one whichever the dashboard was showing.
+  const p = (await readConfig())?.projects?.find((x) => x.id === projectId)
+  const url = `${origin}/${p?.owner ? `${p.owner}/${p.slug}` : ''}#tickets${ref ? `/${encodeURIComponent(ref)}` : ''}`
   const open = await chrome.tabs.query({ url: `${origin}/*` }).catch(() => [])
-  const existing = open.find((t) => new URL(t.url).pathname === '/')
+  const existing = open.find((t) => /^\/$|^\/(?!(?:join|reset|verify|account|asset|auth)\/)[a-z0-9-]+\/[a-z0-9-]+$/.test(new URL(t.url).pathname))
   if (existing) {
     await chrome.tabs.update(existing.id, { active: true, url })
     await chrome.windows.update(existing.windowId, { focused: true })
@@ -167,7 +169,7 @@ export async function handleQa(msg, sender, reply) {
       // yet would otherwise see nothing and have no way to know there was something to do.
       const signedIn = !config?.accounts || (await deps.hasSession())
       return reply({
-        ...base, show: true, signedOut: !signedIn, projects: mine.map((p) => ({ id: p.id, name: p.name, role: p.role })),
+        ...base, show: true, signedOut: !signedIn, projects: mine.map((p) => ({ id: p.id, name: p.name, owner: p.owner, slug: p.slug, role: p.role })),
         unseen: signedIn ? await unseen(mine) : 0,
       })
     }
@@ -192,7 +194,7 @@ export async function handleQa(msg, sender, reply) {
       return reply(r.ok ? { ok: true, ticket: r.result } : { error: r.error, signIn: !!r.signIn })
     }
     case 'qa.open':
-      await openTickets(msg.ref)
+      await openTickets(msg.ref, msg.projectId)
       return reply({ ok: true })
     case 'qa.signin':
       try {
