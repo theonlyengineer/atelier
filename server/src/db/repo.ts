@@ -2,6 +2,7 @@
  * Typed data access. Everything that touches SQL lives here so the rest of the
  * server deals in the shapes from types.ts and nothing else.
  */
+import { cleanArchiveDays } from '../core/tickets.ts'
 import { slugify } from '../core/names.ts'
 import { randomUUID } from 'node:crypto'
 import { newToken, open, nowIso } from './index.ts'
@@ -32,6 +33,8 @@ export interface Project {
   note: string | null
   /** The bearer token an agent presents on /mcp to work in this project. */
   token: string
+  /** Days a finished ticket stays on the board before it is archived; 0 is never. */
+  archiveDays: number
   createdAt: string
 }
 
@@ -58,6 +61,7 @@ const rowToProject = (r: Record<string, unknown>): Project => ({
   owner: r.owner ? String(r.owner) : null,
   note: r.note ? String(r.note) : null,
   token: String(r.token ?? ''),
+  archiveDays: Number(r.archive_days),
   createdAt: String(r.created_at),
 })
 
@@ -204,6 +208,14 @@ export function renameProject(id: string, name: string): Project {
 export function setProjectNote(id: string, note: string): Project {
   if (!getProject(id)) throw new Error(`no project ${id}`)
   open().prepare(`UPDATE project SET note = ? WHERE id = ?`).run(nz(note.trim().slice(0, 500)), id)
+  return getProject(id)!
+}
+
+export function setArchiveDays(id: string, input: unknown): Project {
+  if (!getProject(id)) throw new Error(`no project ${id}`)
+  const n = cleanArchiveDays(input)
+  if ('error' in n) throw new Error(n.error)
+  open().prepare(`UPDATE project SET archive_days = ? WHERE id = ?`).run(n.days, id)
   return getProject(id)!
 }
 

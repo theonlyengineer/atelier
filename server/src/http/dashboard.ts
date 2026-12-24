@@ -457,6 +457,12 @@ ${ICON_LINKS}
   .tk-bar input[type=search]{min-width:220px}
   .tk-bar select,.tk-bar input[type=search],.st-bar input[type=search]{background:var(--sunk);color:var(--text);
     border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
+  .tk-views{display:inline-flex;padding:3px;border-radius:9px;background:var(--sunk);border:1px solid var(--line)}
+  .tk-views button{all:unset;cursor:pointer;padding:5px 12px;border-radius:6px;font-size:13px;color:var(--dim)}
+  .tk-views button[aria-pressed=true]{background:var(--panel);color:var(--ink);font-weight:600}
+  .tk-views button:focus-visible{outline:2px solid var(--accent)}
+  .tk-views span{margin-left:6px;color:var(--dim);font-weight:400}
+  .tk-list{display:flex;flex-direction:column;gap:8px}
   .tk-mine{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
   .tk-board{min-width:0}
   .tk-cols{display:flex;gap:14px;align-items:flex-start;overflow-x:auto;padding-bottom:14px}
@@ -1260,6 +1266,7 @@ ${ICON_LINKS}
 
       <div role="tabpanel" id="panel-tickets" aria-labelledby="tab-tickets" hidden>
         <div class="tk-bar">
+          <div class="tk-views" role="group" aria-label="Show"><button type="button" data-tkview="board">Board</button><button type="button" data-tkview="archive">Archive<span id="tk-archived"></span></button></div>
           <input id="tk-search" type="search" placeholder="Search tickets" aria-label="Search tickets" autocomplete="off">
           <select id="tk-kind" aria-label="Kind"></select>
           <select id="tk-host" aria-label="Site" hidden></select>
@@ -1477,6 +1484,8 @@ let openProject = null
 let openApp = null
 /* The ticket the Tickets tab is showing, by its T-number, also in the URL. */
 let openTicket = null
+/* Whether that tab is on the archive rather than the board. A ticket opened from either closes back to it. */
+let inArchive = false
 let latest = null
 
 /* What the browser tab says: how many questions wait, the thing on screen, its project, Atelier. The first words
@@ -1487,6 +1496,7 @@ function setTitle() {
   const said = latest ? (latest.asks || []).filter(a => a.status === 'open').length : 0
   let page = TITLES[currentTab][0]
   if (currentTab === 'workflow' && openWorkflow) page = openWorkflow
+  if (currentTab === 'tickets' && inArchive) page = 'Ticket archive'
   if (currentTab === 'tickets' && openTicket) {
     const t = tk.detail && tk.detail.ref === openTicket ? tk.detail : null
     page = openTicket + (t ? ' ' + t.title : '')
@@ -1530,6 +1540,8 @@ function readHash() {
   }
   if (raw === 'tickets' || raw.indexOf('tickets/') === 0) {
     openTicket = raw.slice('tickets/'.length) || null
+    if (openTicket === 'archive') { openTicket = null; inArchive = true }
+    else if (!openTicket) inArchive = false
     openWorkflow = null
     openProject = null
     return 'tickets'
@@ -1569,11 +1581,12 @@ function goTab(t, opts) {
   currentTab = t
   if (t !== 'workflow') openWorkflow = null
   if (t !== 'project') openProject = null
-  if (t !== 'tickets') openTicket = null
+  if (t !== 'tickets') { openTicket = null; inArchive = false }
   if (t !== 'apps') openApp = null
   const want = t === 'workflow' ? 'workflow/' + encodeURIComponent(openWorkflow)
     : t === 'project' ? 'project/' + openProject
     : t === 'tickets' && openTicket ? 'tickets/' + encodeURIComponent(openTicket)
+    : t === 'tickets' && inArchive ? 'tickets/archive'
     : t === 'apps' && openApp ? 'apps/' + encodeURIComponent(openApp) : t
   if (decodeURIComponent(location.hash.slice(1)) !== want) history.replaceState(null, '', '#' + want)
   applyTab()
@@ -1649,7 +1662,7 @@ document.addEventListener('change', (e) => {
    through paint(), so a redraw for another reason does not swallow a click or a half-typed comment,
    and nothing is redrawn while something is being dragged. */
 const TK_KIND = { bug: 'Bug', improvement: 'Improvement', task: 'Task', question: 'Question' }
-const tk = { kind: '', host: '', text: '', mine: false, list: null, detail: null, error: '', timer: null, menu: null, drag: null, focused: null }
+const tk = { kept: {}, of: false, kind: '', host: '', text: '', mine: false, list: null, detail: null, error: '', timer: null, menu: null, drag: null, focused: null }
 const isTeamRole = () => latest && (latest.role === 'admin' || latest.role === 'user')
 
 /* ----------------------------------------------------------- apps --- */
@@ -1796,13 +1809,22 @@ function stopTickets() {
   if (tk.timer) { clearInterval(tk.timer); tk.timer = null }
 }
 
+/* Which project's, and which of its two views. */
+const tkView = () => (latest && latest.activeProject ? latest.activeProject.id : '') + (inArchive ? '/archive' : '/board')
+
 async function refreshTickets() {
   if (tk.drag) return
+  const archived = inArchive, asked = tkView()
   try {
-    tk.list = await post('/api/tickets.list', {
+    const l = await post('/api/tickets.list', {
+      archived: archived || undefined,
       kind: tk.kind || undefined, host: tk.host || undefined, text: tk.text || undefined,
       mine: tk.mine || undefined, limit: 200,
     })
+    // Switched while it was on its way: this answer is the other view's.
+    if (asked !== tkView()) return
+    tk.list = l; tk.of = archived
+    tk.kept[tkView()] = l
     if (openTicket) {
       try { tk.detail = await post('/api/tickets.get', { id: openTicket }) } catch (e) { tk.detail = null; openTicket = null }
     } else tk.detail = null
@@ -1827,7 +1849,8 @@ function tkCard(t) {
     (t.priority === 'high' || t.priority === 'urgent' ? ' <span class="p-' + t.priority + '">' + esc(t.priority) + '</span>' : '') + '</div>' +
     '<div class="t">' + esc(t.title) + '</div>' +
     '<div class="m"><span>' + esc(t.host) + '</span><span>' + esc(t.reporter || 'someone') + '</span>' +
-    (t.assignee ? '<span>&rarr; ' + esc(t.assignee) + '</span>' : '') + '<span>' + ago(t.updatedAt) + '</span></div></button>'
+    (t.assignee ? '<span>&rarr; ' + esc(t.assignee) + '</span>' : '') +
+    (t.archivedAt ? '<span>' + esc(t.status) + '</span><span>archived ' + ago(t.archivedAt) + '</span>' : '<span>' + ago(t.updatedAt) + '</span>') + '</div></button>'
 }
 
 function tkMenu(c, i, n) {
@@ -1849,11 +1872,14 @@ function renderTickets() {
   $('tk-host').hidden = hosts.length < 2
   tkOptions($('tk-host'), [['', 'All sites']].concat(hosts.map(h => [h, h])), tk.host)
   $('tk-mine-wrap').hidden = !team
-  $('tk-add').hidden = !team
-  setBadge('tickets', openN, 'warn')
+  $('tk-add').hidden = !team || inArchive
+  document.querySelectorAll('[data-tkview]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.tkview === 'archive') === inArchive)))
+  $('tk-archived').textContent = l && l.archived ? String(l.archived) : ''
+  if (l) setBadge('tickets', openN, 'warn')
   if (l) $('tk-count').textContent = l.total ? (l.tickets.length === l.total ? l.total : l.tickets.length + ' of ' + l.total) + ' ticket' + (l.total === 1 ? '' : 's') : ''
+  if (inArchive) return renderArchive()
   const by = {}
-  ;(l ? l.tickets : []).forEach(t => { (by[t.status] = by[t.status] || []).push(t) })
+  ;(l && !tk.of ? l.tickets : []).forEach(t => { (by[t.status] = by[t.status] || []).push(t) })
   const board = cols.map((c, i) =>
     '<section class="tk-col" data-col="' + esc(c.name) + '">' +
       '<header class="tk-colhead"' + (team ? ' draggable="true" data-colhead="' + esc(c.name) + '"' : '') + '>' +
@@ -1871,6 +1897,20 @@ function renderTickets() {
       : 'Nothing filed yet. Tickets appear here as people file them from the sites listed under the project settings.') + '</p>'
     : l && !l.total ? '<p class="muted">No tickets match.</p>' : ''
   paint($('tk-board'), (tk.error ? '<p class="tk-err" role="alert">' + esc(tk.error) + '</p>' : '') + none + '<div class="tk-cols">' + board + '</div>')
+  renderTicketDetail()
+}
+
+/* What was finished and has left the board: a list, newest first, read like any other ticket. */
+function renderArchive() {
+  const l = tk.of ? tk.list : null
+  const days = l ? l.archiveDays : 0
+  const filtered = tk.text || tk.kind || tk.host || tk.mine
+  const body = !l ? '<p class="muted">Loading&hellip;</p>'
+    : l.tickets.length ? '<div class="tk-list">' + l.tickets.map(tkCard).join('') + '</div>'
+    : '<p class="muted">' + (filtered ? 'No tickets match.' : days
+      ? 'Nothing archived yet. Tickets come here ' + days + ' day' + (days === 1 ? '' : 's') + ' after they are finished.'
+      : 'Nothing archived. Automatic archiving is off for this project.') + '</p>'
+  paint($('tk-board'), (tk.error ? '<p class="tk-err" role="alert">' + esc(tk.error) + '</p>' : '') + body)
   renderTicketDetail()
 }
 
@@ -1918,6 +1958,7 @@ function renderTicketDetail() {
     '<div class="tkd-top"><span class="tk-ref">' + esc(t.ref) + '</span><span class="tag">' + esc(TK_KIND[t.kind]) + '</span></div>' +
     '<h1 class="tkd-title">' + esc(t.title) + '</h1>' +
     '<div class="tkd-chips"><span class="chip status">' + esc(t.status) + '</span>' +
+      (t.archivedAt ? '<span class="chip" title="' + esc(tkWhen(t.archivedAt)) + '">Archived</span>' : '') +
       (t.priority !== 'normal' ? '<span class="chip p-' + esc(t.priority) + '">' + esc(t.priority) + ' priority</span>' : '') +
       (t.assignee ? '<span class="chip">&rarr; ' + esc(t.assignee) + '</span>' : '') + '</div>' +
     '<p class="tkd-meta">Filed by <b>' + esc(t.reporter || 'someone') + '</b> <span title="' + esc(tkWhen(t.createdAt)) + '">' + ago(t.createdAt) + '</span><br>' +
@@ -1968,7 +2009,7 @@ document.addEventListener('submit', async (e) => {
 
 function closeTicket() {
   openTicket = null; tk.detail = null
-  history.replaceState(null, '', '#tickets')
+  history.replaceState(null, '', inArchive ? '#tickets/archive' : '#tickets')
   renderTickets()
 }
 
@@ -2019,6 +2060,15 @@ document.addEventListener('click', (e) => {
   if (act) return columnAction(act.dataset.colact, act.dataset.col)
   if (menuBtn) { tk.menu = tk.menu === menuBtn.dataset.colmenu ? null : menuBtn.dataset.colmenu; return renderTickets() }
   if (tk.menu) { tk.menu = null; renderTickets() }
+  const view = e.target.closest('[data-tkview]')
+  if (view) {
+    inArchive = view.dataset.tkview === 'archive'
+    // What it showed last, at once, while the new answer is on its way.
+    tk.list = tk.kept[tkView()] || null; tk.of = inArchive
+    history.replaceState(null, '', inArchive ? '#tickets/archive' : '#tickets')
+    renderTickets()
+    return refreshTickets()
+  }
   const row = e.target.closest('[data-tk]')
   if (row) { openTicket = row.dataset.tk; tk.detail = null; history.replaceState(null, '', '#tickets/' + encodeURIComponent(openTicket)); renderTickets(); refreshTickets() }
   else if (e.target.closest('#tk-close') || e.target.closest('#tk-scrim')) closeTicket()
@@ -2635,7 +2685,7 @@ function renderProjectPage() {
     (any && exportingProject !== p.id ? '' : ' disabled') + '>' + svg('capture') +
     (exportingProject === p.id ? 'Preparing' : 'Download') + '</button></div>' +
     '</div>') +
-    peopleHtml(p) +
+    peopleHtml(p) + archiveHtml(p) +
     '</div></div></div>')
 }
 
@@ -2729,6 +2779,33 @@ function qaSitesHtml(p) {
     '<button class="btn" data-qa-add="' + esc(p.id) + '">Add site</button></div>' +
     (qaSitesErr ? '<p class="wd-lede wf-desc" role="alert" style="color:var(--bad,#dc2626)">' + esc(qaSitesErr) + '</p>' : '')
 }
+
+/* Finished tickets leave the board by themselves. Whether, and after how long, is the project's. */
+function archiveHtml(p) {
+  const on = p.archiveDays > 0
+  return '<h3 class="wd-steps-head" style="margin-top:34px">Ticket archive</h3>' +
+    '<p class="wd-lede wf-desc">Tickets in a finished column, such as Done or Closed, move off the board into the archive.</p>' +
+    '<div class="pp-new"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="arch-on" data-project="' + esc(p.id) + '"' + (on ? ' checked' : '') + '> Archive finished tickets</label>' +
+    (on ? '<label style="display:flex;gap:8px;align-items:center">after <input class="pp-role" id="arch-days" data-project="' + esc(p.id) + '" type="number" min="1" max="365" step="1" style="width:76px" value="' + p.archiveDays + '"> days</label>' : '') + '</div>'
+}
+
+document.addEventListener('change', async (e) => {
+  const id = e.target.id
+  if (id !== 'arch-on' && id !== 'arch-days') return
+  const p = latest.projects.filter(x => x.id === e.target.dataset.project)[0]
+  try {
+    const days = id === 'arch-on' ? (e.target.checked ? 7 : 0) : Number(e.target.value)
+    if (id === 'arch-days' && !days) throw new Error('Give a number of days from 1 to 365, or untick the box to stop archiving.')
+    const saved = (await post('/api/projects.setArchive', { id: p.id, days })).project
+    const now = latest.projects.filter(x => x.id === p.id)[0]
+    if (now) now.archiveDays = saved.archiveDays
+  } catch (err) {
+    // What is on screen is what is saved, so a refused number goes back.
+    $('project-one')._painted = null
+    tell('Not changed', err.message)
+  }
+  renderProjectPage()
+})
 
 async function saveQaSites(pid, next) {
   qaSitesErr = ''
@@ -2937,7 +3014,8 @@ function render(d) {
   }
   // The first frame is when there is an app to show: until then the page before it stays.
   if (document.body.classList.contains('authing') && !ownPage()) closeGate()
-  else if (!gateKind) syncAddress()
+  // Any other address is a page that is being opened: it was asked for, and this frame was not.
+  else if (!gateKind && (location.pathname === '/' || PROJECT_PATH.test(location.pathname))) syncAddress()
   // A reporter follows their tickets here and nothing else: the rest of the page is the team's.
   if (d.role === 'reporter') {
     document.body.dataset.reporter = ''

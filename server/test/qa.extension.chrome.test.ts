@@ -158,11 +158,11 @@ test('a person signs in at the popup, an admin adds a site, and the form files a
   await view.waitForFunction(`[...document.querySelectorAll('#tk-detail img')].some((i) => i.complete && i.naturalWidth > 0)`, { timeout: 10000 })
   // Read-only: it shows the ticket and has nothing that changes it. An agent's move is what changes it.
   assert.equal(await view.$$eval('#tk-detail select, #tk-detail textarea, #tk-send', (e: any[]) => e.length), 0)
-  await api('/api/tickets.update', { projectId, id: t.ref, status: 'In progress', comment: 'Looking now' })
-  await view.waitForFunction(`document.querySelector('.tk-col[data-col="In progress"] .tk-row')?.textContent.includes('Pay is dead')`, { timeout: 15000 })
+  await api('/api/tickets.update', { projectId, id: t.ref, status: 'In Progress', comment: 'Looking now' })
+  await view.waitForFunction(`document.querySelector('.tk-col[data-col="In Progress"] .tk-row')?.textContent.includes('Pay is dead')`, { timeout: 15000 })
   await view.waitForFunction(`document.querySelector('#tk-detail')?.textContent.includes('Looking now')`, { timeout: 15000 })
   const after = await api('/api/tickets.get', { projectId, id: t.ref })
-  assert.equal(after.result.status, 'In progress')
+  assert.equal(after.result.status, 'In Progress')
 
   // The popup's Open tickets goes to that page of the dashboard, for the ticket asked for.
   // The dashboard is already open in a tab, so that tab is the one taken to the ticket.

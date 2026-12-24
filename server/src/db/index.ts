@@ -222,6 +222,32 @@ function migrate(db: DatabaseSync): void {
     db.exec(`PRAGMA foreign_keys = ON`)
   }
 
+  /* ---- the ticket archive ------------------------------------------- */
+
+  if (!columns('project').includes('archive_days')) db.exec(`ALTER TABLE project ADD COLUMN archive_days INTEGER NOT NULL DEFAULT 7`)
+  if (!columns('ticket').includes('archived_at')) {
+    db.exec(`BEGIN`)
+    if (!columns('ticket').includes('status_at')) db.exec(`ALTER TABLE ticket ADD COLUMN status_at TEXT`)
+    db.exec(`ALTER TABLE ticket ADD COLUMN archived_at TEXT`)
+    db.exec(`UPDATE ticket SET status_at = COALESCE((SELECT MAX(created_at) FROM ticket_event WHERE ticket_id = ticket.id AND to_status IS NOT NULL), created_at)`)
+    // A board nobody has arranged follows the new default columns. One that was arranged, or that has a
+    // ticket in a column that is going, is left as it is.
+    const old = 'New:0,In progress:0,Blocked:0,Done:1,Closed:1,Archived:1'
+    const boards = db.prepare(`SELECT project_id AS id, group_concat(name || ':' || finished, ',') AS board FROM (SELECT * FROM ticket_status ORDER BY project_id, position) GROUP BY project_id`).all() as Array<{ id: string; board: string }>
+    for (const b of boards) {
+      if (b.board !== old) continue
+      if (db.prepare(`SELECT 1 FROM ticket WHERE project_id = ? AND status IN ('Blocked', 'Archived') LIMIT 1`).get(b.id)) continue
+      db.prepare(`DELETE FROM ticket_status WHERE project_id = ? AND name = 'Archived'`).run(b.id)
+      db.prepare(`UPDATE ticket_status SET name = 'Testing' WHERE project_id = ? AND name = 'Blocked'`).run(b.id)
+      db.prepare(`UPDATE ticket_status SET name = 'In Progress' WHERE project_id = ? AND name = 'In progress'`).run(b.id)
+      db.prepare(`UPDATE ticket SET status = 'In Progress' WHERE project_id = ? AND status = 'In progress'`).run(b.id)
+      for (const col of ['from_status', 'to_status']) {
+        db.prepare(`UPDATE ticket_event SET ${col} = 'In Progress' WHERE ${col} = 'In progress' AND ticket_id IN (SELECT id FROM ticket WHERE project_id = ?)`).run(b.id)
+      }
+    }
+    db.exec(`COMMIT`)
+  }
+
   // Indexes last, once every column they name is guaranteed to exist.
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS project_token_idx ON project(token);

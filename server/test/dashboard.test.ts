@@ -2572,7 +2572,7 @@ test('tickets are a board of columns the team arranges; one ticket opens in a dr
   await page.waitForSelector('.tk-col', { timeout: 8000 })
   const names = () => page.evaluate(`[...document.querySelectorAll('.tk-col')].map(c => c.dataset.col)`)
   const inCol = (c: string) => page.evaluate(`[...document.querySelectorAll('.tk-col[data-col="${c}"] .tk-row .t')].map(e => e.textContent)`)
-  assert.deepEqual(await names(), ['New', 'In progress', 'Blocked', 'Done', 'Closed', 'Archived'])
+  assert.deepEqual(await names(), ['New', 'In Progress', 'Testing', 'Done', 'Closed'])
   assert.deepEqual((await inCol('New')).sort(), ['First one', 'Second one'])
 
   // No list beside the board: a ticket opens in a drawer over it, and closes again.
@@ -2592,9 +2592,9 @@ test('tickets are a board of columns the team arranges; one ticket opens in a dr
   assert.match(await page.evaluate(`document.querySelector('#tk-detail .chip.status').textContent`), /New/)
   await page.keyboard.press('Escape')
   // An agent moves it; the board shows where it went.
-  store.updateTicket(store.findTicket(project.id, 'T-2')!.id, { status: 'In progress' }, { kind: 'agent', id: null, name: 'an agent' })
+  store.updateTicket(store.findTicket(project.id, 'T-2')!.id, { status: 'In Progress' }, { kind: 'agent', id: null, name: 'an agent' })
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(`document.querySelector('.tk-col[data-col="In progress"] .tk-row')`, { timeout: 8000 })
+  await page.waitForFunction(`document.querySelector('.tk-col[data-col="In Progress"] .tk-row')`, { timeout: 8000 })
 
   const drag = (what: string, over: string, x: number) => page.evaluate(`(() => {
     const dt = new DataTransfer()
@@ -2607,12 +2607,12 @@ test('tickets are a board of columns the team arranges; one ticket opens in a dr
     el.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }))
   })()`)
   // Dragging a column header moves the column, and it is still there after a reload.
-  await drag('[data-colhead="Blocked"]', '.tk-col[data-col="New"] .tk-colhead', 2)
-  await page.waitForFunction(`document.querySelector('.tk-col').dataset.col === 'Blocked'`, { timeout: 8000 })
+  await drag('[data-colhead="Testing"]', '.tk-col[data-col="New"] .tk-colhead', 2)
+  await page.waitForFunction(`document.querySelector('.tk-col').dataset.col === 'Testing'`, { timeout: 8000 })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.tk-col', { timeout: 8000 })
-  assert.deepEqual((await names()).slice(0, 3), ['Blocked', 'New', 'In progress'])
-  assert.deepEqual(store.statuses(project.id).map((x) => x.name).slice(0, 2), ['Blocked', 'New'])
+  assert.deepEqual((await names()).slice(0, 3), ['Testing', 'New', 'In Progress'])
+  assert.deepEqual(store.statuses(project.id).map((x) => x.name).slice(0, 2), ['Testing', 'New'])
 
   // A new column is a new status, with its own place on the board.
   await page.click('#tk-add')
@@ -2704,7 +2704,7 @@ test('the drawer offers Delete to the person who filed the ticket, while it is n
     env: {}, errors: [], screenshots: [], reporterId, reporter: 'Rae',
   })
   file('Mine', user.account.id); file('Not mine', null); const moved = file('Mine, started', user.account.id)
-  store.updateTicket(moved.id, { status: 'In progress' }, { kind: 'agent', id: null, name: 'an agent' })
+  store.updateTicket(moved.id, { status: 'In Progress' }, { kind: 'agent', id: null, name: 'an agent' })
   const page = await openAsSession(user.secret, '/#tickets')
   const show = async (ref: string, title: string) => {
     await page.waitForSelector(`.tk-row[data-tk="${ref}"]`, { timeout: 8000 })
@@ -2809,4 +2809,77 @@ test('every page has a title that says what it is and where, and the icon', skip
     assert.ok(await drawn.evaluate(`new Promise((done) => { const i = new Image(); i.onload = () => done(i.naturalWidth > 0); i.onerror = () => done(false); i.src = '${path}' })`), path + ' is a picture')
     await drawn.close()
   }
+})
+
+test('the archive is beside the board, and the project says when tickets go there', skip, async () => {
+  const store = await import('../src/db/tickets.ts')
+  const { open } = await import('../src/db/index.ts')
+  const a = accounts.createAccount('archive@example.com', 'Ari Chive', 'not-a-real-hash')
+  const p = accounts.createProjectFor(a.id, 'Papers')
+  accounts.setActiveFor(a.id, p.id)
+  const file = (description: string) => store.createTicket({ projectId: p.id, kind: 'bug', title: '', description, url: 'https://x.test/', pageTitle: '', selection: null, env: {}, errors: [], screenshots: [], reporterId: a.id, reporter: 'Ari' })
+  const gone = file('Fixed last month'), here = file('Still broken')
+  store.updateTicket(gone.id, { status: 'Done' }, { kind: 'agent', id: null, name: 'an agent' })
+  open().prepare(`UPDATE ticket SET status_at = '2026-01-01T00:00:00.000Z' WHERE id = ?`).run(gone.id)
+  const page = await openAsSession(accounts.openSession(a.id).secret, '/#tickets')
+  await page.setViewport({ width: 1280, height: 800 })
+  await page.waitForSelector('.tk-row')
+  const rows = () => page.evaluate(`[...document.querySelectorAll('.tk-row .t')].map(e => e.textContent)`)
+  assert.deepEqual(await rows(), ['Still broken'])
+  assert.equal(await page.$eval('#tk-archived', (e: any) => e.textContent), '1')
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'board.png') })
+
+  await page.click('[data-tkview="archive"]')
+  await page.waitForFunction(`document.querySelector('.tk-list .t')?.textContent === 'Fixed last month' && document.title.startsWith('Ticket archive')`)
+  assert.equal(await page.evaluate(`location.hash`), '#tickets/archive')
+  assert.equal(await page.evaluate(`document.querySelectorAll('.tk-col').length`), 0)
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'archive.png') })
+  // One opened from the archive closes back to it, and its address opens the archive itself.
+  await page.click('.tk-row')
+  await page.waitForFunction(`document.querySelector('#tk-detail h1') && /Archived/.test(document.querySelector('.tkd-chips').textContent)`)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(`location.hash === '#tickets/archive' && document.querySelectorAll('.tk-list .tk-row').length === 1`)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(`document.querySelector('.tk-list .t')?.textContent === 'Fixed last month'`)
+  await page.click('[data-tkview="board"]')
+  await page.waitForFunction(`document.querySelectorAll('.tk-col').length === 5 && location.hash === '#tickets'`)
+  assert.deepEqual(await rows(), ['Still broken'])
+
+  // The project's own setting.
+  const days = () => open().prepare(`SELECT archive_days AS n FROM project WHERE id = ?`).get(p.id) as { n: number }
+  const until = async (n: number) => { for (let i = 0; i < 40 && days().n !== n; i++) await new Promise((r) => setTimeout(r, 100)); assert.equal(days().n, n) }
+  await page.evaluate(`goProject(latest.projects[0])`)
+  await page.waitForSelector('#arch-days')
+  assert.equal(await page.$eval('#arch-days', (e: any) => e.value), '7')
+  const type = async (v: string) => { await page.$eval('#arch-days', (e: any, v: string) => { e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })) }, v) }
+  await type('14')
+  await until(14)
+  await page.waitForFunction(`document.getElementById('arch-days')?.getAttribute('value') === '14'`)
+  if (process.env.SHOTS) { await page.$eval('#arch-on', (e: any) => e.scrollIntoView({ block: 'center' })); await page.screenshot({ path: join(process.env.SHOTS, 'setting.png') }) }
+  await page.evaluate(`document.getElementById('arch-on').click()`)
+  await until(0)
+  await page.waitForFunction(`!document.getElementById('arch-days') && !document.getElementById('arch-on').checked`)
+  await page.evaluate(`document.getElementById('arch-on').click()`)
+  await until(7)
+  await page.waitForSelector('#arch-days')
+  await type('999')
+  await page.waitForFunction(`/1 to 365/.test(document.body.innerText) && document.getElementById('arch-days').value === '7'`)
+  assert.equal(days().n, 7)
+  await page.close()
+  assert.ok(here)
+})
+
+test('a live update that arrives while the account page is opening does not cancel it', skip, async () => {
+  const a = accounts.createAccount('opening@example.com', 'Opal Ning', 'not-a-real-hash')
+  accounts.setActiveFor(a.id, accounts.createProjectFor(a.id, 'Doors').id)
+  const page = await openAsSession(accounts.openSession(a.id).secret, '/')
+  await page.waitForSelector('.kpi')
+  // The answer to "who is this" is on its way when the frame comes.
+  await page.evaluate(`(() => { const real = window.fetch; window.fetch = async (u, o) => {
+    if (String(u).includes('auth.status')) { await new Promise((r) => setTimeout(r, 300)); render(JSON.parse(JSON.stringify(latest))) }
+    return real(u, o)
+  } })()`)
+  await page.click('#who')
+  await page.waitForFunction(`document.body.classList.contains('authing') && location.pathname === '/account'`, { timeout: 4000 })
+  await page.close()
 })

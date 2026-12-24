@@ -70,7 +70,7 @@ const missing = (name: string) => {
 
 /** Routes whose body names the project they act on as `id`, not `projectId`. */
 const TARGETS_BY_ID = new Set([
-  '/api/projects.rename', '/api/projects.setNote', '/api/projects.rotateToken', '/api/projects.delete',
+  '/api/projects.rename', '/api/projects.setNote', '/api/projects.setArchive', '/api/projects.rotateToken', '/api/projects.delete',
 ])
 
 /** The project an id-bearing route's record belongs to, so a member of one
@@ -149,7 +149,7 @@ export function projectCards(caller: Caller) {
   return mine.map(({ project: p, role }) => {
     const counts = packCounts(p.id)
     return {
-      id: p.id, name: p.name, slug: p.slug, owner: p.owner, note: p.note, createdAt: p.createdAt, role,
+      id: p.id, name: p.name, slug: p.slug, owner: p.owner, note: p.note, archiveDays: p.archiveDays, createdAt: p.createdAt, role,
       contents: { ...repo.projectContents(p.id), assetBytes: counts.assetBytes, finishedRuns: counts.runs },
     }
   })

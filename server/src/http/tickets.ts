@@ -45,7 +45,7 @@ export function ticketView(t: store.Ticket) {
       return a ? [{ ...f, mime: a.mime, bytes: a.bytes }] : []
     }),
     reporter: t.reporter, reporterId: t.reporterId, assignee: t.assignee,
-    createdAt: t.createdAt, updatedAt: t.updatedAt,
+    createdAt: t.createdAt, updatedAt: t.updatedAt, archivedAt: t.archivedAt,
   }
 }
 
@@ -185,8 +185,9 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     const status = list(b?.status).map((x) => store.resolveStatus(project.id, x)?.name).filter((x): x is string => !!x)
     const kind = list(b?.kind).filter(isKind)
     const mine = who.role === 'reporter' || b?.mine === true
+    store.archiveDue(project.id)
     const r = store.listTickets(project.id, {
-      ...(status.length ? { status } : {}), ...(b?.open === true ? { open: true } : {}), ...(kind.length ? { kind } : {}),
+      ...(status.length ? { status } : {}), ...(b?.open === true ? { open: true } : {}), ...(b?.archived === true ? { archived: true } : {}), ...(kind.length ? { kind } : {}),
       ...(typeof b?.host === 'string' && b.host ? { host: b.host } : {}),
       ...(typeof b?.text === 'string' ? { text: b.text } : {}),
       ...(typeof b?.assignee === 'string' ? { assignee: b.assignee } : {}),
@@ -197,12 +198,15 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     return {
       tickets: r.tickets.map((t) => ({ ...ticketView(t), ...owned(t, who) })), total: r.total,
       counts: store.countsByStatus(project.id, mine && who.accountId ? who.accountId : undefined),
+      archiveDays: project.archiveDays,
+      archived: store.archivedCount(project.id, mine && who.accountId ? who.accountId : undefined),
       hosts: store.hostsOf(project.id, mine && who.accountId ? who.accountId : undefined),
       statuses: store.statuses(project.id),
     }
   },
 
   '/api/tickets.get': (b, _d, caller) => {
+    store.archiveDue(repo.activeProject().id)
     const who = whoIs(caller, repo.activeProject().id)
     const t = reach(b?.id, who)
     // The pictures themselves, for an agent that cannot fetch an address behind a session.

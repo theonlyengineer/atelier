@@ -34,6 +34,8 @@ export interface Ticket {
   assignee: string
   createdAt: string
   updatedAt: string
+  /** Since when it is off the board, in the archive; null while it is on it. */
+  archivedAt: string | null
 }
 
 export interface TicketEvent {
@@ -63,7 +65,7 @@ const rowToTicket = (r: any): Ticket => ({
   title: r.title, description: r.description, url: r.url, pageTitle: r.page_title, host: r.host,
   selection: json(r.selection, null), env: json(r.env, {}), errors: json(r.errors, []), screenshots: json(r.screenshots, []), files: json(r.files, []),
   reporterId: r.reporter_id ?? null, reporter: r.reporter, assignee: r.assignee,
-  createdAt: r.created_at, updatedAt: r.updated_at,
+  createdAt: r.created_at, updatedAt: r.updated_at, archivedAt: r.archived_at ?? null,
 })
 
 const rowToEvent = (r: any): TicketEvent => ({
@@ -120,10 +122,12 @@ export function statuses(projectId: string): StatusRow[] {
   transaction(() => {
     DEFAULT_STATUSES.forEach((d, i) => {
       db.prepare(`INSERT OR IGNORE INTO ticket_status (project_id, name, position, finished) VALUES (?, ?, ?, ?)`).run(projectId, d.name, i, d.finished ? 1 : 0)
-      const old = statusKey(d.name)
-      db.prepare(`UPDATE ticket SET status = ? WHERE project_id = ? AND status = ?`).run(d.name, projectId, old)
-      db.prepare(`UPDATE ticket_event SET from_status = ? WHERE from_status = ? AND ticket_id IN (SELECT id FROM ticket WHERE project_id = ?)`).run(d.name, old, projectId)
-      db.prepare(`UPDATE ticket_event SET to_status = ? WHERE to_status = ? AND ticket_id IN (SELECT id FROM ticket WHERE project_id = ?)`).run(d.name, old, projectId)
+      // Two of the old fixed ones have no column of their own any more.
+      for (const old of [statusKey(d.name), ...(d.name === 'In Progress' ? ['blocked'] : d.name === 'Closed' ? ['archived'] : [])]) {
+        db.prepare(`UPDATE ticket SET status = ? WHERE project_id = ? AND status = ?`).run(d.name, projectId, old)
+        db.prepare(`UPDATE ticket_event SET from_status = ? WHERE from_status = ? AND ticket_id IN (SELECT id FROM ticket WHERE project_id = ?)`).run(d.name, old, projectId)
+        db.prepare(`UPDATE ticket_event SET to_status = ? WHERE to_status = ? AND ticket_id IN (SELECT id FROM ticket WHERE project_id = ?)`).run(d.name, old, projectId)
+      }
     })
   })
   rows = read()
@@ -188,7 +192,8 @@ export function reorderStatuses(projectId: string, order: unknown[]): StatusRow[
   })
 }
 
-/** Remove a status. Its tickets go to `into`, which is needed only when there are any. */
+/** Remove a status. Its tickets on the board go to `into`, which is needed only when there are any.
+ *  Archived ones keep the name as a record of where they ended. */
 export function removeStatus(projectId: string, current: unknown, into?: unknown): StatusRow[] {
   return transaction(() => {
     const rows = statuses(projectId)
@@ -196,11 +201,11 @@ export function removeStatus(projectId: string, current: unknown, into?: unknown
     if (!was) throw new Error(`no status called "${String(current)}". There are: ${list(rows)}`)
     if (rows.length === 1) throw new Error('a project needs at least one status')
     const db = open()
-    const n = (db.prepare(`SELECT COUNT(*) AS n FROM ticket WHERE project_id = ? AND status = ?`).get(projectId, was.name) as { n: number }).n
+    const n = (db.prepare(`SELECT COUNT(*) AS n FROM ticket WHERE project_id = ? AND status = ? AND archived_at IS NULL`).get(projectId, was.name) as { n: number }).n
     if (n) {
       const to = into === undefined ? null : resolveStatus(projectId, into)
       if (!to || to.name === was.name) throw new Error(`${n} ticket${n === 1 ? ' is' : 's are'} in "${was.name}". Say which status they move to: ${list(rows.filter((r) => r.name !== was.name))}`)
-      db.prepare(`UPDATE ticket SET status = ? WHERE project_id = ? AND status = ?`).run(to.name, projectId, was.name)
+      db.prepare(`UPDATE ticket SET status = ?, status_at = ? WHERE project_id = ? AND status = ? AND archived_at IS NULL`).run(to.name, nowIso(), projectId, was.name)
     }
     db.prepare(`DELETE FROM ticket_status WHERE project_id = ? AND name = ?`).run(projectId, was.name)
     rows.filter((r) => r.name !== was.name).forEach((r, i) => db.prepare(`UPDATE ticket_status SET position = ? WHERE project_id = ? AND name = ?`).run(i, projectId, r.name))
@@ -216,12 +221,12 @@ export function createTicket(t: NewTicket): Ticket {
     const id = randomUUID()
     const at = nowIso()
     db.prepare(
-      `INSERT INTO ticket (id, project_id, number, kind, status, priority, title, description, url, page_title, host, selection, env, errors, screenshots, files, reporter_id, reporter, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO ticket (id, project_id, number, kind, status, priority, title, description, url, page_title, host, selection, env, errors, screenshots, files, reporter_id, reporter, created_at, updated_at, status_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id, t.projectId, next, t.kind, intake, t.priority ?? 'normal', t.title, t.description, t.url, t.pageTitle, hostOf(t.url),
       JSON.stringify(t.selection), JSON.stringify(t.env), JSON.stringify(t.errors), JSON.stringify(t.screenshots), JSON.stringify(t.files ?? []),
-      t.reporterId, t.reporter, at, at,
+      t.reporterId, t.reporter, at, at, at,
     )
     return getTicket(id)!
   })
@@ -254,10 +259,31 @@ export interface Filter {
   since?: string
   limit?: number
   offset?: number
+  /** The archive instead of the board. */
+  archived?: boolean
+}
+
+/**
+ * Move to the archive what has been finished for as long as the project says. Done when tickets are
+ * read, so there is no clock to keep running and nobody can see one that should have gone. The first
+ * column is never finished work, whatever it is marked as: that is where new tickets land.
+ */
+export function archiveDue(projectId: string): void {
+  const db = open()
+  const days = (db.prepare(`SELECT archive_days AS n FROM project WHERE id = ?`).get(projectId) as { n: number } | undefined)?.n ?? 0
+  const done = statuses(projectId).slice(1).filter((s) => s.finished).map((s) => s.name)
+  if (!days || !done.length) return
+  db.prepare(`UPDATE ticket SET archived_at = ? WHERE project_id = ? AND archived_at IS NULL AND status_at <= ? AND status IN (${done.map(() => '?').join(',')})`)
+    .run(nowIso(), projectId, new Date(Date.now() - days * 86_400_000).toISOString(), ...done)
+}
+
+export function archivedCount(projectId: string, reporterId?: string): number {
+  const mine = reporterId ? ' AND reporter_id = ?' : ''
+  return (open().prepare(`SELECT COUNT(*) AS n FROM ticket WHERE project_id = ? AND archived_at IS NOT NULL${mine}`).get(projectId, ...(reporterId ? [reporterId] : [])) as { n: number }).n
 }
 
 export function listTickets(projectId: string, f: Filter = {}): { tickets: Ticket[]; total: number } {
-  const where = ['project_id = ?']
+  const where = ['project_id = ?', f.archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL']
   const args: Array<string | number> = [projectId]
   if (f.status?.length) {
     where.push(`status IN (${f.status.map(() => '?').join(',')})`)
@@ -298,15 +324,15 @@ export function listTickets(projectId: string, f: Filter = {}): { tickets: Ticke
   const db = open()
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM ticket WHERE ${where.join(' AND ')}`).get(...args) as { n: number }).n
   const rows = db
-    .prepare(`SELECT * FROM ticket WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, number DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT * FROM ticket WHERE ${where.join(' AND ')} ORDER BY ${f.archived ? 'archived_at DESC, ' : ''}updated_at DESC, number DESC LIMIT ? OFFSET ?`)
     .all(...args, Math.min(Math.max(f.limit ?? 50, 1), 200), Math.max(f.offset ?? 0, 0))
   return { tickets: rows.map(rowToTicket), total }
 }
 
 export function countsByStatus(projectId: string, reporterId?: string): Record<string, number> {
   const rows = (reporterId
-    ? open().prepare(`SELECT status, COUNT(*) AS n FROM ticket WHERE project_id = ? AND reporter_id = ? GROUP BY status`).all(projectId, reporterId)
-    : open().prepare(`SELECT status, COUNT(*) AS n FROM ticket WHERE project_id = ? GROUP BY status`).all(projectId)) as Array<{ status: string; n: number }>
+    ? open().prepare(`SELECT status, COUNT(*) AS n FROM ticket WHERE project_id = ? AND archived_at IS NULL AND reporter_id = ? GROUP BY status`).all(projectId, reporterId)
+    : open().prepare(`SELECT status, COUNT(*) AS n FROM ticket WHERE project_id = ? AND archived_at IS NULL GROUP BY status`).all(projectId)) as Array<{ status: string; n: number }>
   return Object.fromEntries(rows.map((r) => [r.status, r.n]))
 }
 
@@ -346,12 +372,12 @@ export function updateTicket(
     if (!was) throw new Error('no such ticket')
     if (opts.expect && was.status !== opts.expect) return { conflict: was }
     const sets: string[] = []
-    const args: Array<string | number> = []
-    const set = (col: string, v: string) => {
+    const args: Array<string | number | null> = []
+    const set = (col: string, v: string | null) => {
       sets.push(`${col} = ?`)
       args.push(v)
     }
-    if (patch.status && patch.status !== was.status) set('status', patch.status)
+    if (patch.status && (patch.status !== was.status || was.archivedAt)) set('status', patch.status)
     if (patch.priority) set('priority', patch.priority)
     if (patch.kind) set('kind', patch.kind)
     if (patch.title !== undefined) set('title', patch.title)
@@ -361,6 +387,8 @@ export function updateTicket(
     if (sets.length || comment) {
       const at = nowIso()
       set('updated_at', at)
+      // Moving it starts its days again, and brings it back to the board if it was archived.
+      if (sets.some((x) => x.startsWith('status ='))) { set('status_at', at); set('archived_at', null) }
       db.prepare(`UPDATE ticket SET ${sets.join(', ')} WHERE id = ?`).run(...args, id)
       const changed = patch.status && patch.status !== was.status
       if (changed || comment) {
