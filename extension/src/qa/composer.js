@@ -10,12 +10,13 @@
  * its frame in a closed shadow root, so the site cannot read that address or learn the
  * nonce, and so cannot slip in a ticket of its own.
  */
-import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE, LAST_PROJECT, pickProject, projectLabel } from './shared.js'
+import { KIND_LABEL, MAX_ELEMENTS, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE, LAST_PROJECT, hostMatches, pickProject, projectLabel, siteHost } from './shared.js'
 
 const $ = (id) => document.getElementById(id)
 const nonce = location.hash.slice(1)
 let init = null
-let shotNow = 0
+/** What the worker has of this ticket: the things pointed at, their pictures, and the pages they are on. */
+let draft = { picks: [], pages: [], errors: [], noShots: '' }
 
 const tell = (t, extra = {}) => parent.postMessage({ nonce, t, ...extra }, '*')
 
@@ -23,6 +24,7 @@ window.addEventListener('message', (e) => {
   if (e.source !== parent || e.data?.nonce !== nonce) return
   if (e.data.t === 'init' && !init) start(e.data.payload)
   else if (e.data.t === 'voice') onVoiceWindow(e.data)
+  else if (e.data.t === 'picked') refreshPicks().then(() => $('desc').focus())
 })
 tell('ready')
 
@@ -30,61 +32,142 @@ tell('ready')
 
 const dataUrl = (s) => `data:${s.mime};base64,${s.base64}`
 
-function start(p) {
+const ask = (t, more = {}) => chrome.runtime.sendMessage({ t, ...more }).catch((err) => ({ error: String(err?.message || err) }))
+
+async function start(p) {
   init = p
+  const had = (await ask('qa.draft', { files: true }))?.draft
+  if (had) draft = had
+  // Begun on another site, it can only go to a project that has every site it is about.
+  const hosts = draft.picks.map((x) => new URL(x.url).host)
+  p.projects = p.projects.filter((pr) => hosts.every((h) => hostMatches(h, (pr.sites ?? [h]).map(siteHost))))
   // Always said, chosen or not: one site can be several projects.
   $('where').textContent = p.projects.length === 1 ? `${p.projects[0].name} · ${p.host}` : p.host
+  const form = had?.form ?? {}
   if (p.projects.length > 1) {
     $('project-row').hidden = false
-    const ask = new Option('Choose a project', '', true, true)
-    ask.disabled = ask.hidden = true
-    $('project').append(ask, ...p.projects.map((pr) => new Option(projectLabel(pr, p.projects), pr.id)))
-    chrome.storage.local.get(LAST_PROJECT).then((g) => {
-      if (!$('project').value) $('project').value = pickProject(p.env?.url, p.projects, g[LAST_PROJECT]?.[p.host])
-    })
+    const none = new Option('Choose a project', '', true, true)
+    none.disabled = none.hidden = true
+    $('project').append(none, ...p.projects.map((pr) => new Option(projectLabel(pr, p.projects), pr.id)))
+    if (p.projects.some((pr) => pr.id === form.projectId)) $('project').value = form.projectId
+    else {
+      chrome.storage.local.get(LAST_PROJECT).then((g) => {
+        if (!$('project').value) $('project').value = pickProject(draft.picks[0]?.url ?? p.url, p.projects, g[LAST_PROJECT]?.[p.host])
+      })
+    }
   }
   if (!p.accounts) {
     $('name-row').hidden = false
     chrome.storage.local.get('qaReporterName').then((g) => { $('name').value = g.qaReporterName ?? '' })
   }
-  const sel = p.selection
-  $('heading').textContent = 'New ticket'
-  $('picked').textContent = sel ? sel.name : 'Whole page'
-  // Which picture: the element alone, or the page with it outlined. Offered once it is opened.
-  const tabs = $('shot-tabs')
-  p.shots.forEach((s, i) => {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.setAttribute('role', 'tab')
-    b.textContent = s.role === 'element' ? 'Element' : 'Page'
-    b.onclick = () => show(i)
-    tabs.append(b)
+  if (form.kind) document.querySelector(`[name=kind][value="${form.kind}"]`).checked = true
+  if (form.priority) $('priority').value = form.priority
+  if (form.description) $('desc').value = form.description
+  if (form.height) setBox(form.height)
+  if (form.html === false) $('inc-html').checked = false
+  if (form.errors === false) $('inc-errors').checked = false
+  files = (had?.files ?? []).map(({ id, name, mime, base64, at, note }) => {
+    const file = new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], name, { type: mime, lastModified: at })
+    return { id: id.slice('file/'.length), file, preview: previewOf(file), note: note ?? '' }
   })
-  if (p.shots.length) show(0)
-  else {
-    $('thumb').hidden = true
-    $('shot-note').hidden = false
-    $('shot-note').textContent = p.noShots === 'permission'
-      ? 'No screenshot. Allow it in Atelier under Sites.'
-      : 'No screenshot could be taken.'
-  }
-  $('inc-errors-text').textContent = `Include ${p.errors.length} page error${p.errors.length === 1 ? '' : 's'}`
-  $('errors-row').hidden = !p.errors.length
-  $('html-row').hidden = !sel?.html
+  drawFiles()
+  drawPicks()
   setTimeout(() => $('desc').focus(), 50)
 }
 
-function show(i) {
-  shotNow = i
-  $('shot').src = dataUrl(init.shots[i])
-  ;[...$('shot-tabs').children].forEach((b, j) => b.setAttribute('aria-selected', String(i === j)))
+/* ------------------------------------------------- what was pointed at */
+
+/** The one whose picture is open, and which of its two pictures: itself, or its page. */
+let opened = null
+let side = 'element'
+
+async function refreshPicks() {
+  const got = (await ask('qa.draft'))?.draft
+  if (got) draft = got
+  drawPicks()
+  $('pick-list').lastElementChild?.scrollIntoView({ block: 'nearest' })
 }
 
-$('thumb').onclick = () => {
-  const open = !$('preview').classList.toggle('open')
-  $('thumb').setAttribute('aria-expanded', String(!open))
-  $('shot-tabs').hidden = open || (init?.shots.length ?? 0) < 2
+function drawPicks() {
+  const { picks, pages } = draft
+  $('pick-list').replaceChildren(...picks.map((p) => {
+    const li = node('li')
+    const row = node('div', 'pick-row')
+    const name = p.selection ? p.selection.name : 'Whole page'
+    const page = pages[p.page]
+    const small = p.shot ?? page?.shot
+    const thumb = node('button', 'thumb')
+    thumb.type = 'button'
+    thumb.disabled = !small
+    if (small) {
+      thumb.title = 'Show the screenshot'
+      thumb.setAttribute('aria-expanded', String(opened === p.id))
+    }
+    thumb.append(small ? Object.assign(node('img'), { alt: '', src: dataUrl(small) }) : node('i'))
+    if (p.no) thumb.append(node('em', '', String(p.no)))
+    const says = node('span')
+    says.append(node('b', 'pick-name', name))
+    if (pages.length > 1) says.append(node('small', '', page.path))
+    thumb.append(says)
+    thumb.onclick = () => { opened = opened === p.id ? null : p.id; side = p.shot ? 'element' : 'page'; drawPicks(); $('pick-list').children[picks.indexOf(p)]?.querySelector('.thumb').focus() }
+    const del = node('button', 'fdel', '✕')
+    del.type = 'button'
+    del.title = 'Remove'
+    del.setAttribute('aria-label', `Remove ${name}`)
+    del.disabled = filing
+    del.onclick = async () => {
+      const at = picks.indexOf(p)
+      for (const b of $('pick-list').querySelectorAll('.fdel')) b.disabled = true
+      await ask('qa.draft.remove', { part: p.id })
+      await refreshPicks()
+      ;($('pick-list').querySelectorAll('.fdel')[Math.min(at, draft.picks.length - 1)] ?? $('pick')).focus()
+    }
+    row.append(thumb, del)
+    li.append(row)
+    if (opened === p.id && small) {
+      const both = p.shot && page?.shot
+      li.append(Object.assign(node('img', 'big'), { alt: `Screenshot of ${side === 'element' ? name : 'the page'}`, src: dataUrl(side === 'page' && page?.shot ? page.shot : small) }))
+      if (both) {
+        const tabs = node('div', 'tabs')
+        tabs.setAttribute('role', 'tablist')
+        for (const [is, label] of [['element', 'Element'], ['page', 'Page']]) {
+          const b = node('button', '', label)
+          b.type = 'button'
+          b.setAttribute('role', 'tab')
+          b.setAttribute('aria-selected', String(side === is))
+          b.onclick = () => { side = is; drawPicks() }
+          tabs.append(b)
+        }
+        li.append(tabs)
+      }
+    }
+    return li
+  }))
+  $('pick-list').hidden = !picks.length
+  $('pick').disabled = filing || picks.length >= MAX_ELEMENTS
+  $('pick-text').textContent = picks.length ? 'Select another element' : 'Select an element'
+  $('pick-sub').textContent = picks.length >= MAX_ELEMENTS ? `${MAX_ELEMENTS} is the most` : 'on any page'
+  $('shot-note').hidden = !draft.noShots
+  $('shot-note').textContent = draft.noShots === 'permission' ? 'No screenshot. Allow it in Atelier under Sites.' : 'No screenshot could be taken.'
+  const n = draft.errors.length
+  $('inc-errors-text').textContent = `Include ${n} page error${n === 1 ? '' : 's'}`
+  $('errors-row').hidden = !n
+  $('html-row').hidden = !picks.some((p) => p.selection?.html)
 }
+
+$('pick').onclick = async () => { await save(); tell('pick') }
+
+/* ---------------------------------------------------- kept as it is written */
+
+const formNow = () => ({
+  kind: new FormData($('form')).get('kind'), priority: $('priority').value, description: $('desc').value, height: $('desc').offsetHeight,
+  projectId: $('project').value, html: $('inc-html').checked, errors: $('inc-errors').checked,
+})
+let saving = 0
+/** The page under this can be left at any moment, and the form goes with it. */
+const save = () => { clearTimeout(saving); return ask('qa.draft.save', { form: formNow() }) }
+for (const t of ['input', 'change']) $('form').addEventListener(t, () => { if (init && !filing) { clearTimeout(saving); saving = setTimeout(save, 250) } })
+addEventListener('pagehide', () => { if (init && !filing) save() })
 
 // The frame is as tall as the form, so there is no empty space and nothing to hunt for.
 new ResizeObserver(() => { if (init) tell('size', { height: $('form').offsetHeight }) }).observe($('form'))
@@ -123,6 +206,12 @@ $('stretch').onkeydown = (e) => {
 /** What will be sent: { file, preview, note } in the order they were added. Read only when the ticket is filed. */
 let files = []
 let filing = false
+const previewOf = (file) => (/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) ? URL.createObjectURL(file) : '')
+/** One of them, kept with the ticket. Not being able to is no reason to refuse it: it is still on the form. */
+const keepFile = async (f) => {
+  const r = await read(f.file).catch(() => null)
+  if (r && files.includes(f)) await ask('qa.draft.file', { id: f.id, file: { ...r, at: f.file.lastModified, note: f.note } })
+}
 const total = () => files.reduce((n, f) => n + f.file.size, 0)
 const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.0', '') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB')
 const extOf = (name) => (/[^.]\.([a-z0-9]{1,8})$/i.exec(name)?.[1] ?? '')
@@ -141,7 +230,11 @@ function addFiles(list) {
     if (!file.size) said.push(`${file.name} is empty.`)
     else if (files.length >= MAX_FILES) full = true
     else if (total() + file.size > MAX_FILES_BYTES) said.push(`${file.name} (${size(file.size)}) does not fit. The limit is ${size(MAX_FILES_BYTES)} in total.`)
-    else files.push({ file, preview: /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) ? URL.createObjectURL(file) : '', note: '' })
+    else {
+      const f = { id: `${Date.now()}-${crypto.randomUUID()}`, file, preview: previewOf(file), note: '' }
+      files.push(f)
+      keepFile(f)
+    }
   }
   if (full) said.push(`A ticket takes up to ${MAX_FILES} files.`)
   drawFiles()
@@ -172,6 +265,7 @@ function drawFiles() {
     const say = Object.assign(node('input'), { type: 'text', maxLength: MAX_NOTE, placeholder: 'Add a comment (optional)', value: f.note, disabled: filing })
     say.setAttribute('aria-label', `Comment on ${f.file.name}`)
     say.oninput = () => { f.note = say.value }
+    say.onchange = () => keepFile(f)
     // Enter here is the end of a comment, not of the ticket.
     say.onkeydown = (e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) e.preventDefault() }
     name.append(b, node('small', '', size(f.file.size)), say)
@@ -184,6 +278,7 @@ function drawFiles() {
       const at = files.indexOf(f)
       if (f.preview) URL.revokeObjectURL(f.preview)
       files = files.filter((x) => x !== f)
+      ask('qa.draft.remove', { part: `file/${f.id}` })
       drawFiles()
       fileNote('')
       ;($('file-list').querySelectorAll('.fdel')[Math.min(at, files.length - 1)] ?? $('attach')).focus()
@@ -338,9 +433,7 @@ $('form').onsubmit = async (e) => {
   const projectId = init.projects.length > 1 ? $('project').value : init.projects[0].id
   if (!projectId) { $('project').focus(); return fail('Choose the project this is for.') }
   const description = $('desc').value.trim()
-  if (!description && !init.selection && !files.length) return fail('Say something about it, or press the microphone.')
-  const sel = init.selection ? { ...init.selection } : null
-  if (sel && !$('inc-html').checked) delete sel.html
+  if (!description && !draft.picks.some((p) => p.selection) && !files.length) return fail('Say something about it, or press the microphone.')
   const reporterName = $('name-row').hidden ? undefined : $('name').value.trim()
   if (reporterName !== undefined) chrome.storage.local.set({ qaReporterName: reporterName })
   const busy = (on) => {
@@ -348,7 +441,9 @@ $('form').onsubmit = async (e) => {
     $('submit').disabled = on
     $('submit').textContent = !on ? 'File ticket' : files.length ? 'Uploading…' : 'Filing…'
     drawFiles()
+    drawPicks()
   }
+  clearTimeout(saving)
   busy(true)
   rec?.stop()
   let sent
@@ -358,16 +453,14 @@ $('form').onsubmit = async (e) => {
     busy(false)
     return fail(err.message)
   }
-  const res = await chrome.runtime.sendMessage({
-    t: 'qa.submit',
+  // The pictures, the elements and the addresses are the worker's own: it adds them.
+  const res = await ask('qa.submit', {
     projectId,
     ticket: {
       kind: new FormData($('form')).get('kind'), priority: $('priority').value, description,
-      url: init.env.url, pageTitle: init.env.title, selection: sel, env: init.env,
-      errors: $('inc-errors').checked ? init.errors : [], screenshots: init.shots, files: sent,
-      ...(reporterName ? { reporterName } : {}),
+      html: $('inc-html').checked, errors: $('inc-errors').checked, files: sent, ...(reporterName ? { reporterName } : {}),
     },
-  }).catch((err) => ({ error: String(err?.message || err) }))
+  })
   busy(false)
   if (res?.ok) return tell('done', { ref: res.ticket.ref, projectId, project: init.projects.find((p) => p.id === projectId)?.name })
   fail(res?.signIn ? 'You are signed out. Sign in from the Atelier icon in the toolbar, then file it again.' : res?.error || 'The ticket was not filed.')

@@ -64,6 +64,7 @@
   try {
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg?.t === 'qa.hide') teardown()
+      if (msg?.t === 'qa.moved') { stopPick(); closeComposer() }
       if (msg?.t === 'qa.voice' && composer?.origin) composer.frame.contentWindow?.postMessage({ ...msg, nonce: composer.nonce, t: 'voice' }, composer.origin)
     })
   } catch {
@@ -265,11 +266,15 @@
 
   /* ------------------------------------------------------------------- menu */
 
-  const toggleMenu = () => {
+  const toggleMenu = async () => {
     // A reloaded extension leaves this script running with nothing behind it: say nothing, go.
     if (!chrome.runtime?.id) return teardown()
-    menu ? closeMenu() : openMenu()
+    if (menu) return closeMenu()
+    // A ticket being written in another tab can go on here.
+    elsewhere = !composer && !info.signedOut && !!(await send({ t: 'qa.elsewhere' })).found
+    if (host && !menu) openMenu()
   }
+  let elsewhere = false
   function closeMenu() {
     menu?.remove()
     menu = null
@@ -288,8 +293,10 @@
         ]
       : [
           h('h4', { text: 'Report' }),
-          item('pick', 'Select an element', 'Point at it, or drag a box', startPick),
-          item('page', 'Report this page', 'The whole page as it is now', () => beginTicket(null)),
+          ...(composer
+            ? [item('pick', 'Add an element', 'To the ticket you are writing', pickMore), item('page', 'Add this page', 'The whole page as it is now', () => beginTicket(null))]
+            : [item('pick', 'Select an element', 'Point at it, or drag a box', startPick), item('page', 'Report this page', 'The whole page as it is now', () => beginTicket(null))]),
+          elsewhere ? item('flag', 'Continue your ticket here', 'You are writing one in another tab', takeOver) : null,
           h('div', { class: 'sep' }),
           item('list', 'Tickets', info.unseen ? `${info.unseen} changed since you looked` : 'See what you filed and where it stands', async () => { await send({ t: 'qa.open' }) }),
         ]
@@ -409,7 +416,7 @@
     const onKey = (e) => {
       const s = pickState
       if (!s) return
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stopPick() }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stopPick(); showForm() }
       else if (e.key === 'ArrowUp' && s.el?.parentElement && s.el.parentElement !== document.documentElement) {
         e.preventDefault(); e.stopPropagation(); s.chain.push(s.el); setEl(s.el.parentElement)
       } else if (e.key === 'ArrowDown' && s.chain.length) {
@@ -546,28 +553,62 @@
   let composer = null
   const nonce = () => crypto.getRandomValues(new Uint32Array(4)).join('-')
 
+  /** What has been pointed at on this page as it stands, to tell whether the next view of it is of the same thing. */
+  let placed = null
+  const pageNow = () => location.origin + location.pathname + location.search + (/^#!?\//.test(location.hash) ? location.hash : '')
+  const onPage = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY } }
+  /** Nothing pointed at before has moved or gone: one picture can show them where they are. */
+  const joins = () => !!placed && placed.page === pageNow() && placed.list.every(({ el, x, y }) => {
+    const now = onPage(el)
+    return el.isConnected && Math.abs(now.x - x) < 2 && Math.abs(now.y - y) < 2
+  })
+
+  const showForm = () => composer?.panel.style.removeProperty('visibility')
+  /** Point at another thing for the ticket being written. The form is put out of sight, not taken away. */
+  function pickMore() {
+    if (!composer) return
+    composer.panel.style.setProperty('visibility', 'hidden', 'important')
+    startPick()
+  }
+
+  /** Point at something, or at the page as a whole: the start of a ticket, or more of the one being written. */
   async function beginTicket(target) {
     closeMenu()
     if (!host) return
+    const start = !composer
     // Out of the way for the instant of the picture, so it shows the page and not us.
     host.style.setProperty('visibility', 'hidden', 'important')
+    composer?.panel.style.setProperty('visibility', 'hidden', 'important')
+    const el = target?.el
+    if (!target?.area) el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-    if (target?.el) target.el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-    const r = target?.el ? (target.rect ?? (() => { const b = target.el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height } })()) : null
-    const visible = r ? { x: clamp(r.x, 0, innerWidth), y: clamp(r.y, 0, innerHeight), w: Math.min(r.w, innerWidth - clamp(r.x, 0, innerWidth)), h: Math.min(r.h, innerHeight - clamp(r.y, 0, innerHeight)) } : null
-    const shot = await send({ t: 'qa.capture', viewport: { w: innerWidth, h: innerHeight }, rect: visible })
-    host.style.removeProperty('visibility')
-    if (!shot.noShots && (shot.error || !shot.shots)) {
-      toast('Could not take a picture of this page: ' + (shot.error || 'the browser refused'))
-      return
-    }
-    const page = await askPage(target?.el)
-    const selection = target?.el ? describe(target.el, target.rect, !!target.area) : null
+    const page = await askPage(el)
+    const r = el ? (target.rect ?? (() => { const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height } })()) : null
+    const x = r && clamp(r.x, 0, innerWidth), y = r && clamp(r.y, 0, innerHeight)
+    const visible = r ? { x, y, w: Math.min(r.x + r.w, innerWidth) - x, h: Math.min(r.y + r.h, innerHeight) - y } : null
+    const selection = el ? describe(el, target.rect, !!target.area) : null
     if (selection && page.component && Object.keys(page.component).length) selection.component = page.component
-    openComposer({
-      project: info.projects[0], projects: info.projects, accounts: !!info.accounts, host: location.host, env: envNow(),
-      errors: page.errors ?? [], selection, shots: shot.shots ?? [], noShots: shot.noShots ?? '',
+    const same = !start && joins()
+    if (!same) placed = { page: pageNow(), list: [] }
+    if (el) placed.list.push({ el, ...onPage(el) })
+    const res = await send({
+      t: 'qa.pick', start, joins: same, viewport: { w: innerWidth, h: innerHeight }, scroll: { x: scrollX, y: scrollY },
+      rect: visible, selection, env: envNow(), errors: page.errors ?? [],
     })
+    host?.style.removeProperty('visibility')
+    showForm()
+    if (res.error) return toast(res.error === 'gone' ? 'Reload this page and try again.' : res.error)
+    if (start) openForm()
+    else composer?.tell('picked')
+  }
+
+  const openForm = () => openComposer({ projects: info.projects, accounts: !!info.accounts, host: location.host, url: location.href })
+
+  async function takeOver() {
+    const res = await send({ t: 'qa.take' })
+    if (res.error) return toast(res.error)
+    placed = null
+    openForm()
   }
 
   function openComposer(payload) {
@@ -618,7 +659,7 @@
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(t, drop)
     grip.addEventListener('keydown', (e) => {
       e.stopPropagation()
-      if (e.key === 'Escape') return closeComposer()
+      if (e.key === 'Escape') return discard()
       const by = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key]
       if (!by) return
       e.preventDefault()
@@ -629,7 +670,7 @@
     root.appendChild(panel)
     // The address the page was given is a dynamic one; the frame's real origin is what it announces
     // itself from, and is what a message to it must name. The nonce and the source vouch for it.
-    composer = { frame, panel, place, nonce: n, origin: null }
+    composer = { frame, panel, place, nonce: n, origin: null, tell: (t) => composer?.origin && frame.contentWindow?.postMessage({ nonce: n, t }, composer.origin) }
     const onMessage = (e) => {
       if (e.source !== frame.contentWindow || e.data?.nonce !== n) return
       const m = e.data
@@ -638,7 +679,8 @@
         frame.contentWindow.postMessage({ nonce: n, t: 'init', payload }, e.origin)
       }
       else if (m.t === 'size') { hgt = Number(m.height) || 0; place() }
-      else if (m.t === 'close') closeComposer()
+      else if (m.t === 'close') discard()
+      else if (m.t === 'pick') pickMore()
       else if (m.t === 'done') {
         closeComposer()
         send({ t: 'qa.seen' })
@@ -648,6 +690,12 @@
     addEventListener('message', onMessage)
     composer.off = () => removeEventListener('message', onMessage)
     frame.addEventListener('load', () => frame.focus())
+  }
+
+  /** Closed by the person: the ticket goes with the form. Losing the page is not that. */
+  function discard() {
+    send({ t: 'qa.draft.drop' })
+    closeComposer()
   }
 
   function closeComposer() {
@@ -666,6 +714,8 @@
     info = res
     build()
     makeBubble()
+    // Begun on another page, or before this one was loaded again.
+    if (res.draft) openForm()
   }
   start()
 })()

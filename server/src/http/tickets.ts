@@ -13,7 +13,7 @@ import * as store from '../db/tickets.ts'
 import { markRead, wasNotified } from '../db/notifications.ts'
 import { changed } from './apps.ts'
 import * as assets from '../core/assets.ts'
-import { displayTitle, hostMatches, isKind, isPriority, normalisePattern, normaliseSite, siteHost, ticketTags } from '../core/tickets.ts'
+import { displayTitle, hostMatches, hostOf, isKind, isPriority, normalisePattern, normaliseSite, pagePath, siteHost, ticketTags } from '../core/tickets.ts'
 import { roleFor, type Caller } from './accounts.ts'
 import type { Role } from '../core/auth.ts'
 
@@ -28,6 +28,9 @@ export const MAX_FILES = 10
 export const MAX_FILES_BYTES = 25 * 1024 * 1024
 /** A comment on one file, in characters. */
 export const MAX_NOTE = 500
+/** How many things one ticket may point at, and so how many pictures: one of each, and of each page. */
+export const MAX_ELEMENTS = 10
+const MAX_SHOTS = MAX_ELEMENTS * 2
 /** One message to the person who filed a ticket. */
 const MAX_MESSAGE = 4000
 /** Room for those files and the pictures, once written as base64. */
@@ -42,7 +45,7 @@ export function ticketView(t: store.Ticket) {
   return {
     id: t.id, number: t.number, ref: `T-${t.number}`, kind: t.kind, status: t.status, priority: t.priority,
     title: title.text, titleStandingIn: title.standingIn, written: t.title, description: t.description,
-    url: t.url, pageTitle: t.pageTitle, host: t.host, selection: t.selection, env: t.env, errors: t.errors,
+    url: t.url, pageTitle: t.pageTitle, host: t.host, selection: t.selection, elements: t.elements, env: t.env, errors: t.errors,
     screenshots: t.screenshots,
     files: t.files.flatMap((f) => {
       const a = repo.getProjectAsset(f.assetId, t.projectId)
@@ -143,17 +146,27 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     } catch {
       throw new Error('url is not an address')
     }
-    if (!hostMatches(host, sitesOf(project.id).domains)) {
-      throw new Error(`${host} is not one of this project's QA sites. An admin can add it in the extension popup or the project settings.`)
+    const { domains } = sitesOf(project.id)
+    /** An address this project takes tickets from; every page a ticket shows has to be one. */
+    const onSite = (address: string) => {
+      const h = hostOf(address)
+      if (!h) throw new Error(`${address.slice(0, 80)} is not an address`)
+      if (!hostMatches(h, domains)) throw new Error(`${h} is not one of this project's QA sites. An admin can add it in the extension popup or the project settings.`)
+      return address
     }
+    onSite(url)
     const kind = isKind(b?.kind) ? b.kind : 'bug'
     const title = String(b?.title ?? '').trim().slice(0, 200)
     const description = String(b?.description ?? '').trim().slice(0, 20_000)
-    if (!title && !description && !b?.selection && !(Array.isArray(b?.files) && b.files.length)) throw new Error('say something about it, or point at something')
+    if (!title && !description && !b?.selection && !(Array.isArray(b?.elements) && b.elements.length) && !(Array.isArray(b?.files) && b.files.length)) throw new Error('say something about it, or point at something')
     const env = b?.env && typeof b.env === 'object' ? b.env : {}
     const errors = Array.isArray(b?.errors) ? b.errors.slice(0, 50) : []
-    const selection = b?.selection && typeof b.selection === 'object' ? b.selection : null
-    if (JSON.stringify([env, errors, selection]).length > MAX_JSON) throw new Error('the page details are too large')
+    // One element, as it was before there could be several, or all of them with the page each is on.
+    const pointed = (Array.isArray(b?.elements) ? b.elements : [b?.selection]).filter((e: unknown) => e && typeof e === 'object')
+    if (pointed.length > MAX_ELEMENTS) throw new Error(`a ticket points at up to ${MAX_ELEMENTS} elements`)
+    const elements = pointed.map((e: any) => ({ ...e, url: onSite(String(e.url ?? url)), pageTitle: String(e.pageTitle ?? b?.pageTitle ?? '').slice(0, 300) }))
+    const selection = elements[0] ?? null
+    if (JSON.stringify([env, errors, elements]).length > MAX_JSON) throw new Error('the page details are too large')
     // Everything attached is looked at before anything is stored, so a refusal leaves nothing behind.
     const sent = Array.isArray(b?.files) ? b.files : []
     if (sent.length > MAX_FILES) throw new Error(`a ticket takes up to ${MAX_FILES} files`)
@@ -163,23 +176,29 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     }))
     for (const f of attached) if (!f.data.length) throw new Error(`${f.name} is empty`)
     if (attached.reduce((n: number, f: { data: Buffer }) => n + f.data.length, 0) > MAX_FILES_BYTES) throw new Error('the files are larger than 25 MB together')
-    const shots: Array<{ assetId: string; role: string }> = []
-    for (const s of Array.isArray(b?.screenshots) ? b.screenshots.slice(0, 4) : []) {
-      const mime = /^image\/(png|jpeg|webp)$/.test(String(s?.mime)) ? String(s.mime) : 'image/png'
-      const data = Buffer.from(String(s?.base64 ?? ''), 'base64')
-      if (!data.length) continue
-      if (data.length > MAX_SHOT) throw new Error('a screenshot is larger than 8 MB')
-      const asset = assets.store(data, { mime, description: `Ticket screenshot (${String(s?.role ?? 'page').slice(0, 20)}) from ${host}` }, project.id)
-      shots.push({ assetId: asset.id, role: String(s?.role ?? 'page').slice(0, 20) })
-    }
+    const pictures = Array.isArray(b?.screenshots) ? b.screenshots : []
+    if (pictures.length > MAX_SHOTS) throw new Error(`a ticket takes up to ${MAX_SHOTS} screenshots`)
+    const taken = pictures.map((s: any) => ({
+      role: String(s?.role ?? 'page').slice(0, 20), url: onSite(String(s?.url ?? url)), data: Buffer.from(String(s?.base64 ?? ''), 'base64'),
+      mime: /^image\/(png|jpeg|webp)$/.test(String(s?.mime)) ? String(s.mime) : 'image/png',
+      ...(Number.isInteger(s?.element) && elements[s.element] ? { element: s.element as number } : {}),
+    })).filter((s: { data: Buffer }) => s.data.length)
+    if (taken.some((s: { data: Buffer }) => s.data.length > MAX_SHOT)) throw new Error('a screenshot is larger than 8 MB')
+    // With several pages, a picture of one is called by its path.
+    const several = taken.filter((s: { role: string }) => s.role === 'page').length > 1
+    const shots: store.Shot[] = taken.map((s: { role: string; url: string; data: Buffer; mime: string; element?: number }) => {
+      const path = several && s.role === 'page' ? pagePath(s.url) : ''
+      const asset = assets.store(s.data, { mime: s.mime, description: path || `Ticket screenshot (${s.role}) from ${hostOf(s.url)}` }, project.id)
+      repo.tagAssets([asset.id], { add: ticketTags(s.url) }, project.id)
+      return { assetId: asset.id, role: s.role, ...(path ? { path } : {}), ...(s.element !== undefined ? { element: s.element } : {}) }
+    })
     const files = attached.map((f: { name: string; note: string; data: Buffer; mime: string }) => ({
       assetId: assets.store(f.data, { mime: f.mime, description: `${f.name}, attached to a ticket from ${host}` }, project.id).id, name: f.name, ...(f.note ? { note: f.note } : {}),
     }))
-    const stored = [...shots, ...files].map((f) => f.assetId)
-    if (stored.length) repo.tagAssets(stored, { add: ticketTags(url) }, project.id)
+    if (files.length) repo.tagAssets(files.map((f: { assetId: string }) => f.assetId), { add: ticketTags(url) }, project.id)
     const t = store.createTicket({
       projectId: project.id, kind, priority: isPriority(b?.priority) ? b.priority : 'normal', title, description, url,
-      pageTitle: String(b?.pageTitle ?? '').slice(0, 300), selection, env, errors, screenshots: shots, files,
+      pageTitle: String(b?.pageTitle ?? '').slice(0, 300), selection, elements, env, errors, screenshots: shots, files,
       reporterId: who.accountId, reporter: who.name,
     })
     return ticketView(t)
@@ -219,7 +238,7 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     const images = b?.images === true
       ? t.screenshots.flatMap((s) => {
           const a = repo.getProjectAsset(s.assetId, t.projectId)
-          return a ? [{ role: s.role, mime: a.mime, base64: assets.read(a).toString('base64') }] : []
+          return a ? [{ role: s.role, ...(s.path ? { path: s.path } : {}), ...(s.element !== undefined ? { element: s.element } : {}), mime: a.mime, base64: assets.read(a).toString('base64') }] : []
         })
       : undefined
     // An attached picture is shown to an agent like a screenshot; anything else it reads by its id.

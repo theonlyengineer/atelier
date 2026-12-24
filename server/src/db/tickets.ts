@@ -12,6 +12,9 @@ export interface Selection {
   [k: string]: unknown
 }
 
+/** A picture. `path` is on a page's when the ticket has several pages; `element` is which one an element's is of. */
+export interface Shot { assetId: string; role: string; path?: string; element?: number }
+
 export interface Ticket {
   id: string
   projectId: string
@@ -24,10 +27,13 @@ export interface Ticket {
   url: string
   pageTitle: string
   host: string
+  /** The first thing they pointed at. */
   selection: Selection | null
+  /** Everything they pointed at, in order, each with the page it is on. */
+  elements: Selection[]
   env: Record<string, unknown>
   errors: unknown[]
-  screenshots: Array<{ assetId: string; role: string }>
+  screenshots: Shot[]
   /** What the reporter attached, by the name it had on their machine. */
   files: Array<{ assetId: string; name: string; note?: string }>
   reporterId: string | null
@@ -59,12 +65,18 @@ const json = (s: unknown, fallback: unknown) => {
   }
 }
 
+/** A ticket from before there could be several has the one. */
+const elementsOf = (r: any): Selection[] => {
+  const all = json(r.elements, []) as Selection[], one = json(r.selection, null) as Selection | null
+  return all.length ? all : one ? [one] : []
+}
+
 const rowToTicket = (r: any): Ticket => ({
   id: r.id, projectId: r.project_id, number: r.number,
   kind: isKind(r.kind) ? r.kind : 'bug', status: String(r.status),
   priority: isPriority(r.priority) ? r.priority : 'normal',
   title: r.title, description: r.description, url: r.url, pageTitle: r.page_title, host: r.host,
-  selection: json(r.selection, null), env: json(r.env, {}), errors: json(r.errors, []), screenshots: json(r.screenshots, []), files: json(r.files, []),
+  selection: json(r.selection, null), elements: elementsOf(r), env: json(r.env, {}), errors: json(r.errors, []), screenshots: json(r.screenshots, []), files: json(r.files, []),
   reporterId: r.reporter_id ?? null, reporter: r.reporter, assignee: r.assignee,
   createdAt: r.created_at, updatedAt: r.updated_at, archivedAt: r.archived_at ?? null,
 })
@@ -100,9 +112,10 @@ export interface NewTicket {
   url: string
   pageTitle: string
   selection: Selection | null
+  elements?: Selection[]
   env: Record<string, unknown>
   errors: unknown[]
-  screenshots: Array<{ assetId: string; role: string }>
+  screenshots: Shot[]
   files?: Array<{ assetId: string; name: string; note?: string }>
   reporterId: string | null
   reporter: string
@@ -222,11 +235,11 @@ export function createTicket(t: NewTicket): Ticket {
     const id = randomUUID()
     const at = nowIso()
     db.prepare(
-      `INSERT INTO ticket (id, project_id, number, kind, status, priority, title, description, url, page_title, host, selection, env, errors, screenshots, files, reporter_id, reporter, created_at, updated_at, status_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO ticket (id, project_id, number, kind, status, priority, title, description, url, page_title, host, selection, elements, env, errors, screenshots, files, reporter_id, reporter, created_at, updated_at, status_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id, t.projectId, next, t.kind, intake, t.priority ?? 'normal', t.title, t.description, t.url, t.pageTitle, hostOf(t.url),
-      JSON.stringify(t.selection), JSON.stringify(t.env), JSON.stringify(t.errors), JSON.stringify(t.screenshots), JSON.stringify(t.files ?? []),
+      JSON.stringify(t.selection), JSON.stringify(t.elements ?? []), JSON.stringify(t.env), JSON.stringify(t.errors), JSON.stringify(t.screenshots), JSON.stringify(t.files ?? []),
       t.reporterId, t.reporter, at, at, at,
     )
     return getTicket(id)!

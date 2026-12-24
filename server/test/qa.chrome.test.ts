@@ -52,7 +52,6 @@ const SETUP = (opts: { show?: boolean; signedOut?: boolean } = {}) => `
         window.__sent.push(msg)
         let res = { ok: true }
         if (msg.t === 'qa.hello') res = { show: ${opts.show !== false}, signedOut: ${!!opts.signedOut}, unseen: 2, projects: [{ id: 'p1', name: 'Shop', role: 'user' }] }
-        if (msg.t === 'qa.capture') res = { shots: [{ role: 'page', mime: 'image/jpeg', base64: 'AAAA' }] }
         setTimeout(() => cb && cb(res), 0)
       },
       onMessage: { addListener: (fn) => listeners.push(fn) },
@@ -170,7 +169,8 @@ test('picking an element takes a picture of it and opens the form with what it i
   await page.mouse.move(pay.x, pay.y)
   await page.mouse.click(pay.x, pay.y)
   await until(page, `window.__roots[0].querySelector('iframe')`)
-  const cap = await page.evaluate(`window.__sent.find((m) => m.t === 'qa.capture')`)
+  const cap = await page.evaluate(`window.__sent.find((m) => m.t === 'qa.pick')`)
+  assert.equal(cap.start, true)
   assert.ok(cap.rect.w > 20 && cap.rect.h > 10, 'the element was cropped')
   const frame = await inRoot(page, `(r) => { const f = r.querySelector('iframe'); return { src: f.src, allow: f.allow } }`)
   assert.match(frame.src, /src\/qa\/composer\.html#[0-9a-f]{8,}/)
@@ -201,8 +201,42 @@ async function pickAndInit(page: any, selector: string) {
   // What a real frame is sent has to survive the structured clone; a stand-in that keeps the
   // object itself would never find out that it does not.
   await page.evaluate(`structuredClone(window.__posts.find((m) => m && m.t === 'init'))`)
-  return page.evaluate(`window.__posts.find((m) => m && m.t === 'init').payload`)
+  // What was pointed at goes to the worker, which keeps it; the form is told only where it is.
+  return page.evaluate(`({ ...window.__posts.find((m) => m && m.t === 'init').payload, ...window.__sent.find((m) => m.t === 'qa.pick') })`)
 }
+
+test('another element is added to the same ticket, and it is known whether the page is still as it was', skip, async () => {
+  const page = await open()
+  await pickAndInit(page, '#pay')
+  const seen = (r: string) => inRoot(page, `(r) => getComputedStyle(r.querySelector('.panel')).visibility === '${r}'`)
+  const picks = () => page.evaluate(`window.__sent.filter((m) => m.t === 'qa.pick').map((m) => [m.start, m.joins, m.selection.tag])`)
+  const more = async (selector: string) => {
+    await page.evaluate(`window.__fromForm({ nonce: window.__roots[0].querySelector('iframe').src.split('#')[1], t: 'pick' })`)
+    await until(page, `window.__roots[0].querySelector('.pick')`)
+    assert.equal(await seen('hidden'), true, 'the form is out of the way')
+    const at = await page.$eval(selector, (e: Element) => { const r = e.getBoundingClientRect(); return { x: r.x + 10, y: r.y + r.height / 2 } })
+    const n = (await picks()).length
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.click(at.x, at.y)
+    await until(page, `window.__sent.filter((m) => m.t === 'qa.pick').length === ${n + 1}`)
+    await until(page, `getComputedStyle(window.__roots[0].querySelector('.panel')).visibility === 'visible'`)
+  }
+  await page.evaluate(`window.__form = window.__roots[0].querySelector('iframe')`)
+  await more('h1')
+  // Something moved what was pointed at before: one view of the page no longer shows them all.
+  await page.evaluate(`document.body.style.paddingTop = '60px'`)
+  await more('#email')
+  assert.deepEqual(await picks(), [[true, false, 'button'], [false, true, 'h1'], [false, false, 'input']])
+  assert.equal(await page.evaluate(`window.__form === window.__roots[0].querySelector('iframe')`), true, 'the same form all along')
+  assert.equal(await page.evaluate(`window.__posts.filter((m) => m.t === 'picked').length`), 2)
+  // Escape goes back to the form with nothing added.
+  await page.evaluate(`window.__fromForm({ nonce: window.__form.src.split('#')[1], t: 'pick' })`)
+  await until(page, `window.__roots[0].querySelector('.pick')`)
+  await page.keyboard.press('Escape')
+  await until(page, `getComputedStyle(window.__roots[0].querySelector('.panel')).visibility === 'visible'`)
+  assert.equal((await picks()).length, 3)
+  await page.close()
+})
 
 test('what is sent says what the thing is, and never what was typed into the page', skip, async () => {
   const page = await open()
@@ -212,7 +246,6 @@ test('what is sent says what the thing is, and never what was typed into the pag
   assert.match(sel.name, /Pay now/)
   assert.ok(sel.selectors.length > 0 && sel.selectors[0].matches >= 1)
   assert.equal(payload.env.url, BASE + '/')
-  assert.equal(payload.shots.length, 1)
   assert.equal(payload.projects[0].id, 'p1')
   await page.close()
 })
@@ -269,7 +302,7 @@ test('Escape leaves the picker without filing anything', skip, async () => {
   await until(page, `window.__roots[0].querySelector('.pick')`)
   await page.keyboard.press('Escape')
   await until(page, `!window.__roots[0].querySelector('.pick')`)
-  assert.ok(!(await sent(page)).includes('qa.capture'))
+  assert.ok(!(await sent(page)).includes('qa.pick'))
   await page.close()
 })
 

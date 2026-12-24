@@ -490,7 +490,8 @@ call. The rules that hold:
 - Only the reader says it was read: `notifications.seen` is an account route, refused to a project token, and has no tool.
   Showing the ticket on the dashboard or the phone, or answering it, marks it; one read anywhere is taken down everywhere.
 - It is answered by a comment, on the dashboard or the phone, also while the ticket is still in the first column. The popup
-  lists them and opens the ticket on the dashboard; there is no reply box in it.
+  lists them with a *Reply* that opens the ticket on the dashboard with the box ready; there is no reply box in it. The
+  dashboard's list has one under each message, and shows what was answered.
 - What was already shown is kept in storage (`toldNotices`, `Store.told`), never in a variable: the worker is stopped all day,
   and each would be shown again.
 - What an agent changes through a tool is pushed to open pages like a person's change (`announce` in `mcp/direct.ts`).
@@ -503,7 +504,7 @@ that one belongs to recording, and the script stands down when it is there. Text
 exist only in the form, an extension page in a frame, because a field in the page's own
 document would give every keystroke to the site's shortcut handlers; the page script and
 the form talk by `postMessage` with a nonce that is in the form's address, accepted only
-from that frame. Pictures are cropped in the worker from `captureVisibleTab`, since a page's
+from that frame. Pictures are made in the worker (`qa/pictures.js`) from `captureVisibleTab`, since a page's
 policy can block reading pixels in a content script. What is collected is what identifies
 the problem — address, window, the element and its selectors, trimmed markup **without
 any typed value**, recent errors, failed requests with the query string cut — and never a
@@ -518,6 +519,19 @@ element's code can each be left out (Nizar's decision, 2026-12-24). Each file ta
 dashboard and to an agent. The text box is made taller by a handle of our own that measures on the screen, because the frame
 moves up as the form grows and the browser's handle would run away from the pointer. Voice typing is the browser's speech recognition in the form; where that is
 refused it falls back to a small window of the extension that is asked once.
+
+**A ticket can point at several things, on several pages** (Nizar's request, 2026-12-24): up to ten (`MAX_ELEMENTS`, written twice).
+- The ticket being written is the worker's (`qa/draft.js`), one per tab, in the extension's own database: loading a page destroys the
+  form. It goes when it is filed, closed, or its tab is; when a page loads, the form opens again with it. A form in another tab
+  can be continued in this one, and there is never one in two tabs.
+- Where each thing was is what the browser said its tab was on when it was pointed at. The ticket's address is the first one's.
+- **One picture per page**, with everything selected on it outlined and, when there are several, numbered. The browser gives only
+  what is in the window, so views are kept without outlines and joined by their place on the page; the stretch nobody showed is
+  left out and marked. When something pointed at before has moved or gone (`joins` in `content/qa.js`), the views go one under
+  the other instead, because an outline at the old place would be round the wrong thing.
+- With several pages, a page's picture has its path as its description, without the query, which can carry a token.
+- `ticket.elements` has them all and `ticket.selection` the first: an extension from before sends and reads only that.
+  Every page's site is checked against the project before anything is stored.
 
 **A picture of a tab needs the browser's *all sites* permission, and the button on the
 page cannot get it.** `captureVisibleTab` is allowed only with `<all_urls>` (measured:
@@ -534,8 +548,8 @@ came from.** `getURL` returns a dynamic address because the form is exposed with
 `use_dynamic_url`, but the frame's real origin is different, and a `postMessage` aimed
 at the first is dropped without a word. The page script therefore waits for the form's
 `ready` (right frame, right nonce, an extension origin) and answers to the origin that
-message came from. On submit the worker takes the address and title from the tab the form
-is in, not from the form, which any page can frame.
+message came from. The worker takes addresses, titles, elements and pictures from
+what it kept itself, not from the form, which any page can frame.
 
 **One site can be several projects, so the form always says which one, and never guesses** (Nizar's point, 2026-12-24). A site
 in the list may carry a part, `example.com/admin`. The part only decides which project a ticket *starts* on (`pickProject` in

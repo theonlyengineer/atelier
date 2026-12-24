@@ -592,6 +592,40 @@ test('files of tickets from before are tagged once, keeping what they had', asyn
   })
 })
 
+/* ------------------------------------------------------- several elements */
+
+test('a ticket can point at several things on several pages, each checked against the sites', async () => {
+  const p = (await call('/api/projects.create', { name: 'Several' }, admin)).result.project
+  await call('/api/qa.domains.set', { projectId: p.id, sites: ['app.example.com', 'pay.example.com'] }, admin)
+  const at = (u: string, name: string) => ({ name, tag: 'button', url: u, selectors: [{ css: '#' + name, matches: 1 }] })
+  const [a, b] = ['https://app.example.com/cart?x=1', 'https://pay.example.com/#/cards?id=2']
+  const elements = [at(a, 'one'), at(a, 'two'), at(b, 'three')]
+  const shot = (role: string, url: string, element?: number) => ({ role, url, element, mime: 'image/png', base64: PNG })
+  const screenshots = [shot('element', a, 0), shot('element', a, 1), shot('element', b, 2), shot('page', a), shot('page', b)]
+  const made = await call('/api/tickets.create', file({ projectId: p.id, selection: undefined, elements, screenshots, url: a }), admin)
+  assert.equal(made.status, 200, made.error)
+  const t = made.result
+  assert.deepEqual(t.elements.map((e: any) => [e.name, e.url]), [['one', a], ['two', a], ['three', b]])
+  assert.equal(t.selection.name, 'one')
+  assert.deepEqual(t.screenshots.map((s: any) => s.path ?? s.element), [0, 1, 2, '/cart', '/#/cards'])
+  assert.deepEqual(repo.getAsset(t.screenshots[4].assetId)!.tags, ['pay.example.com', 'Ticket'], 'each by its own page')
+
+  const count = repo.listAssets(1000, undefined, p.id).length
+  const refused = async (over: Record<string, unknown>, why: RegExp) => assert.match((await call('/api/tickets.create', file({ projectId: p.id, selection: undefined, ...over }), admin)).error!, why)
+  await refused({ elements: [at(a, 'one'), at('https://elsewhere.test/', 'x')] }, /elsewhere\.test is not one of/)
+  await refused({ elements, screenshots: [shot('page', a), shot('page', 'https://elsewhere.test/')] }, /elsewhere\.test is not one of/)
+  await refused({ elements: Array.from({ length: 11 }, () => at(a, 'one')) }, /up to 10 elements/)
+  await refused({ elements, screenshots: Array.from({ length: 21 }, () => shot('page', a)) }, /up to 20 screenshots/)
+  assert.equal(repo.listAssets(1000, undefined, p.id).length, count, 'refused, nothing was stored')
+
+  // As an extension from before sends it, and as a ticket from before is stored.
+  const old = (await call('/api/tickets.create', file({ projectId: p.id }), admin)).result
+  assert.deepEqual(old.elements.map((e: any) => e.name), ['Order total'])
+  const { open } = await import('../src/db/index.ts')
+  open().prepare("UPDATE ticket SET elements = '[]' WHERE id = ?").run(old.id)
+  assert.equal((await call('/api/tickets.get', { projectId: p.id, id: old.ref }, admin)).result.elements[0].name, 'Order total')
+})
+
 /* ------------------------------------------------ writing to the reporter */
 
 /** The frames an open page is sent, until one passes or the time runs out. */
