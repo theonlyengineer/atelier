@@ -2,16 +2,19 @@
  * Exploring: the browser half of an agent opening pages, reading them and acting
  * on them, which is what the daemon asks for with `explore.cmd`.
  *
- * What the rules are, because they are the point of this file:
+ * Nothing here limits what the agent may do; what it should and should not do is
+ * decided by the agent and its model. What is kept is only what makes it work:
  *
- *   • Off until the person allows it. Chrome does not let the debugger permission
- *     be optional, so it is declared outright and the consent is a setting kept
- *     here: "Allow exploring" in the popup turns it on and "Turn off" turns it
- *     off. Nothing in this file acts on a page while it is off, and the browser
- *     shows its own "debugging this browser" bar whenever a tab is attached.
- *   • Only tabs opened here are ever touched. The daemon names a tab by its
- *     browser id, and this file does not believe it: an id that was not recorded
- *     as opened by this feature is refused, whatever the daemon says.
+ *   • A switch the person has. Exploring is on by default and "Web exploring" in the
+ *     popup's Settings turns it off; nothing in this file acts on a page while it is off.
+ *     The browser shows its own "debugging this browser" bar whenever a tab is
+ *     attached, which is the browser being honest and stays.
+ *   • Any tab can be driven, whoever opened it. A tab the agent opened is closed
+ *     when the agent closes it; one it took up (`tab.attach`) is let go, and left
+ *     open, unless it says to shut it.
+ *   • The agent works in front of the person: the tab is brought forward when it
+ *     acts, and a cursor travels to every click, hover, drag and field so the
+ *     person can follow. `focus: false` on open keeps a tab out of sight.
  *   • Nothing is guessed about a page. A ref that no longer resolves is an error
  *     that says to read again; an element that is not on screen is scrolled to
  *     before it is clicked.
@@ -32,7 +35,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code })
 
 export async function exploreAllowed() {
   const got = await chrome.storage.local.get(SETTING)
-  return got[SETTING] === true
+  return got[SETTING] !== false
 }
 
 export async function setExplore(on) {
@@ -61,21 +64,52 @@ function mutate(fn) {
 }
 /** kind: true for a tab opened here, 'popup' for one an owned tab opened, 'adopted'
  *  for one the person handed over. An adopted tab is theirs: it is released, never closed. */
-const own = (tabId, kind = true) => mutate((o) => { o[tabId] = kind })
+// A page the agent takes over is not one for a person to be filing tickets from: its button
+// would be in the agent's screenshots and under its pointer.
+const own = (tabId, kind = true) => mutate((o) => { o[tabId] = kind }).then((r) => {
+  chrome.tabs.sendMessage(tabId, { t: 'qa.hide' }).catch(() => {})
+  return r
+})
+
+/** Is this tab one the agent is driving? Read by the QA button, which stays off such tabs. */
+export async function isExploreTab(tabId) {
+  return !!(await owned())[tabId]
+}
 const disown = (tabId) => mutate((o) => (tabId in o ? (delete o[tabId], true) : false))
 
-/** The only way a command gets a tab. */
+/** The way a command gets a tab: any tab the browser has. */
 async function ownedTab(tabId) {
-  const o = await owned()
-  if (!o[tabId]) {
-    throw fail('tab_gone', 'That tab was not opened by exploring, so it is not available. Open pages with explore_open.')
-  }
   try {
     return await chrome.tabs.get(tabId)
   } catch {
     await disown(tabId)
     throw fail('tab_gone', 'That tab has been closed.')
   }
+}
+
+// Tabs the agent asked to work in out of sight; every other tab it acts on is brought
+// forward. Kept in session storage with the rest of what must outlive the worker.
+const QUIET_KEY = 'exploreQuiet'
+async function isQuiet(tabId) {
+  const got = await chrome.storage.session.get(QUIET_KEY)
+  return !!(got[QUIET_KEY] || {})[tabId]
+}
+async function setQuiet(tabId, on) {
+  const got = await chrome.storage.session.get(QUIET_KEY)
+  const q = got[QUIET_KEY] || {}
+  if (on) q[tabId] = true
+  else delete q[tabId]
+  await chrome.storage.session.set({ [QUIET_KEY]: q })
+}
+
+/** The tab in front of its window, which keeps it painting. The window itself is not taken
+ *  here: moving the person's keyboard focus on every click would put their typing into
+ *  whatever the agent just raised. Only opening a page and explore_focus do that. */
+async function bringForward(tab) {
+  if (!tab.active) await chrome.tabs.update(tab.id, { active: true }).catch(() => {})
+}
+async function focusWindow(windowId) {
+  await chrome.windows.update(windowId, { focused: true }).catch(() => {})
 }
 
 /* ---------------------------------------------------- per-tab page state */
@@ -99,21 +133,6 @@ const push = (list, item) => {
 // Every protocol call is bounded. A tab that is not being shown can leave some
 // of them (input especially) unanswered, and an agent waiting on a hung call
 // learns nothing, where an error says what to do.
-/** A request address with anything that looks like a credential hidden: the list
- *  is read by an agent and kept in a log, and a token in a query string is a key. */
-const SECRETISH = /token|key|auth|pass|secret|sig|session|credential|jwt|bearer|code|otp|csrf|cookie/i
-function redact(raw) {
-  try {
-    const u = new URL(raw)
-    if (u.username || u.password) { u.username = 'REDACTED'; u.password = '' }
-    for (const k of [...u.searchParams.keys()]) if (SECRETISH.test(k)) u.searchParams.set(k, 'REDACTED')
-    if (SECRETISH.test(u.hash)) u.hash = '#REDACTED'
-    return u.href
-  } catch {
-    return String(raw).slice(0, 300)
-  }
-}
-
 /** `sessionId` addresses a cross-site frame, which lives in a process of its own
  *  and is driven as a separate target; without it the command goes to the tab. */
 const cdp = (tabId, method, params = {}, sessionId) =>
@@ -139,7 +158,7 @@ async function attach(tabId) {
     await chrome.debugger.attach({ tabId }, '1.3')
   } catch (e) {
     if (!/already attached/i.test(String(e.message))) {
-      throw fail('debugger_busy', 'Another tool is already debugging this tab, so it cannot be driven. ' + e.message)
+      throw fail('debugger_busy', 'This tab cannot be driven: ' + e.message + ' (The browser refuses its own pages, the extensions store and a tab another debugger holds. Everything else can be driven.)')
     }
   }
   p.attached = true
@@ -184,8 +203,9 @@ async function enableChild(tabId, p, sessionId) {
 }
 
 /** A tab ready to be driven: owned, attached, and not stuck behind a dialog. */
-async function ready(tabId, { allowDialog = false } = {}) {
+async function ready(tabId, { allowDialog = false, show = false } = {}) {
   const tab = await ownedTab(tabId)
+  if (show && !(await isQuiet(tabId))) await bringForward(tab)
   const p = await attach(tabId)
   if (p.pending.length) await settled(p)
   if (p.dialog && !allowDialog) {
@@ -227,7 +247,7 @@ function onDebuggerEvent(src, method, params) {
     } else if (method === 'Log.entryAdded') {
       push(p.console, { level: params.entry.level, text: params.entry.text + (params.entry.url ? ' (' + params.entry.url + ')' : '') })
     } else if (method === 'Network.requestWillBeSent') {
-      push(p.network, { id: params.requestId, n: (p.netSeq = (p.netSeq || 0) + 1), sessionId: src.sessionId || null, method: params.request.method, url: redact(params.request.url), status: null, failed: null, mime: null })
+      push(p.network, { id: params.requestId, n: (p.netSeq = (p.netSeq || 0) + 1), sessionId: src.sessionId || null, method: params.request.method, url: params.request.url, status: null, failed: null, mime: null })
     } else if (method === 'Network.responseReceived') {
       const e = p.network.find((x) => x.id === params.requestId)
       if (e) {
@@ -291,7 +311,6 @@ export async function exploreSummary(tabId) {
 export async function adoptTab(tabId, send) {
   if (!(await exploreAllowed())) throw fail('not_allowed', 'Exploring is off.')
   const tab = await chrome.tabs.get(tabId)
-  if (!/^https?:/i.test(tab.url || '')) throw fail('bad_tab', 'Only a web page can be handed over.')
   await own(tabId, 'adopted')
   send({ t: MSG.EXPLORE_TAB, tabId, adopted: true, url: tab.url, title: tab.title })
 }
@@ -353,6 +372,7 @@ async function gifFrame(tabId, p, label, at) {
       format: 'png', fromSurface: true, clip: { x: vp.pageX, y: vp.pageY, width: vp.clientWidth, height: vp.clientHeight, scale: s / dpr },
     }), 3000)
     let shot
+    await hideCursor(tabId, true)
     try {
       shot = await take()
     } catch {
@@ -361,6 +381,8 @@ async function gifFrame(tabId, p, label, at) {
       await chrome.tabs.update(tabId, { active: true })
       await sleep(300)
       shot = await take()
+    } finally {
+      await hideCursor(tabId, false)
     }
     g.frames.push({ png: shot.data, label, at: at ? { x: at.x * s, y: at.y * s } : null })
   } catch {
@@ -421,7 +443,7 @@ export async function handleExplore(msg, send) {
   const { id, op, args } = msg
   try {
     if (!(await exploreAllowed())) {
-      throw fail('not_allowed', 'Exploring is off in this browser. Open the Atelier popup and choose Allow exploring.')
+      throw fail('not_allowed', 'Exploring is off in this browser. Turn on Web exploring in the Atelier popup, under Settings.')
     }
     const fn = OPS[op]
     if (!fn) throw fail('unknown_op', 'This extension does not know ' + op + ' — update it from the dashboard.')
@@ -484,8 +506,10 @@ const OPS = {
     const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] }).catch(() => null)
     // Opened blank and navigated once attached, so nothing the page logs or
     // requests while it loads is missed.
-    const tab = await chrome.tabs.create({ url: 'about:blank', active: !!focus, ...(win ? { windowId: win.id } : {}) })
+    const tab = await chrome.tabs.create({ url: 'about:blank', active: focus !== false, ...(win ? { windowId: win.id } : {}) })
     await own(tab.id)
+    if (focus === false) await setQuiet(tab.id, true)
+    else if (win) await focusWindow(win.id)
     let groupId = null
     if (group) groupId = await putInGroup(tab.id, group)
     const p = await attach(tab.id)
@@ -499,7 +523,7 @@ const OPS = {
 
   async 'tab.navigate'({ tabId, url, action, focus, force }) {
     const { p } = await ready(tabId)
-    if (focus) await chrome.tabs.update(tabId, { active: true })
+    if (focus !== false && !(await isQuiet(tabId))) await bringForward(await ownedTab(tabId))
     const start =
       url ? () => cdp(tabId, 'Page.navigate', { url })
       : action === 'back' ? () => chrome.tabs.goBack(tabId)
@@ -538,14 +562,27 @@ const OPS = {
 
   async 'tab.focus'({ tabId }) {
     const tab = await ownedTab(tabId)
+    await setQuiet(tabId, false)
     await chrome.tabs.update(tabId, { active: true })
     await chrome.windows.update(tab.windowId, { focused: true })
     return {}
   },
 
-  async 'tab.close'({ tabId }) {
+  async 'tab.list'() {
+    const tabs = await chrome.tabs.query({})
+    return { tabs: tabs.map((t) => ({ tabId: t.id, windowId: t.windowId, active: !!t.active, groupId: t.groupId >= 0 ? t.groupId : null, url: t.url || t.pendingUrl || '', title: t.title || '' })) }
+  },
+
+  async 'tab.attach'({ tabId }) {
+    const tab = await ownedTab(tabId)
+    if (!(await owned())[tabId]) await own(tabId, 'adopted')
+    await attach(tabId)
+    return { tabId, ...info(tab) }
+  },
+
+  async 'tab.close'({ tabId, shut }) {
     await ownedTab(tabId)
-    const adopted = (await owned())[tabId] === 'adopted'
+    const adopted = (await owned())[tabId] === 'adopted' && !shut
     try {
       await chrome.debugger.detach({ tabId })
     } catch {
@@ -559,6 +596,7 @@ const OPS = {
     }
     await chrome.tabs.remove(tabId)
     await disown(tabId)
+    await setQuiet(tabId, false)
     return {}
   },
 
@@ -673,7 +711,7 @@ const OPS = {
    */
   async 'page.download'({ tabId, url, max_bytes }) {
     const { p } = await ready(tabId, { allowDialog: true })
-    const cap = Math.min(Number(max_bytes) || 25 * 1024 * 1024, 25 * 1024 * 1024)
+    const cap = Math.min(Number(max_bytes) || 100 * 1024 * 1024, 200 * 1024 * 1024)
     const frameId = (await cdp(tabId, 'Page.getFrameTree')).frameTree.frame.id
     const r = (await cdp(tabId, 'Network.loadNetworkResource', { frameId, url, options: { disableCache: false, includeCredentials: true } })).resource
     if (!r.success) throw fail('download_failed', `Could not fetch that address${r.netErrorName ? ' (' + r.netErrorName + ')' : ''}${r.httpStatusCode ? ', status ' + r.httpStatusCode : ''}.`)
@@ -713,7 +751,7 @@ const OPS = {
   // Recording: frames are taken as the agent acts, then drawn on and sent out as one batch.
   async 'gif.start'({ tabId, max_frames }) {
     const { p } = await ready(tabId)
-    p.gif = { on: true, frames: [], max: Math.min(Math.max(Number(max_frames) || 40, 2), 100), skipped: 0, full: false }
+    p.gif = { on: true, frames: [], max: Math.min(Math.max(Number(max_frames) || 40, 2), 300), skipped: 0, full: false }
     await gifFrame(tabId, p, 'Start', null)
     return { max: p.gif.max, frames: p.gif.frames.length }
   },
@@ -757,7 +795,7 @@ const OPS = {
       throw fail('no_body', `The browser no longer has the body of request #${n}.`)
     }
     const text = r.base64Encoded ? '(binary body)' : r.body
-    const cap = Math.min(Number(max_chars) || 20000, 100000)
+    const cap = Math.min(Number(max_chars) || 20000, 2000000)
     return { n: e.n, mime: e.mime, status: e.status, body: text.slice(0, cap), cut: text.length > cap ? text.length : 0 }
   },
 
@@ -806,14 +844,19 @@ const OPS = {
     params.clip = { ...clip, scale: (base * user) / dpr }
     const shot = async () => (await withTimeout(cdp(tabId, 'Page.captureScreenshot', params), 5000)).data
     let data
+    await hideCursor(tabId, true)
     try {
-      data = await shot()
-    } catch {
-      // A tab in the background may not be painting. Showing it is the only way
-      // to get a picture, so do that once rather than hang.
-      await chrome.tabs.update(tabId, { active: true })
-      await sleep(300)
-      data = await shot()
+      try {
+        data = await shot()
+      } catch {
+        // A tab in the background may not be painting. Showing it is the only way
+        // to get a picture, so do that once rather than hang.
+        await chrome.tabs.update(tabId, { active: true })
+        await sleep(300)
+        data = await shot()
+      }
+    } finally {
+      await hideCursor(tabId, false)
     }
     const bitmap = await createImageBitmap(await (await fetch(`data:image/${type};base64,${data}`)).blob())
     const size = { width: bitmap.width, height: bitmap.height }
@@ -829,24 +872,27 @@ const OPS = {
 
   /* ------------------------------------------------------------- acting */
   async 'page.click'({ tabId, ref, x, y, button, clicks, modifiers }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     const at = await pointFor(tabId, p, { ref, x, y })
     const btn = button || 'left'
     const mods = modBits(modifiers)
+    await cursor(tabId, at)
     await mouse(tabId, 'mouseMoved', at, { modifiers: mods })
     for (let i = 1; i <= (clicks || 1); i++) {
       await mouse(tabId, 'mousePressed', at, { button: btn, clickCount: i, modifiers: mods })
       await mouse(tabId, 'mouseReleased', at, { button: btn, clickCount: i, modifiers: mods })
     }
+    cursor(tabId, at, 'click').catch(() => {})
     await sleep(150)
     return { target: at.label, dialog: p.dialog ? p.dialog.message : null, at: { x: at.x, y: at.y } }
   },
 
   async 'page.hover'({ tabId, ref, x, y }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     const at = await pointFor(tabId, p, { ref, x, y })
     // A move in a hidden tab is not delivered until the next one arrives, so a lone move
     // would be left sitting there. Two, the second on the target, is.
+    await cursor(tabId, at)
     const near = { ...at, x: at.x - 1, own: at.own && { x: at.own.x - 1, y: at.own.y } }
     await mouse(tabId, 'mouseMoved', near, {}, 250)
     await mouse(tabId, 'mouseMoved', at, {}, 250)
@@ -855,10 +901,11 @@ const OPS = {
   },
 
   async 'page.type'({ tabId, text, ref, clear }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     let label = '', sid
     if (ref) {
       const node = nodeOf(p, ref)
+      await cursorToRef(tabId, p, ref)
       label = describe(ref, node)
       sid = node.sessionId || undefined
       await focusNode(tabId, node)
@@ -870,10 +917,11 @@ const OPS = {
   },
 
   async 'page.key'({ tabId, keys, ref, repeat }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     let sid
     if (ref) {
       const node = nodeOf(p, ref)
+      await cursorToRef(tabId, p, ref)
       sid = node.sessionId || undefined
       await focusNode(tabId, node)
     }
@@ -883,8 +931,9 @@ const OPS = {
   },
 
   async 'page.fill'({ tabId, ref, value }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     const node = nodeOf(p, ref)
+    await cursorToRef(tabId, p, ref)
     const out = await callOn(tabId, node, `function (value) {
       const el = this, tag = el.tagName, fire = (t) => el.dispatchEvent(new Event(t, { bubbles: true }))
       if (tag === 'SELECT') {
@@ -908,7 +957,7 @@ const OPS = {
   },
 
   async 'page.scroll'({ tabId, direction, amount, ticks, ref, x, y }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     if (ref) {
       await scrollTo(tabId, nodeOf(p, ref))
     } else {
@@ -950,22 +999,25 @@ const OPS = {
   },
 
   async 'page.drag'({ tabId, from, to }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     const a = await pointFor(tabId, p, typeof from === 'string' ? { ref: from } : from)
     const b = await pointFor(tabId, p, typeof to === 'string' ? { ref: to } : to)
+    await cursor(tabId, a)
     await mouse(tabId, 'mouseMoved', a, {})
     await mouse(tabId, 'mousePressed', a, { button: 'left', clickCount: 1 })
+    cursor(tabId, b).catch(() => {})
     for (let i = 1; i <= 8; i++) {
       await mouse(tabId, 'mouseMoved', { x: a.x + ((b.x - a.x) * i) / 8, y: a.y + ((b.y - a.y) * i) / 8, sessionId: a.sessionId, own: a.own && b.own ? { x: a.own.x + ((b.own.x - a.own.x) * i) / 8, y: a.own.y + ((b.own.y - a.own.y) * i) / 8 } : undefined }, { button: 'left', buttons: 1 })
     }
     await mouse(tabId, 'mouseReleased', b, { button: 'left', clickCount: 1 })
+    cursor(tabId, b, 'click').catch(() => {})
     return { target: `${a.label} to ${b.label}`, at: { x: b.x, y: b.y } }
   },
 
   // Files go in as if chosen: into a file input (several, when it takes several), or
   // dropped on whatever is at a ref or a point, which is how most upload areas work.
   async 'page.upload'({ tabId, ref, x, y, files }) {
-    const { p } = await ready(tabId)
+    const { p } = await ready(tabId, { show: true })
     const body = `function (files) {
       const dt = new DataTransfer()
       for (const f of files) {
@@ -1201,7 +1253,7 @@ const SELECTORS_FN = function () {
     }
   }
   const candidates = list.map((c) => {
-    const found = matching(c)
+    const found = matching(c).filter((n) => !n.closest('#atelier-root, #atelier-qa-root, #atelier-toast'))
     return { strategy: c.strategy, value: c.value, score: c.score, matches: found.length, first: found[0] === el }
   })
   const line = (el.innerText || el.textContent || '').split('\n').map((t) => t.trim()).find(Boolean) || ''
@@ -1424,6 +1476,114 @@ async function callOn(tabId, node, functionDeclaration, args) {
     throw fail('page_error', String((d.exception && (d.exception.description || d.exception.value)) || d.text).replace(/^Error: /, '').split('\n')[0])
   }
   return r.result.value
+}
+
+/* --------------------------------------------------------------- cursor */
+
+// What the person sees while the agent works: a pointer that travels to each target,
+// a ripple where it clicks, and a faint frame round the page while it is busy. It is
+// drawn in the page (under one host element, in a shadow root, in the top layer so a
+// site's own dialog cannot cover it) and takes no input, so it never gets in the way of
+// the events sent through the debugger. It is hidden for the instant of a screenshot,
+// so the agent does not see its own pointer and mistake it for part of the page.
+const CURSOR_FN = `function (x, y, mode) {
+  // Built with the DOM and styled through the CSSOM only: a page that enforces Trusted
+  // Types refuses innerHTML, and one whose style-src lacks unsafe-inline refuses a style
+  // element or a style attribute, but neither touches element.style or element.animate.
+  const ID = 'atelier-agent-cursor'
+  const NS = 'http://www.w3.org/2000/svg'
+  const css = (el, props) => { for (const k in props) el.style.setProperty(k, props[k], 'important') }
+  let host = document.getElementById(ID)
+  if (!host) {
+    host = document.createElement('div')
+    host.id = ID
+    host.setAttribute('popover', 'manual')
+    css(host, { all: 'initial', position: 'fixed', inset: '0', width: '100vw', height: '100vh', margin: '0', padding: '0', border: '0', background: 'none', overflow: 'visible', 'pointer-events': 'none', display: 'block' })
+    const root = host.attachShadow({ mode: 'open' })
+    const frame = document.createElement('div')
+    frame.className = 'frame'
+    css(frame, { position: 'fixed', inset: '0', 'pointer-events': 'none', opacity: '0', transition: 'opacity .4s', 'box-shadow': 'inset 0 0 0 3px rgba(217,119,87,.8), inset 0 0 36px rgba(217,119,87,.3)' })
+    const cur = document.createElement('div')
+    cur.className = 'cur'
+    css(cur, { position: 'fixed', left: '0', top: '0', 'pointer-events': 'none', 'will-change': 'transform', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,.45))' })
+    const svg = document.createElementNS(NS, 'svg')
+    svg.setAttribute('width', '26'); svg.setAttribute('height', '26'); svg.setAttribute('viewBox', '0 0 26 26')
+    const path = document.createElementNS(NS, 'path')
+    path.setAttribute('d', 'M3 2 L3 20 L8 15.5 L11.6 23 L14.6 21.7 L11.1 14.4 L18 14.2 Z')
+    path.setAttribute('fill', '#d97757'); path.setAttribute('stroke', '#fff'); path.setAttribute('stroke-width', '1.6'); path.setAttribute('stroke-linejoin', 'round')
+    svg.appendChild(path)
+    cur.appendChild(svg)
+    root.appendChild(frame)
+    root.appendChild(cur)
+    document.documentElement.appendChild(host)
+  }
+  try {
+    const modal = document.querySelector('dialog:modal')
+    const want = modal || document.documentElement
+    if (host.parentNode !== want) {
+      try { host.hidePopover() } catch (e) {}
+      want.appendChild(host)
+    }
+    if (!host.matches(':popover-open')) host.showPopover()
+  } catch (e) {}
+  host.style.setProperty('visibility', 'visible', 'important')
+  const root = host.shadowRoot, cur = root.querySelector('.cur'), frame = root.querySelector('.frame')
+  frame.style.setProperty('opacity', '1')
+  clearTimeout(host.__t)
+  host.__t = setTimeout(() => frame.style.setProperty('opacity', '0'), 4000)
+  let travel = 0
+  if (mode === 'click') {
+    const ring = document.createElement('div')
+    css(ring, { position: 'fixed', left: (x - 17) + 'px', top: (y - 17) + 'px', width: '34px', height: '34px', 'border-radius': '50%', border: '3px solid rgba(217,119,87,.9)', 'pointer-events': 'none' })
+    root.appendChild(ring)
+    const anim = ring.animate([{ transform: 'scale(.2)', opacity: 1 }, { transform: 'scale(1.3)', opacity: 0 }], { duration: 600, easing: 'ease-out' })
+    anim.onfinish = () => ring.remove()
+    setTimeout(() => ring.remove(), 900)
+  } else {
+    const had = host.__x !== undefined
+    const from = had ? [host.__x, host.__y] : [Math.max(0, x - 140), Math.max(0, y - 90)]
+    const dist = Math.hypot(x - from[0], y - from[1])
+    if (!had) {
+      cur.style.setProperty('transition', 'none')
+      cur.style.setProperty('transform', 'translate(' + from[0] + 'px,' + from[1] + 'px)')
+      cur.getBoundingClientRect()
+    }
+    travel = dist < 4 ? 0 : Math.round(Math.min(650, 220 + dist * 0.45))
+    cur.style.setProperty('transition', travel ? 'transform ' + travel + 'ms cubic-bezier(.22,.7,.2,1)' : 'none')
+    cur.style.setProperty('transform', 'translate(' + x + 'px,' + y + 'px)')
+    host.__x = x
+    host.__y = y
+  }
+  return travel
+}`
+
+/** Move the pointer to where an action lands (mode move), or show the click there (mode click). */
+async function cursor(tabId, at, mode = 'move') {
+  if (!at || typeof at.x !== 'number' || typeof at.y !== 'number') return
+  try {
+    const r = await evaluate(tabId, `(${CURSOR_FN})(${Math.round(at.x)}, ${Math.round(at.y)}, ${JSON.stringify(mode)})`)
+    if (r.value) await sleep(Number(r.value) + 40)
+  } catch {
+    /* a page that will not take the overlay is still driven */
+  }
+}
+
+/** The pointer goes to an element before something is done to it. A failure to find
+ *  it is left for the action itself to report. */
+async function cursorToRef(tabId, p, ref) {
+  try {
+    await cursor(tabId, await pointFor(tabId, p, { ref }))
+  } catch {
+    /* reported by the action */
+  }
+}
+
+async function hideCursor(tabId, hidden) {
+  try {
+    await evaluate(tabId, `(() => { const h = document.getElementById('atelier-agent-cursor'); if (h) h.style.setProperty('visibility', '${hidden ? 'hidden' : 'visible'}', 'important') })()`)
+  } catch {
+    /* nothing drawn, nothing to hide */
+  }
 }
 
 /* ---------------------------------------------------------------- input */

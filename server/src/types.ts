@@ -146,7 +146,7 @@ export interface Job {
   status: JobStatus
   stepIndex: number
   stepCount: number
-  /** Human-readable reason the job is parked, shown in the popup. */
+  /** Human-readable reason the job is parked, shown on the dashboard's Warnings page. */
   blockedReason: string | null
   error: string | null
   assetIds: string[]

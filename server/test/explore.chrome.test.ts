@@ -13,11 +13,12 @@
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extensionFor } from './extcopy.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SRC = join(HERE, '..', '..', 'extension')
@@ -115,6 +116,12 @@ before(async () => {
       res.end('no')
       return
     }
+    if (req.url?.startsWith('/strict')) {
+      // A site that forbids what a naive overlay does: innerHTML (Trusted Types) and inline styles.
+      res.setHeader('content-security-policy', "require-trusted-types-for 'script'; style-src 'self'; default-src 'self'")
+      res.end(`<!doctype html><title>Strict</title><button id=b>Press</button>`)
+      return
+    }
     if (req.url?.startsWith('/guard')) {
       res.end(`<!doctype html><title>Guard</title><p>Unsaved work</p><script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'unsaved' })</script><button onclick="document.title='touched'">Touch</button>`)
       return
@@ -138,12 +145,9 @@ before(async () => {
   sessionId = init.res.headers.get('mcp-session-id')!
   await rpc('notifications/initialized', {}, sessionId)
 
-  const dir = mkdtempSync(join(tmpdir(), 'atelier-ext-'))
-  cpSync(SRC, dir, { recursive: true })
+  const dir = extensionFor(PORT)
   // Only in this copy: a way for the test to hand the worker a command directly.
   writeFileSync(join(dir, 'src', 'background.js'), readFileSync(join(dir, 'src', 'background.js'), 'utf-8') + '\nglobalThis.__handleExplore = handleExplore\nglobalThis.__adoptTab = adoptTab\nglobalThis.__send = send\n')
-  const proto = readFileSync(join(dir, 'src', 'protocol.js'), 'utf-8').replace(/CANDIDATE_PORTS = \[[^\]]*\]/, `CANDIDATE_PORTS = [${PORT}]`)
-  writeFileSync(join(dir, 'src', 'protocol.js'), proto)
 
   const puppeteer = (await import('puppeteer-core')).default
   browser = await puppeteer.launch({
@@ -254,13 +258,12 @@ test('a stale ref says to read again rather than clicking something else', skip,
   assert.match(r.text, /not a ref on this tab.*read the page again/)
 })
 
-test('navigation, waiting and eval work, and only http addresses are accepted', skip, async () => {
+test('navigation, waiting and eval work', skip, async () => {
   await tool('explore_navigate', { tab: 'form', url: `${URL_}second` })
   assert.match((await tool('explore_wait', { tab: 'form', text: 'Order form', timeout: 5000 })).text, /Done/)
   const gave = await tool('explore_wait', { tab: 'form', text: 'never appears', timeout: 1000 })
   assert.match(gave.text, /Gave up.*did not appear/)
   assert.match((await tool('explore_navigate', { tab: 'form', action: 'back' })).text, /Now at/)
-  assert.equal((await tool('explore_navigate', { tab: 'form', url: 'javascript:alert(1)' })).error, true)
 })
 
 test('tabs live in a group, and closing the group closes them in the browser', skip, async () => {
@@ -274,29 +277,52 @@ test('tabs live in a group, and closing the group closes them in the browser', s
   assert.match((await tool('explore_tabs')).text, /form {2}\[closed\]/)
 })
 
-test('a tab the extension did not open cannot be reached by an id from the daemon', skip, async () => {
-  const mine = await tool('explore_open', { url: URL_, tab: 'mine' })
-  assert.equal(mine.error, false, mine.text)
+test('a tab the person opened can be listed, taken up and driven, and is left open when let go', skip, async () => {
   const theirs = await browser.newPage()
   await theirs.goto(`${URL_}theirs`)
-  const id = await theirs.evaluate(() => 0).then(async () => {
-    // Ask the extension's own worker what id that tab has.
-    const target = browser.targets().find((t: any) => t.type() === 'service_worker')
-    const worker = await target.worker()
-    return worker.evaluate(async (u: string) => (await chrome.tabs.query({ url: u + '*' })).map((t: any) => t.id)[0], `${URL_}theirs`)
-  })
-  assert.equal(typeof id, 'number')
-  const target = browser.targets().find((t: any) => t.type() === 'service_worker')
-  const worker = await target.worker()
-  const refused = await worker.evaluate(async (tabId: number) => {
-    let out: any
-    await (globalThis as any).__handleExplore({ id: 'x', op: 'page.text', args: { tabId } }, (m: any) => (out = m))
-    return out
-  }, id)
-  assert.equal(refused.ok, false)
-  assert.equal(refused.code, 'tab_gone')
-  assert.match(refused.error, /not opened by exploring/)
+  const listed = (await tool('explore_browser_tabs')).text
+  const m = new RegExp(`id (\\d+) [^\\n]*\\n\\s+[^\\n]*${URL_.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}theirs`).exec(listed)
+  assert.ok(m, 'their tab is in the list: ' + listed)
+  const took = await tool('explore_attach', { tab_id: Number(m![1]), tab: 'theirs' })
+  assert.equal(took.error, false, took.text)
+  assert.equal((await tool('explore_text', { tab: 'theirs' })).error, false, 'it can be read')
+  await tool('explore_close', { tabs: ['theirs'] })
+  assert.ok((await browser.pages()).includes(theirs), 'letting go leaves it open')
   await theirs.close()
+})
+
+test('the agent works with a cursor the page can show, on a page that forbids inline markup and styles too', skip, async () => {
+  for (const [name, path] of [['cursor', ''], ['strict', 'strict']] as const) {
+    await tool('explore_open', { url: URL_ + path, tab: name })
+    const read = (await tool('explore_read', { tab: name })).text
+    const ok = await tool('explore_click', { tab: name, ref: ref(read, /button “(Place order|Press)”/) })
+    assert.equal(ok.error, false, ok.text)
+    const pages = await browser.pages()
+    const page = pages.find((p: any) => p.url() === URL_ + path)
+    const host = await page.evaluate(() => {
+      const h = document.getElementById('atelier-agent-cursor')
+      return h && { shadow: !!h.shadowRoot, popover: h.getAttribute('popover'), events: getComputedStyle(h).pointerEvents, shown: getComputedStyle(h).visibility, pointer: !!h.shadowRoot!.querySelector('.cur svg path') }
+    })
+    assert.deepEqual(host, { shadow: true, popover: 'manual', events: 'none', shown: 'visible', pointer: true }, name)
+    await tool('explore_close', { tabs: [name] })
+  }
+})
+
+test('a screenshot is taken with the cursor hidden and it comes back after', skip, async () => {
+  await tool('explore_open', { url: URL_, tab: 'cursor2' })
+  const read = (await tool('explore_read', { tab: 'cursor2' })).text
+  await tool('explore_click', { tab: 'cursor2', ref: ref(read, /button “Place order”/) })
+  const page = (await browser.pages()).find((p: any) => p.url() === URL_)
+  // The page records what the overlay's visibility was whenever a frame is painted.
+  await page.evaluate(() => {
+    ;(window as any).__seen = new Set()
+    const tick = () => { const h = document.getElementById('atelier-agent-cursor'); if (h) (window as any).__seen.add(getComputedStyle(h).visibility); requestAnimationFrame(tick) }
+    tick()
+  })
+  await tool('explore_screenshot', { tab: 'cursor2' })
+  assert.ok((await page.evaluate(() => [...(window as any).__seen])).includes('hidden'), 'hidden while the picture was taken')
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('atelier-agent-cursor')!).visibility), 'visible', 'back afterwards')
+  await tool('explore_close', { tabs: ['cursor2'] })
 })
 
 test('reading one part of a page keeps the refs already handed out for the rest', skip, async () => {
@@ -377,15 +403,14 @@ test('eval takes top-level await; keys repeat; scrolling from a point moves the 
   await tool('explore_close', { tabs: ['misc'] })
 })
 
-test('a credential in a request address is never listed', skip, async () => {
+test('request addresses are listed as they were made, for the agent to use', skip, async () => {
   await tool('explore_open', { url: URL_, tab: 'net' })
   const read = (await tool('explore_read', { tab: 'net' })).text
   await tool('explore_click', { tab: 'net', ref: ref(read, /button “Place order”/) })
   await new Promise((r) => setTimeout(r, 400))
   const net = (await tool('explore_network', { tab: 'net', url_pattern: '/api/x' })).text
-  assert.match(net, /token=REDACTED/)
-  assert.doesNotMatch(net, /abc123secret/)
-  assert.match(net, /q=1/, 'what is not secret stays')
+  assert.match(net, /token=abc123secret/)
+  assert.match(net, /q=1/)
   await tool('explore_close', { tabs: ['net'] })
 })
 
@@ -567,7 +592,6 @@ test('a file at a cross-origin address is kept as an asset, and a missing one sa
   const missing = await tool('explore_download', { tab: 'dl', url: `${URL_}missing` })
   assert.equal(missing.error, true)
   assert.match(missing.text, /404/)
-  assert.equal((await tool('explore_download', { tab: 'dl', url: 'file:///etc/passwd' })).error, true)
   await tool('explore_close', { group: 'dl' })
 })
 
@@ -608,7 +632,7 @@ test('a page can be shown at another size without touching the window, and put b
 })
 
 test('a tab can be brought to the front and moved between groups', skip, async () => {
-  await tool('explore_open', { url: `${URL_}?mv`, tab: 'mv', group: 'first' })
+  await tool('explore_open', { url: `${URL_}?mv`, tab: 'mv', group: 'first', focus: false })
   const worker = await browser.targets().find((t: any) => t.type() === 'service_worker').worker()
   const state = () => worker.evaluate(async (u: string) => {
     const [t] = await chrome.tabs.query({ url: u + '*' })

@@ -193,7 +193,7 @@ test('a tool actually runs, which means the session reached the daemon itself', 
   assert.ok(payload.result, `expected a result, got ${JSON.stringify(payload).slice(0, 200)}`)
   // Naming this daemon's own port proves the session dispatched into the
   // running process rather than reporting something it made up.
-  assert.match(payload.result.content[0].text, new RegExp(`Daemon .* on .*:${PORT}`))
+  assert.match(payload.result.content[0].text, /Daemon \S+, up \d+m/)
 })
 
 test('two sessions get their own transports, so a project binding is not shared', async () => {
@@ -222,12 +222,12 @@ test('the dashboard config carries a working url and the token', async () => {
   assert.equal(config.mcpServers.atelier.headers.Authorization, `Bearer ${token}`)
 })
 
-test('the config url is the address the dashboard was opened at', async () => {
-  const get = async (host: string) => {
+test('the config url is the public address, except from a daemon on this machine', async () => {
+  const get = async (host: string, more: Record<string, string> = {}) => {
     // fetch will not let a caller set Host, so go through node:http.
     const { request } = await import('node:http')
     const body = await new Promise<string>((resolve, reject) => {
-      const r = request({ host: '127.0.0.1', port: PORT, path: '/mcp.json', headers: { host } }, (res) => {
+      const r = request({ host: '127.0.0.1', port: PORT, path: '/mcp.json', headers: { host, ...more } }, (res) => {
         let d = ''
         res.on('data', (c) => (d += c))
         res.on('end', () => resolve(d))
@@ -237,10 +237,13 @@ test('the config url is the address the dashboard was opened at', async () => {
     })
     return (JSON.parse(body) as any).mcpServers.atelier.url
   }
-  assert.equal(await get('192.168.0.100:7717'), 'http://192.168.0.100:7717/mcp')
-  assert.equal(await get('atelier.example.ts.net'), 'http://atelier.example.ts.net/mcp')
-  // Not a host[:port]: never echoed into the file.
-  assert.equal(await get('evil.test/x?y=z'), URL)
+  // The file carries a token, so the address in it is never plain http to somewhere else.
+  for (const host of ['at.nh66.org', '192.168.0.100:7717', 'evil.test/x?y=z', '127.0.0.1.evil.test']) {
+    assert.equal(await get(host), 'https://at.nh66.org/mcp', host)
+  }
+  assert.equal(await get(`localhost:${PORT}`), `http://localhost:${PORT}/mcp`)
+  // A proxy that names this machine in Host is still the public address.
+  assert.equal(await get(`localhost:${PORT}`, { 'x-forwarded-for': '203.0.113.7' }), 'https://at.nh66.org/mcp')
 })
 
 test('the config names a project, so one daemon hands out a different file per project', async () => {

@@ -1,5 +1,5 @@
 /**
- * The dashboard at http://127.0.0.1:7717 — the answer to "is it working, what
+ * The dashboard at the root of the daemon — the answer to "is it working, what
  * can it do, and does anything need me?"
  *
  * Deliberately not the same thing as the extension popup. The popup is the
@@ -33,12 +33,47 @@
  * confusing place to be told. Do not quote identifiers with backticks in here.
  */
 
-export const dashboardHtml = (version: string) => `<!doctype html>
+/** The dashboard is one document served at each of its pages. Sign-in, sign-up, setup and an invite
+ *  each have an address of their own, so they can be linked, bookmarked and walked with Back. */
+export function isPagePath(path: string): boolean {
+  return path === '/' || path === '/signin' || path === '/signup' || path === '/setup' || path === '/welcome' ||
+    path === '/forgot' || path === '/account' || path === '/account/password' || path === '/account/email' ||
+    /^\/(join|reset|verify)\/[A-Za-z0-9_-]+$/.test(path)
+}
+
+/** Where a page load belongs, decided from the cookie before anything is sent, or null to serve what was
+ *  asked for. The part after # never reaches a server; the browser carries it across a redirect itself. */
+export function pageRedirect(url: URL, who: { accounts: boolean; signedIn: boolean; noProject: boolean }): string | null {
+  const path = url.pathname
+  // An invite link from before the invite had a page of its own.
+  const legacy = path === '/' ? url.searchParams.get('invite') : null
+  if (legacy && /^[A-Za-z0-9_-]+$/.test(legacy)) return '/join/' + legacy
+  // What a link in a mail or an invite opens is for anybody.
+  if (/^\/(join|reset|verify)\//.test(path)) return null
+  if (!who.accounts) return path === '/setup' ? null : '/setup'
+  const forGuests = path === '/signin' || path === '/signup' || path === '/forgot'
+  if (!who.signedIn) return forGuests ? null : path.startsWith('/account') ? '/signin?next=' + encodeURIComponent(path) : '/signin'
+  if (forGuests || path === '/setup') {
+    const next = url.searchParams.get('next') ?? ''
+    if (/^\/join\/[A-Za-z0-9_-]+$/.test(next) || /^\/account(\/(password|email))?$/.test(next)) return next
+    return '/' + (/^#[^\s]*$/.test(next) ? encodeURI(next) : '')
+  }
+  if (path === '/' && who.noProject) return '/welcome'
+  if (path === '/welcome' && !who.noProject) return '/'
+  return null
+}
+
+/** What the page would otherwise have to ask for before it could draw the right thing. */
+export interface Start { status: unknown; frame: unknown; app: boolean; kind: string }
+
+export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atelier</title>
+<!-- Nothing is painted until the script at the end has drawn the page it belongs to. -->
+<link rel="expect" href="#drawn" blocking="render">
 <script>
   /* Before first paint, or a remembered light choice flashes dark on every
      reload. Same for the drawer: a sidebar that expands and then snaps shut on
@@ -128,13 +163,16 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     --on-tile-soft:rgb(0 0 0/8%);
     --on-tile-cta:rgb(255 255 255/80%);
   }
-  :root[data-drawer="closed"]{--side:68px}
+  :root[data-drawer="closed"]{--side:63px}
 
   /* color-scheme follows the attribute so form controls, scrollbars and the
      caret come from the right set without any of them being restyled by hand. */
   :root{color-scheme:dark}
   :root[data-theme="light"]{color-scheme:light}
-  *{box-sizing:border-box}
+  /* Every scroller on every page gets the thin kind, not the wide classic bar. It is set on * rather
+     than on a few regions, because the scrollers worth missing are the ones nobody listed: a menu, a
+     drawer, a column, a code block. The colour reads on the dark and the light theme alike. */
+  *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:rgb(128 128 128/50%) transparent}
   [hidden]{display:none!important}
   html,body{height:100%}
   /* Room for the scrollbar is always reserved, so a page that grows past the
@@ -163,7 +201,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .side{background:var(--panel);border-right:1px solid var(--line);
     display:flex;flex-direction:column;gap:18px;position:sticky;top:0;height:100vh;
     padding:18px 12px 14px;overflow:hidden}
-  .brand{display:flex;align-items:center;gap:10px;padding:0 6px;height:30px;flex:none}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 5px;height:30px;flex:none}
   .brand .glyph{width:28px;height:28px;border-radius:8px;background:var(--accent);color:#fff;
     display:grid;place-items:center;font-weight:800;font-size:14px;flex:none;
     font-family:var(--serif)}
@@ -180,19 +218,17 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     background:var(--bad-soft);color:var(--bad);font-variant-numeric:tabular-nums}
   .nav button[aria-selected="true"] .badge{background:var(--panel);color:var(--ink)}
 
-  /* Collapsed, every row is its icon — including the wordmark, which becomes
-     the glyph it already starts with. The labels are not merely hidden: they
-     are taken out of the layout, or the row stays as wide as its text and the
-     column scrolls sideways. */
-  :root[data-drawer="closed"] .nav .label-text,
-  :root[data-drawer="closed"] .nav .badge,
-  :root[data-drawer="closed"] .brand b{display:none}
-  :root[data-drawer="closed"] .nav button{justify-content:center;padding:10px 0}
-  :root[data-drawer="closed"] .brand{justify-content:center;padding:0}
+  /* Collapsing moves one thing: the panel's edge. Icons and words stay where they are and the edge
+     passes over the words, so nothing here may change with data-drawer. A row clips its own words,
+     which keeps its highlight rounded at every width, and the closed width (--side) is exactly the
+     icon with the same room on both sides. */
+  .nav button,.brand{overflow:hidden}
+  .nav .label-text{flex:0 0 125px}
+  .nav .badge{flex:none}
 
   /* The version, at the foot of the column. It used to sit next to the
      wordmark, where it read as part of the name. */
-  .side-version{margin-top:auto;text-align:center;font-family:var(--mono);font-size:10px;
+  .side-version{margin-top:auto;font-family:var(--mono);font-size:10px;
     color:var(--faint);flex:none;white-space:nowrap}
 
   /* ---------------------------------------------------------- head --- */
@@ -326,11 +362,6 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   .chart-legend{display:flex;gap:14px;font-size:11.5px;color:var(--faint);margin-left:auto}
   .chart-legend span{display:flex;align-items:center;gap:6px}
   .chart-legend i{width:8px;height:8px;border-radius:3px}
-  .donut-wrap{display:flex;flex-direction:column;align-items:center;gap:12px}
-  .donut-legend{display:flex;flex-direction:column;gap:7px;width:100%;font-size:12px}
-  .donut-legend div{display:flex;align-items:center;gap:8px;color:var(--dim)}
-  .donut-legend i{width:9px;height:9px;border-radius:3px;flex:none}
-  .donut-legend b{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--ink)}
 
   /* ------------------------------------------------------- workflows --- */
   .wf{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);
@@ -373,6 +404,105 @@ export const dashboardHtml = (version: string) => `<!doctype html>
    * ones that are not are the ones you see.
    */
   .wl-bar{display:flex;align-items:center;gap:10px;margin:0 0 16px}
+  .st-bar{display:flex;gap:10px;align-items:center;margin-bottom:18px}
+  .st-bar[hidden]{display:none}
+  .st-bar input[type=search]{width:min(360px,100%)}
+  .st-h{font-size:15px;margin:26px 0 10px}
+  .st-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px}
+  .st-tile{display:flex;flex-direction:column;gap:3px;padding:12px;border-radius:16px;text-decoration:none;color:inherit;min-width:0}
+  .st-tile:hover{background:var(--sunk)}
+  .st-tile b{margin-top:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st-tile small,.st-row small,.st-head small,.st-stats small{color:var(--dim);font-size:12.5px;display:block}
+  .st-icon{border-radius:22%;object-fit:cover;flex:none;background:var(--sunk)}
+  .st-icon.sm{width:44px;height:44px}
+  .st-icon.lg{width:104px;height:104px}
+  .st-icon.xl{width:96px;height:96px}
+  .st-letter{display:grid;place-items:center;font-family:var(--serif);font-weight:700;background:var(--sunk);border:1px solid var(--line)}
+  .st-letter.sm{font-size:20px}.st-letter.lg,.st-letter.xl{font-size:42px}
+  .st-rows{max-width:720px}
+  .st-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .st-row > a:first-child,.st-phone{display:flex;align-items:center;gap:12px;color:inherit;text-decoration:none;min-width:0}
+  .st-row small.bad{color:var(--bad)}
+  .st-row .btn{min-width:92px;text-align:center;border-radius:999px;text-decoration:none}
+  .st-done{color:var(--dim);min-width:92px;text-align:center}
+  .st-dot{width:9px;height:9px;border-radius:50%;background:var(--line);flex:none}
+  .st-dot.on{background:var(--ok)}
+  .st-back{display:inline-block;font-size:22px;color:var(--dim);text-decoration:none;margin-bottom:10px;padding-right:12px}
+  .st-head{display:flex;gap:20px;align-items:center}
+  .st-head h2{font-size:28px;margin:0 0 4px}
+  .st-stats{display:flex;margin:22px 0 10px;max-width:720px}
+  .st-stats > div{flex:1;text-align:center;border-left:1px solid var(--line);padding:2px 8px}
+  .st-stats > div:first-child{border-left:0}
+  .st-text{max-width:720px;white-space:pre-wrap;margin:0}
+  .tk-bar{display:flex;align-items:center;gap:10px;margin:0 0 16px;flex-wrap:wrap}
+  .tk-bar input[type=search]{min-width:220px}
+  .tk-bar select,.tk-bar input[type=search],.st-bar input[type=search]{background:var(--sunk);color:var(--text);
+    border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
+  .tk-mine{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
+  .tk-board{min-width:0}
+  .tk-cols{display:flex;gap:14px;align-items:flex-start;overflow-x:auto;padding-bottom:14px}
+  .tk-col{flex:0 0 280px;background:var(--sunk);border:1px solid var(--line);border-radius:var(--r);display:flex;flex-direction:column;
+    max-height:calc(100vh - 220px)}
+  .tk-colhead{position:relative;display:flex;align-items:center;gap:8px;padding:11px 12px;font-weight:700}
+  .tk-colhead[draggable=true]{cursor:grab}
+  .tk-n{font-size:12px;color:var(--dim);font-weight:600;font-variant-numeric:tabular-nums}
+  .tk-menu-btn{all:unset;margin-left:auto;cursor:pointer;padding:0 8px;border-radius:6px;color:var(--dim);font-size:18px;line-height:24px}
+  .tk-menu-btn:hover,.tk-menu-btn[aria-expanded=true]{background:var(--panel);color:var(--text)}
+  .tk-menu-btn:focus-visible{outline:2px solid var(--accent)}
+  .tk-menu{position:absolute;right:8px;top:calc(100% - 4px);z-index:5;min-width:190px;display:flex;flex-direction:column;padding:4px;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-weight:500}
+  .tk-menu button{all:unset;box-sizing:border-box;cursor:pointer;padding:8px 10px;border-radius:7px;font-size:13px}
+  .tk-menu button:hover:not([disabled]),.tk-menu button:focus-visible{background:var(--sunk)}
+  .tk-menu button[disabled]{opacity:.4;cursor:default}
+  .tk-cards{display:flex;flex-direction:column;gap:8px;padding:0 10px 10px;overflow-y:auto;min-height:56px}
+  .tk-col.before{box-shadow:-3px 0 0 var(--accent)} .tk-col.after{box-shadow:3px 0 0 var(--accent)}
+  .tk-row.dragging,.tk-colhead.dragging{opacity:.4}
+  .tk-scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40}
+  .tk-drawer{position:fixed;top:0;right:0;bottom:0;width:min(580px,100vw);box-sizing:border-box;background:var(--panel);
+    border-left:1px solid var(--line);z-index:41;overflow-y:auto;padding:24px 26px 32px;box-shadow:-14px 0 40px rgba(0,0,0,.3);outline:none}
+  .tk-close{all:unset;position:absolute;top:12px;right:14px;cursor:pointer;font-size:26px;line-height:30px;padding:0 9px;border-radius:8px;color:var(--dim)}
+  .tk-close:hover{background:var(--sunk);color:var(--text)} .tk-close:focus-visible{outline:2px solid var(--accent)}
+  .tk-row{all:unset;box-sizing:border-box;display:block;cursor:pointer;padding:11px 13px;border-radius:var(--r);
+    background:var(--panel);border:1px solid var(--line)}
+  .tk-row:hover{border-color:var(--dim)} .tk-row[aria-current=true]{border-color:var(--accent)}
+  .tk-row:focus-visible{outline:2px solid var(--accent)}
+  .tk-row .t{font-weight:600;margin:5px 0 3px} .tk-row .t.composed{font-style:italic;font-weight:500;color:var(--dim)}
+  .tk-row .m{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
+  .tk-ref{font-variant-numeric:tabular-nums;font-weight:700;color:var(--dim);margin-right:6px}
+  .tk-detail{line-height:1.5}
+  .tkd-top{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding-right:44px}
+  .tkd-title{font-size:23px;line-height:1.25;margin:0 0 14px;font-weight:700}
+  .tkd-chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .chip{display:inline-flex;align-items:center;padding:3px 11px;border-radius:99px;font-size:12.5px;font-weight:600;background:var(--sunk);border:1px solid var(--line);color:var(--dim)}
+  .chip.status{background:var(--accent);border-color:transparent;color:var(--on-accent,#1b1210)}
+  .chip.p-high,.chip.p-urgent{color:var(--warn);border-color:currentColor;background:transparent}
+  .tkd-meta{margin:0 0 6px;color:var(--dim);font-size:13.5px;overflow-wrap:anywhere}
+  .tkd-sec{margin-top:26px}
+  .tkd-sec h3,.tkd-more h4{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 9px;font-weight:700}
+  .tkd-more h4{margin-top:18px}
+  .tk-say{display:block;width:100%;box-sizing:border-box;margin-bottom:8px;padding:10px 12px;resize:vertical;font:inherit;color:var(--text);background:var(--sunk);border:1px solid var(--line);border-radius:10px}
+  .tk-detail .desc{white-space:pre-wrap;font-size:15px;line-height:1.6;background:var(--sunk);border-radius:12px;padding:14px 16px}
+  .tk-shots{display:grid;gap:12px}
+  .tk-shots a{display:block;text-decoration:none;color:var(--dim);font-size:12px}
+  .tk-shots img{width:100%;max-height:320px;object-fit:contain;object-position:left top;background:var(--sunk);border-radius:12px;border:1px solid var(--line);display:block;margin-bottom:4px}
+  .tkd-el{margin:0 0 8px}
+  .tkd-sel,.tk-sel code{background:var(--sunk);padding:3px 8px;border-radius:6px;font-size:12.5px;overflow-wrap:anywhere}
+  .tkd-sel{display:inline-block}
+  .tk-sel{display:flex;gap:10px;align-items:center;margin:5px 0;font-size:12.5px}
+  .tkd-feed{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px;position:relative}
+  .tkd-feed li{display:flex;gap:12px;align-items:flex-start;font-size:14px}
+  .tkd-feed .dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--dim);margin-top:7px;opacity:.6}
+  .tkd-feed .dot.agent{background:var(--accent);opacity:1}
+  .tkd-feed .at{color:var(--dim);font-size:12.5px;margin-left:6px}
+  .tkd-feed .say{white-space:pre-wrap;margin-top:6px;padding:10px 13px;background:var(--sunk);border-radius:10px;font-size:14px}
+  .tkd-more{margin-top:28px;border-top:1px solid var(--line);padding-top:16px}
+  .tkd-more summary{cursor:pointer;color:var(--dim);font-size:13.5px;font-weight:600}
+  .tkd-more pre{background:var(--sunk);border-radius:10px;padding:12px;overflow:auto;max-height:240px;font-size:12px;margin:0}
+  .tkd-errs{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:12.5px}
+  .tkd-kv{display:grid;grid-template-columns:max-content 1fr;gap:5px 16px;margin:0;font-size:12.5px}
+  .tkd-kv dt{color:var(--dim)} .tkd-kv dd{margin:0;overflow-wrap:anywhere}
+  .tk-err{color:var(--bad)} .p-high,.p-urgent{color:var(--warn);font-weight:700;font-size:12px}
+  body[data-reporter] #nav button:not(#tab-tickets){display:none}
   .wl-bar .grow{flex:1}
   #wf-filter{font:inherit;font-size:13px;padding:7px 12px;border-radius:9px;width:210px;
     border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
@@ -779,8 +909,6 @@ export const dashboardHtml = (version: string) => `<!doctype html>
    * so the panel stays a sensible height and the whole text is still there.
    */
   #v-prompt{max-height:8.5rem;overflow:auto;padding-right:6px}
-  #v-prompt::-webkit-scrollbar{width:5px}
-  #v-prompt::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
   .field p.none{color:var(--faint);font-style:italic}
   .kv{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:12px;font-family:var(--mono);
     color:var(--dim)}
@@ -809,6 +937,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     border:1px solid var(--line);box-shadow:0 24px 70px rgb(0 0 0/45%);
     display:flex;flex-direction:column;gap:12px}
   .who{font-size:12.5px;color:var(--dim);white-space:nowrap}
+  .who.unconfirmed::after{content:'';width:7px;height:7px;border-radius:50%;background:var(--bad,#e5484d)}
   .ask-detail{margin:10px 0 0;padding:10px 12px;background:var(--sunk);border:1px solid var(--line);border-radius:8px;
     font-size:12.5px;white-space:pre-wrap;word-break:break-word;max-height:160px;overflow:auto}
   .ask-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
@@ -818,20 +947,68 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   /* Sign-in and sign-up are pages, not a layer over the app: while one is up the
      app is not drawn at all, so nothing about a project shows to a person who is
      not in it, and there is nothing behind it to reach. */
-  #auth{display:none;min-height:100vh;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:24px;box-sizing:border-box}
-  body.authing #auth{display:flex}
+  html:has(body.authing){scrollbar-gutter:auto}
+  #auth{display:none;min-height:100vh;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
+  body.authing #auth{display:grid}
   body.authing .app{display:none}
-  .auth-brand{display:flex;align-items:center;gap:10px}
-  .auth-brand .glyph{width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-family:var(--serif);font-weight:600}
+  .auth-side{display:flex;flex-direction:column;min-height:100vh;padding:28px clamp(20px,4vw,48px)}
+  .auth-brand{display:inline-flex;align-items:center;gap:10px;align-self:flex-start;color:inherit;text-decoration:none}
+  .auth-brand .glyph{width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-family:var(--serif);font-weight:700;font-size:16px}
   .auth-brand b{font-family:var(--serif);font-size:20px;letter-spacing:-.01em}
-  .auth-card{width:min(400px,100%);padding:26px;border-radius:14px;background:var(--panel);
-    border:1px solid var(--line);display:flex;flex-direction:column;gap:12px;box-sizing:border-box}
-  .auth-card h3{margin:0;font-size:20px}
-  .auth-card p{margin:0;color:var(--dim)}
-  .auth-card .field{display:flex;flex-direction:column;gap:5px}
-  .gate-err{margin:0;font-size:12.5px;color:var(--bad,#e5484d)}
-  .gate-alt{font-size:12.5px;color:var(--dim);margin:0}
+  .auth-card{width:min(380px,100%);margin:auto;padding:36px 0;display:flex;flex-direction:column;gap:18px;font-size:15px}
+  .auth-card h1{margin:0;font-family:var(--sans);font-size:32px;line-height:1.12;font-weight:700;letter-spacing:-.025em;text-wrap:balance;overflow-wrap:anywhere}
+  .auth-card p{margin:0;color:var(--dim);overflow-wrap:anywhere}
+  .auth-card h1 + p{margin-top:-8px}
+  .auth-card h1 + .btn,.auth-card h1 + .field{margin-top:8px}
+  .auth-card a:not(.btn){color:var(--ink);font-weight:600;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+  .auth-card a:not(.btn):hover{text-decoration-color:currentColor}
+  .auth-card .field{position:relative;display:flex;flex-direction:column;gap:7px;margin:0}
+  .auth-card .field label{margin:0;font:600 14px/1.4 var(--sans);letter-spacing:0;text-transform:none;color:var(--ink)}
+  .auth-card .field input{width:100%;height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--sunk);color:var(--ink);font:16px var(--sans)}
+  .auth-card .field input:hover{border-color:var(--faint)}
+  .auth-card .field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  /* A filled-in password must not turn the box the browser's blue. */
+  .auth-card .field input:-webkit-autofill{-webkit-text-fill-color:var(--ink);box-shadow:inset 0 0 0 60px var(--sunk);caret-color:var(--ink)}
+  .auth-card .field input:-webkit-autofill:focus{box-shadow:inset 0 0 0 60px var(--sunk),0 0 0 3px var(--accent-soft)}
+  .auth-card .has-peek input{padding-right:70px}
+  .peek{all:unset;position:absolute;right:4px;bottom:4px;height:40px;padding:0 12px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;color:var(--dim)}
+  .peek:hover{color:var(--ink)}
+  .peek:focus-visible{outline:2px solid var(--accent)}
+  /* After the box in the document, so Tab goes from the email to the password; beside its label to the eye. */
+  .auth-card .field .beside{position:absolute;right:0;top:0;font-size:13.5px;line-height:20px;font-weight:500;color:var(--dim)}
+  .auth-card .actions{display:flex;flex-direction:column;gap:10px;margin:2px 0 0}
+  .auth-card .btn{display:flex;align-items:center;justify-content:center;gap:10px;box-sizing:border-box;width:100%;height:48px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);font:600 15px var(--sans);text-decoration:none;cursor:pointer}
+  .auth-card .btn:hover{background:var(--sunk)}
+  .auth-card .btn.primary{background:var(--ink);border-color:var(--ink);color:var(--page)}
+  .auth-card .btn.primary:hover{opacity:.88}
+  .auth-card .btn:disabled{opacity:.5;cursor:default}
+  .g-btn svg{width:18px;height:18px;flex:none}
+  .or{display:flex;align-items:center;gap:14px;color:var(--dim);font-size:13px}
+  .or::before,.or::after{content:'';flex:1;height:1px;background:var(--line)}
+  .gate-err{padding:11px 14px;border-radius:10px;background:var(--bad-soft);color:var(--ink)!important;font-size:14px}
+  .gate-err::first-letter{text-transform:uppercase}
+  .gate-err.good{background:var(--ok-soft)}
+  .gate-err:empty{display:none}
+  .gate-alt{font-size:14.5px}
+  .set{border-top:1px solid var(--line)}
+  .set>div{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .set span{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--dim);font-size:14px}
+  .set b{display:block;color:var(--ink);font-size:15px}
+  .auth-card .set .btn{width:auto;height:40px;flex:none;font-size:14px}
+  .auth-art{position:sticky;top:0;height:100vh;display:grid;place-items:center;overflow:hidden;
+    background:radial-gradient(circle at 82% 12%,#FF8A6B 0 24%,transparent 24.2%),radial-gradient(circle at 8% 104%,#D93A28 0 40%,transparent 40.2%),#F5523E}
+  .auth-art>svg{width:min(88%,660px);height:auto;max-height:86vh}
+  #auth[data-kind="account"],#auth[data-kind="down"]{grid-template-columns:minmax(0,1fr)}
+  #auth[data-kind="account"] .auth-art,#auth[data-kind="down"] .auth-art{display:none}
+  @media(max-width:900px){
+    #auth{grid-template-columns:minmax(0,1fr)}
+    .auth-art{display:none}
+    .auth-side{padding:20px}
+    .auth-card{margin:clamp(0px,9vh - 48px,64px) auto auto;padding:24px 0 8px}
+    .auth-card h1{font-size:29px}
+  }
   .ask-card .field{display:flex;flex-direction:column;gap:5px}
+  .pp-email{flex:1 1 200px;min-width:0;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:inherit;font:inherit}
   .pp{display:flex;flex-direction:column;gap:2px;margin-top:6px}
   .pp-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line,rgba(127,127,127,.2))}
   .pp-row:first-child{border-top:0}
@@ -850,7 +1027,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body class="authing">
+<body class="${start.app ? '' : 'authing'}">
 <div class="app">
   <aside class="side">
     <div class="brand">
@@ -875,6 +1052,18 @@ export const dashboardHtml = (version: string) => `<!doctype html>
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 17 4.5-4.5 3.5 3.5 3-3L20 18"/></svg>
         <span class="label-text">Assets</span>
       </button>
+      <button role="tab" id="tab-apps" data-tab="apps" aria-controls="panel-apps">
+        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><path d="M16.5 13v7M13 16.5h7"/></svg>
+        <span class="label-text">Apps</span><span class="badge" id="badge-apps" hidden></span>
+      </button>
+      <button role="tab" id="tab-tickets" data-tab="tickets" aria-controls="panel-tickets">
+        <svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 0 0 8v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2a2 2 0 0 1 0-8V6a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1z"/><path d="M13 5v14" stroke-dasharray="2 3"/></svg>
+        <span class="label-text">Tickets</span><span class="badge" id="badge-tickets" hidden></span>
+      </button>
+      <button role="tab" id="tab-warnings" data-tab="warnings" aria-controls="panel-warnings">
+        <svg viewBox="0 0 24 24"><path d="M12 4 2.8 19.5a1 1 0 0 0 .9 1.5h16.6a1 1 0 0 0 .9-1.5z"/><path d="M12 10v4.5M12 17.6v.01"/></svg>
+        <span class="label-text">Warnings</span><span class="badge" id="badge-warnings" hidden></span>
+      </button>
       <button role="tab" id="tab-connect" data-tab="connect" aria-controls="panel-connect">
         <svg viewBox="0 0 24 24"><path d="M9 17H7a5 5 0 0 1 0-10h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg>
         <span class="label-text">Connect</span>
@@ -895,7 +1084,7 @@ export const dashboardHtml = (version: string) => `<!doctype html>
       </div>
 
       <div class="head-right">
-        <span class="who" id="who" hidden></span>
+        <a class="hlink who" id="who" href="/account" data-page hidden></a>
         <button class="hlink" id="signout" type="button" hidden><span>Sign out</span></button>
         <button class="hbtn" id="theme" type="button" aria-label="Switch between light and dark">
           <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
@@ -917,14 +1106,10 @@ export const dashboardHtml = (version: string) => `<!doctype html>
     </header>
 
     <main class="main">
-      <!-- Never behind a tab. A parked job and a detached browser are the states
-           where Atelier is stuck waiting on a person. -->
-      <div id="attention"></div>
-
       <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview">
         <section class="kpis" id="kpis"></section>
 
-        <section class="split">
+        <section class="split" style="grid-template-columns:1fr">
           <div class="card pad">
             <div class="sec-head">
               <h2>Runs</h2>
@@ -934,11 +1119,6 @@ export const dashboardHtml = (version: string) => `<!doctype html>
               </span>
             </div>
             <div id="chart-runs"></div>
-          </div>
-          <div class="card pad">
-            <div class="sec-head"><h2>Outcomes</h2></div>
-            <div class="donut-wrap"><div id="chart-donut"></div>
-              <div class="donut-legend" id="donut-legend"></div></div>
           </div>
         </section>
 
@@ -1030,6 +1210,37 @@ export const dashboardHtml = (version: string) => `<!doctype html>
         </div>
         <div id="assets"></div>
         <div id="assets-empty"></div>
+      </div>
+
+      <div role="tabpanel" id="panel-warnings" aria-labelledby="tab-warnings" hidden>
+        <!-- Parked jobs, a detached browser, and anything an agent is waiting on you for. -->
+        <div id="attention"></div>
+        <div class="empty" id="warnings-empty" hidden><b>Nothing needs you</b>Questions from your agent, paused runs and a missing browser show up here.</div>
+      </div>
+
+      <div role="tabpanel" id="panel-apps" aria-labelledby="tab-apps" hidden>
+        <div class="st-bar" id="st-bar">
+          <input id="st-search" type="search" placeholder="Search apps" aria-label="Search apps" autocomplete="off">
+          <span class="grow"></span>
+          <button class="btn" id="st-upload" type="button">Upload APK</button>
+          <input id="st-file" type="file" accept=".apk,application/vnd.android.package-archive" hidden>
+        </div>
+        <div id="store"></div>
+      </div>
+
+      <div role="tabpanel" id="panel-tickets" aria-labelledby="tab-tickets" hidden>
+        <div class="tk-bar">
+          <input id="tk-search" type="search" placeholder="Search tickets" aria-label="Search tickets" autocomplete="off">
+          <select id="tk-kind" aria-label="Kind"></select>
+          <select id="tk-host" aria-label="Site" hidden></select>
+          <label class="tk-mine" id="tk-mine-wrap" hidden><input type="checkbox" id="tk-mine"> Mine</label>
+          <span class="grow"></span>
+          <span class="muted" id="tk-count"></span>
+          <button class="btn" id="tk-add" type="button" hidden>Add column</button>
+        </div>
+        <div id="tk-board" class="tk-board"></div>
+        <div id="tk-scrim" class="tk-scrim" hidden></div>
+        <aside id="tk-detail" class="tk-detail tk-drawer" aria-label="Ticket" tabindex="-1" hidden></aside>
       </div>
 
       <div role="tabpanel" id="panel-projects" aria-labelledby="tab-projects" hidden>
@@ -1137,8 +1348,31 @@ export const dashboardHtml = (version: string) => `<!doctype html>
 <dialog id="ask"><div class="ask-card" id="ask-card"></div></dialog>
 <dialog id="imp"><div class="ask-card" id="imp-card"></div></dialog>
 <!-- Sign in, sign up, accept an invite, and the empty state of a person who belongs to no project. Full pages that take the place of the app (body.authing hides it), not a layer over it. -->
-<main id="auth"><div class="auth-brand"><span class="glyph">A</span><b>Atelier</b></div><div class="auth-card" id="gate-card"></div></main>
+<main id="auth" data-kind="${start.kind}"><div class="auth-side"><a class="auth-brand" href="/" aria-label="Atelier"><span class="glyph">A</span><b>Atelier</b></a><form class="auth-card" id="gate-card" novalidate></form></div><div class="auth-art" aria-hidden="true"><svg viewBox="0 0 640 560" font-family="ui-sans-serif,system-ui,sans-serif">
+<rect x="66" y="58" width="500" height="352" rx="18" fill="#C93423"/>
+<rect x="50" y="42" width="500" height="352" rx="18" fill="#FFF7EC"/>
+<path d="M50 60a18 18 0 0 1 18-18h464a18 18 0 0 1 18 18v28H50z" fill="#1B1512"/>
+<circle cx="74" cy="65" r="5.5" fill="#F5523E"/><circle cx="93" cy="65" r="5.5" fill="#F2B45A"/><circle cx="112" cy="65" r="5.5" fill="#6BC992"/>
+<rect x="138" y="54" width="250" height="22" rx="11" fill="#3A302A"/><rect x="152" y="62" width="112" height="6" rx="3" fill="#A6968A"/>
+<clipPath id="aa"><rect x="78" y="116" width="270" height="192" rx="12"/></clipPath>
+<g clip-path="url(#aa)"><rect x="78" y="116" width="270" height="192" fill="#FFD3A1"/><circle cx="270" cy="180" r="34" fill="#F5523E"/>
+<path d="M60 262c50-62 94-58 134-18s88 28 170-22v100H60z" fill="#D98A5B"/><path d="M60 292c70-46 120-26 168-6s80 12 140-18v60H60z" fill="#8C4A35"/><path d="M194 244c-14 22-6 40-30 64h70c-14-20-12-44-40-64z" fill="#7A3D2C"/></g>
+<rect x="376" y="122" width="132" height="14" rx="7" fill="#1B1512"/><rect x="376" y="150" width="146" height="8" rx="4" fill="#DCCFBE"/><rect x="376" y="168" width="118" height="8" rx="4" fill="#DCCFBE"/><rect x="376" y="186" width="134" height="8" rx="4" fill="#DCCFBE"/>
+<rect x="376" y="226" width="146" height="46" rx="10" fill="#F5523E"/><rect x="416" y="245" width="66" height="8" rx="4" fill="#FFF7EC"/>
+<rect x="367" y="217" width="164" height="64" rx="15" fill="none" stroke="#1B1512" stroke-width="3" stroke-dasharray="8 7"/>
+<rect x="78" y="330" width="126" height="8" rx="4" fill="#DCCFBE"/><rect x="78" y="350" width="206" height="8" rx="4" fill="#EADFCF"/>
+<path transform="translate(-14 2)" d="M492 256l10 58 15-17 22 27 13-11-22-27 21-8z" fill="#1B1512" stroke="#FFF7EC" stroke-width="4" stroke-linejoin="round"/>
+<rect x="34" y="342" width="330" height="184" rx="18" fill="#C93423"/><rect x="20" y="328" width="330" height="184" rx="18" fill="#1B1512"/>
+<path d="M54 366v108" stroke="#4A3D35" stroke-width="3"/>
+<g fill="#6BC992"><circle cx="54" cy="366" r="13"/><circle cx="54" cy="420" r="13"/></g><circle cx="54" cy="474" r="13" fill="#F5523E"/>
+<path d="M48 366l4.500 5 8-9.500M48 420l4.500 5 8-9.500" fill="none" stroke="#1B1512" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M50.500 468l8 6-8 6z" fill="#FFF7EC"/>
+<g fill="#FFF7EC" font-size="17" font-weight="600"><text x="84" y="372">Open the page</text><text x="84" y="426">Type the search</text><text x="84" y="480">Save the picture</text></g>
+<g fill="#A6968A" font-size="14" text-anchor="end"><text x="328" y="371">0.8 s</text><text x="328" y="425">1.2 s</text></g>
+<g transform="rotate(5 500 440)"><rect x="428" y="372" width="164" height="150" rx="12" fill="#C93423"/><rect x="418" y="362" width="164" height="150" rx="12" fill="#FFF7EC"/>
+<svg x="428" y="372" width="144" height="100" viewBox="428 372 144 100"><rect x="428" y="372" width="144" height="100" fill="#FFD3A1"/><circle cx="532" cy="404" r="17" fill="#F5523E"/><path d="M420 446c28-32 50-30 72-9s46 14 90-11v60H420z" fill="#D98A5B"/><path d="M420 462c36-24 64-14 90-3s42 6 74-9v40H420z" fill="#8C4A35"/></svg>
+<rect x="430" y="486" width="78" height="8" rx="4" fill="#1B1512"/></g></svg></div></main>
 
+<script type="application/json" id="start">${JSON.stringify({ status: start.status, frame: start.frame }).replace(/</g, '\\u003c')}</script>
 <script>
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
@@ -1183,12 +1417,15 @@ const tell = (title, body) => ask({ title, body, confirm: 'OK', quiet: true })
 
 /* -------------------------------------------------------------- tabs --- */
 
-const TABS = ['overview', 'workflows', 'runs', 'assets', 'projects', 'connect', 'workflow', 'project']
+const TABS = ['overview', 'workflows', 'runs', 'assets', 'apps', 'tickets', 'warnings', 'projects', 'connect', 'workflow', 'project']
 const TITLES = {
   overview: ['Overview', 'A little of everything, so the first screen answers the question'],
   workflows: ['Workflows', 'What this project can do, and whether it still can'],
   runs: ['Runs', 'What has run, and how it went'],
   assets: ['Assets', 'What the workflows produced'],
+  apps: ['Apps', 'Builds you can put on your phone'],
+  tickets: ['Tickets', 'What people found on the sites you test, for the agents to work'],
+  warnings: ['Warnings', 'What is waiting on you, and what is stuck'],
   projects: ['Projects', 'Each keeps its own workflows, runs and assets'],
   project: ['Projects', 'What it holds, and how to take it with you'],
   connect: ['Connect', 'A browser to run in, and an agent to call it'],
@@ -1204,6 +1441,10 @@ let currentTab = 'overview'
 let openWorkflow = null
 /* Likewise the project page, by slug. */
 let openProject = null
+/* The app whose page is open on the Apps tab, by package name, also in the URL. */
+let openApp = null
+/* The ticket the Tickets tab is showing, by its T-number, also in the URL. */
+let openTicket = null
 let latest = null
 
 /* The .mcp.json is fetched rather than rendered into the page, so no token sits
@@ -1222,6 +1463,18 @@ function readHash() {
     openProject = raw.slice('project/'.length)
     openWorkflow = null
     return 'project'
+  }
+  if (raw === 'apps' || raw.indexOf('apps/') === 0) {
+    openApp = raw.slice('apps/'.length) || null
+    openWorkflow = null
+    openProject = null
+    return 'apps'
+  }
+  if (raw === 'tickets' || raw.indexOf('tickets/') === 0) {
+    openTicket = raw.slice('tickets/'.length) || null
+    openWorkflow = null
+    openProject = null
+    return 'tickets'
   }
   openWorkflow = null
   openProject = null
@@ -1246,6 +1499,10 @@ function applyTab() {
   $('page-sub').textContent = TITLES[currentTab][1]
   if (currentTab === 'workflow' && latest) renderWorkflowPage()
   if (currentTab === 'project' && latest) renderProjectPage()
+  if (currentTab === 'tickets') openTicketsTab()
+  else stopTickets()
+  if (currentTab === 'apps') openAppsTab()
+  else stopApps()
 }
 
 function goTab(t, opts) {
@@ -1253,8 +1510,12 @@ function goTab(t, opts) {
   currentTab = t
   if (t !== 'workflow') openWorkflow = null
   if (t !== 'project') openProject = null
+  if (t !== 'tickets') openTicket = null
+  if (t !== 'apps') openApp = null
   const want = t === 'workflow' ? 'workflow/' + encodeURIComponent(openWorkflow)
-    : t === 'project' ? 'project/' + encodeURIComponent(openProject) : t
+    : t === 'project' ? 'project/' + encodeURIComponent(openProject)
+    : t === 'tickets' && openTicket ? 'tickets/' + encodeURIComponent(openTicket)
+    : t === 'apps' && openApp ? 'apps/' + encodeURIComponent(openApp) : t
   if (decodeURIComponent(location.hash.slice(1)) !== want) history.replaceState(null, '', '#' + want)
   applyTab()
   if (opts && opts.focus && $('tab-' + t)) $('tab-' + t).focus()
@@ -1285,7 +1546,7 @@ document.addEventListener('click', (e) => {
 
 /* The sidebar is a tablist, so the arrow keys walk it. The Projects link lives
    in the header and is reached the ordinary way, by tabbing to it. */
-const NAV = ['overview', 'workflows', 'runs', 'assets', 'connect']
+const NAV = ['overview', 'workflows', 'runs', 'assets', 'tickets', 'warnings', 'connect']
 $('nav').addEventListener('keydown', (e) => {
   const i = NAV.indexOf(currentTab)
   if (e.key === 'ArrowDown' || e.key === 'ArrowRight') goTab(NAV[(i + 1) % NAV.length], { focus: true })
@@ -1303,6 +1564,447 @@ document.addEventListener('change', (e) => {
   PSEL[x.dataset.xsel] = x.checked
   renderProjectPage()
 })
+
+/* ----------------------------------------------------------- tickets --- */
+
+/* Tickets filed from supported sites, for agents to work. They are laid out as a board: one column
+   per status, and the statuses are labels the team makes, so the columns, their order and their
+   names come from the daemon and are never listed here. The board and the open ticket's drawer are
+   read on opening, on a filter, and every few seconds while the tab is on screen. Both regions go
+   through paint(), so a redraw for another reason does not swallow a click or a half-typed comment,
+   and nothing is redrawn while something is being dragged. */
+const TK_KIND = { bug: 'Bug', improvement: 'Improvement', task: 'Task', question: 'Question' }
+const tk = { kind: '', host: '', text: '', mine: false, list: null, detail: null, error: '', timer: null, menu: null, drag: null, focused: null }
+const isTeamRole = () => latest && (latest.role === 'admin' || latest.role === 'user')
+
+/* ----------------------------------------------------------- apps --- */
+
+const st = { list: null, one: null, timer: null, text: '', error: '', busy: false }
+
+function openAppsTab() {
+  if (!latest) return
+  if (!st.timer) st.timer = setInterval(() => { if (!document.hidden) refreshApps() }, 5000)
+  renderApps()
+  refreshApps()
+}
+function stopApps() {
+  if (st.timer) { clearInterval(st.timer); st.timer = null }
+}
+
+async function refreshApps() {
+  const want = openApp
+  try {
+    st.list = await post('/api/apps.list')
+    st.one = want ? await post('/api/apps.get', { app: want }).catch(() => null) : null
+    st.error = ''
+  } catch (e) {
+    st.error = e.message
+  }
+  if (want === openApp) renderApps()
+}
+
+const stSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'
+const stAndroid = (sdk) => ({ 24: '7.0', 25: '7.1', 26: '8.0', 27: '8.1', 28: '9', 29: '10', 30: '11', 31: '12', 32: '12L', 33: '13', 34: '14', 35: '15', 36: '16' })[sdk] || 'API ' + sdk
+const stIcon = (a, cls) => a.icon
+  ? '<img class="st-icon ' + cls + '" src="' + esc(a.icon) + '" alt="">'
+  : '<span class="st-icon st-letter ' + cls + '">' + esc((a.name || '?').charAt(0).toUpperCase()) + '</span>'
+const ST_WAIT = { queued: 'Waiting for the phone', downloading: 'Downloading', confirm: 'Tap Install on the phone' }
+
+/* The one thing a device row can do with an app, and the words beside it. */
+function stState(app, d, row) {
+  const install = row && row.install
+  if (install && ST_WAIT[install.status]) {
+    return { note: ST_WAIT[install.status], button: '<button type="button" class="btn" data-stcancel="' + esc(install.id) + '">Cancel</button>' }
+  }
+  const go = (label) => '<button type="button" class="btn primary" data-stinstall="' + esc(d.id) + '">' + label + '</button>'
+  const failed = install && install.status === 'failed' ? install.error || 'The install failed' : ''
+  if (row && row.installed) {
+    if (row.update) return { note: failed || row.installed.versionName + ' installed', button: go('Update'), bad: !!failed }
+    return { note: row.installed.versionName + ' installed', button: '<span class="st-done">Installed</span>' }
+  }
+  return { note: failed, button: go(failed ? 'Retry' : 'Install'), bad: !!failed }
+}
+
+function stList() {
+  const apps = st.list.apps.filter(a => (a.name + ' ' + a.package).toLowerCase().indexOf(st.text.toLowerCase()) >= 0)
+  if (!st.list.apps.length) return '<div class="empty"><b>No apps yet</b>Ask your agent to publish a build, or upload an APK.</div>'
+  const names = {}
+  st.list.devices.forEach(d => { names[d.id] = d })
+  const updates = []
+  st.list.apps.forEach(a => a.devices.forEach(row => { if (row.update && names[row.deviceId]) updates.push([a, row, names[row.deviceId]]) }))
+  return (updates.length && !st.text ? '<h2 class="st-h">Updates available</h2><div class="st-rows">' + updates.map(u => {
+      const a = u[0], state = stState(a, u[2], u[1])
+      return '<div class="st-row"><a href="#apps/' + encodeURIComponent(a.package) + '">' + stIcon(a, 'sm') + '<span><b>' + esc(a.name) + '</b><small>' +
+        esc(u[2].name + ' · ' + u[1].installed.versionName + ' → ' + a.latest.versionName) + '</small></span></a>' +
+        state.button.replace('data-st', 'data-stapp="' + esc(a.package) + '" data-st') + '</div>'
+    }).join('') + '</div><h2 class="st-h">All apps</h2>' : '') +
+    '<div class="st-grid">' + apps.map(a => '<a class="st-tile" href="#apps/' + encodeURIComponent(a.package) + '">' + stIcon(a, 'lg') +
+      '<b>' + esc(a.name) + '</b><small>' + (a.latest ? esc(a.latest.versionName) + ' · ' + stSize(a.latest.bytes) : '') + '</small></a>').join('') + '</div>'
+}
+
+function stDetail() {
+  const a = st.one
+  const back = '<a class="st-back" href="#apps" aria-label="All apps">&larr;</a>'
+  if (!a || a.package !== openApp) return back
+  const rows = {}
+  a.devices.forEach(r => { rows[r.deviceId] = r })
+  const v = a.latest
+  const stat = (big, small) => '<div><b>' + esc(big) + '</b><small>' + small + '</small></div>'
+  return back +
+    '<div class="st-head">' + stIcon(a, 'xl') + '<div><h2>' + esc(a.name) + '</h2><small>' + esc(a.package) + '</small></div></div>' +
+    (v ? '<div class="st-stats">' + stat(v.versionName, 'Version') + stat(stSize(v.bytes), 'Size') + stat(ago(v.createdAt), 'Updated') + stat(stAndroid(v.minSdk) + '+', 'Android') + '</div>' : '') +
+    '<div class="st-rows">' + (a.allDevices.length ? a.allDevices.map(d => {
+      const state = stState(a, d, rows[d.id])
+      return '<div class="st-row"><span class="st-phone"><i class="st-dot' + (d.online ? ' on' : '') + '" title="' + (d.online ? 'Connected' : 'Not connected') + '"></i><span><b>' + esc(d.name) + '</b>' +
+        (state.note ? '<small class="' + (state.bad ? 'bad' : '') + '">' + esc(state.note) + '</small>' : '') + '</span></span>' + state.button + '</div>'
+    }).join('') : '<div class="st-row"><span>Sign in to the mobile app on a phone to install.</span></div>') + '</div>' +
+    (v && v.notes ? '<h2 class="st-h">What&rsquo;s new</h2><p class="st-text">' + esc(v.notes) + '</p>' : '') +
+    (a.description ? '<h2 class="st-h">About</h2><p class="st-text">' + esc(a.description) + '</p>' : '') +
+    '<h2 class="st-h">Versions</h2><div class="st-rows">' + a.releases.map(r => '<div class="st-row"><span><b>' + esc(r.versionName) + '</b><small>' +
+      esc(ago(r.createdAt) + ' · ' + r.publishedBy) + '</small></span><a class="btn" href="/apk/' + esc(r.releaseId) + '" download>APK</a></div>').join('') + '</div>' +
+    '<p><button type="button" class="btn danger" id="st-delete">Delete app</button></p>'
+}
+
+function renderApps() {
+  const l = st.list
+  setBadge('apps', l ? l.apps.reduce((n, a) => n + (a.devices.some(d => d.update) ? 1 : 0), 0) : 0, 'warn')
+  $('st-bar').hidden = !!openApp
+  if (st.error) return paint($('store'), '<div class="empty"><b>Could not load the apps</b>' + esc(st.error) + '</div>')
+  if (!l) return
+  paint($('store'), openApp ? stDetail() : stList())
+}
+
+async function stAct(path, body) {
+  try { await post(path, body) } catch (e) { $('store')._painted = null; tell('That did not work', e.message) }
+  refreshApps()
+}
+
+$('store').addEventListener('click', (e) => {
+  const go = e.target.closest('[data-stinstall]')
+  if (go) { go.disabled = true; return stAct('/api/installs.create', { app: go.dataset.stapp || openApp, device: go.dataset.stinstall }) }
+  const cancel = e.target.closest('[data-stcancel]')
+  if (cancel) return stAct('/api/installs.cancel', { id: cancel.dataset.stcancel })
+  if (e.target.closest('#st-delete')) ask({ title: 'Delete ' + st.one.name + '?', body: 'Every version is removed from the store. Installed copies stay on phones.', confirm: 'Delete', danger: true,
+    onConfirm: async () => { const app = openApp; openApp = null; history.replaceState(null, '', '#apps'); await stAct('/api/apps.delete', { app }) } })
+})
+$('st-search').addEventListener('input', () => { st.text = $('st-search').value.trim(); renderApps() })
+$('st-upload').addEventListener('click', () => $('st-file').click())
+$('st-file').addEventListener('change', () => {
+  const file = $('st-file').files[0]
+  $('st-file').value = ''
+  if (!file) return
+  ask({ title: 'Publish ' + file.name, field: { placeholder: 'What is new (optional)' }, confirm: 'Publish', onConfirm: async (notes) => {
+    const button = $('st-upload')
+    button.disabled = true
+    button.textContent = 'Uploading…'
+    try {
+      const ticket = await post('/api/apps.upload', { notes })
+      const res = await request(ticket.path, { method: 'POST', body: file })
+      const out = await res.json()
+      if (!out.ok) throw new Error(out.error)
+    } catch (e) {
+      tell('Not published', e.message)
+    }
+    button.disabled = false
+    button.textContent = 'Upload APK'
+    refreshApps()
+  } })
+})
+
+function openTicketsTab() {
+  if (!latest) return // not signed in yet; the first state frame opens it
+  if (!tk.timer) tk.timer = setInterval(() => { if (!document.hidden && !tk.drag) refreshTickets() }, 7000)
+  refreshTickets()
+}
+function stopTickets() {
+  if (tk.timer) { clearInterval(tk.timer); tk.timer = null }
+}
+
+async function refreshTickets() {
+  if (tk.drag) return
+  try {
+    tk.list = await post('/api/tickets.list', {
+      kind: tk.kind || undefined, host: tk.host || undefined, text: tk.text || undefined,
+      mine: tk.mine || undefined, limit: 200,
+    })
+    if (openTicket) {
+      try { tk.detail = await post('/api/tickets.get', { id: openTicket }) } catch (e) { tk.detail = null; openTicket = null }
+    } else tk.detail = null
+  } catch (e) {
+    tk.error = e.message
+  }
+  renderTickets()
+}
+
+function tkOptions(el, rows, current) {
+  const want = rows.map(r => r[0] + ':' + r[1]).join('|')
+  if (el._opts !== want) {
+    el._opts = want
+    el.innerHTML = rows.map(r => '<option value="' + esc(r[0]) + '">' + esc(r[1]) + '</option>').join('')
+  }
+  el.value = current
+}
+
+function tkCard(t) {
+  return '<button type="button" class="tk-row" data-tk="' + esc(t.ref) + '" aria-current="' + (openTicket === t.ref) + '">' +
+    '<div><span class="tk-ref">' + esc(t.ref) + '</span><span class="tag">' + esc(TK_KIND[t.kind]) + '</span>' +
+    (t.priority === 'high' || t.priority === 'urgent' ? ' <span class="p-' + t.priority + '">' + esc(t.priority) + '</span>' : '') + '</div>' +
+    '<div class="t' + (t.titleStandingIn ? ' composed' : '') + '">' + esc(t.title) + '</div>' +
+    '<div class="m"><span>' + esc(t.host) + '</span><span>' + esc(t.reporter || 'someone') + '</span>' +
+    (t.assignee ? '<span>&rarr; ' + esc(t.assignee) + '</span>' : '') + '<span>' + ago(t.updatedAt) + '</span></div></button>'
+}
+
+function tkMenu(c, i, n) {
+  const b = (act, label, off) => '<button type="button" role="menuitem" data-colact="' + act + '" data-col="' + esc(c.name) + '"' + (off ? ' disabled' : '') + '>' + label + '</button>'
+  return '<div class="tk-menu" role="menu">' + b('rename', 'Rename') + b('left', 'Move left', i === 0) + b('right', 'Move right', i === n - 1) +
+    b('finish', c.finished ? 'Count as open work' : 'Count as finished') + b('delete', 'Delete column', n === 1) + '</div>'
+}
+
+function renderTickets() {
+  const l = tk.list
+  const cols = (l && l.statuses) || []
+  const counts = (l && l.counts) || {}
+  const team = isTeamRole()
+  const openN = cols.reduce((n, c) => n + (c.finished ? 0 : (counts[c.name] || 0)), 0)
+  tkOptions($('tk-kind'), [['', 'Any kind']].concat(Object.keys(TK_KIND).map(k => [k, TK_KIND[k]])), tk.kind)
+  // Every site a ticket came from, whatever else is filtered, so the filter can always be undone.
+  const hosts = Array.from(new Set(((l && l.hosts) || []).concat(tk.host ? [tk.host] : []))).sort()
+  $('tk-host').hidden = hosts.length < 2
+  tkOptions($('tk-host'), [['', 'All sites']].concat(hosts.map(h => [h, h])), tk.host)
+  $('tk-mine-wrap').hidden = !team
+  $('tk-add').hidden = !team
+  setBadge('tickets', openN, 'warn')
+  if (l) $('tk-count').textContent = l.total ? (l.tickets.length === l.total ? l.total : l.tickets.length + ' of ' + l.total) + ' ticket' + (l.total === 1 ? '' : 's') : ''
+  const by = {}
+  ;(l ? l.tickets : []).forEach(t => { (by[t.status] = by[t.status] || []).push(t) })
+  const board = cols.map((c, i) =>
+    '<section class="tk-col" data-col="' + esc(c.name) + '">' +
+      '<header class="tk-colhead"' + (team ? ' draggable="true" data-colhead="' + esc(c.name) + '"' : '') + '>' +
+        '<span class="tk-colname">' + esc(c.name) + '</span><span class="tk-n">' + (by[c.name] || []).length + '</span>' +
+        (c.finished ? '<span class="tag" title="Counts as finished work, so Open leaves it out">finished</span>' : '') +
+        (team ? '<button type="button" class="tk-menu-btn" data-colmenu="' + esc(c.name) + '" aria-haspopup="menu" aria-expanded="' + (tk.menu === c.name) + '" aria-label="Options for ' + esc(c.name) + '">&#8943;</button>' : '') +
+        (tk.menu === c.name ? tkMenu(c, i, cols.length) : '') +
+      '</header>' +
+      '<div class="tk-cards" data-drop="' + esc(c.name) + '">' + (by[c.name] || []).map(tkCard).join('') + '</div>' +
+    '</section>').join('')
+  const filtered = tk.text || tk.kind || tk.host || tk.mine
+  const none = l && !l.total && !filtered
+    ? '<p class="muted">' + (latest && latest.role === 'reporter'
+      ? 'You have not filed anything yet. Install the Atelier extension (<a href="/extension.zip" download>download</a>) and use the round button on a supported page.'
+      : 'Nothing filed yet. Tickets appear here as people file them from the sites listed under the project settings.') + '</p>'
+    : l && !l.total ? '<p class="muted">No tickets match.</p>' : ''
+  paint($('tk-board'), (tk.error ? '<p class="tk-err" role="alert">' + esc(tk.error) + '</p>' : '') + none + '<div class="tk-cols">' + board + '</div>')
+  renderTicketDetail()
+}
+
+function tkWhen(iso) {
+  try { return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) } catch (e) { return iso }
+}
+
+/* One ticket, read and not edited: Atelier carries tickets from the people who file them to the agents
+   who work them, so this is where a person reads one. What the reporter said and showed comes first, the
+   history of it next, and what only an agent or a developer needs is folded away. */
+function renderTicketDetail() {
+  const el = $('tk-detail')
+  const t = tk.detail
+  const open = !!openTicket
+  el.hidden = !open
+  $('tk-scrim').hidden = !open
+  if (!open) { tk.focused = null; return paint(el, '') }
+  const close = '<button class="tk-close" id="tk-close" type="button" aria-label="Close">&times;</button>'
+  if (!t) return paint(el, close + '<p class="muted">Loading&hellip;</p>')
+  const sel = t.selection
+  const first = sel && sel.selectors && sel.selectors[0]
+  const rows = (o) => Object.keys(o || {}).filter(k => o[k] !== null && o[k] !== '' && o[k] !== undefined).map(k =>
+    '<dt>' + esc(k) + '</dt><dd>' + esc(typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])) + '</dd>').join('')
+  const errs = (t.errors || []).map(e => '<li><code>' + esc(typeof e === 'string' ? e : ((e.kind || '') + ' ' + (e.message || JSON.stringify(e))).trim()) + '</code></li>').join('')
+  const shots = (t.screenshots || []).map(x =>
+    '<a href="/asset/' + esc(x.assetId) + '" target="_blank" rel="noopener"><img alt="' + esc(x.role) + ' screenshot" src="/asset/' + esc(x.assetId) + '"><span>' + esc(x.role) + '</span></a>').join('')
+  const activity = (t.events || []).map(e =>
+    '<li><span class="dot' + (e.byKind === 'agent' ? ' agent' : '') + '"></span><div><div><b>' + esc(e.by) + '</b>' +
+    (e.to ? ' moved it to <b>' + esc(e.to) + '</b>' : e.body ? ' commented' : '') + ' <span class="at" title="' + esc(tkWhen(e.at)) + '">' + ago(e.at) + '</span></div>' +
+    (e.body ? '<div class="say">' + esc(e.body) + '</div>' : '') + '</div></li>').join('')
+  let where = t.url
+  try { const u = new URL(t.url); where = u.host + (u.pathname === '/' ? '' : u.pathname) } catch (e) {}
+  // The box survives a redraw: a new comment or a minute passing must not eat what is being typed.
+  const box = $('tk-say')
+  if (box) tk.say = { ref: box.dataset.ref, text: box.value, from: box.selectionStart, to: box.selectionEnd, on: document.activeElement === box }
+  paint(el, close +
+    '<div class="tkd-top"><span class="tk-ref">' + esc(t.ref) + '</span><span class="tag">' + esc(TK_KIND[t.kind]) + '</span></div>' +
+    '<h1 class="tkd-title">' + esc(t.title) + (t.titleStandingIn ? ' <span class="muted" title="Nobody wrote a title; this was composed from what is known.">(composed)</span>' : '') + '</h1>' +
+    '<div class="tkd-chips"><span class="chip status">' + esc(t.status) + '</span>' +
+      (t.priority !== 'normal' ? '<span class="chip p-' + esc(t.priority) + '">' + esc(t.priority) + ' priority</span>' : '') +
+      (t.assignee ? '<span class="chip">&rarr; ' + esc(t.assignee) + '</span>' : '') + '</div>' +
+    '<p class="tkd-meta">Filed by <b>' + esc(t.reporter || 'someone') + '</b> <span title="' + esc(tkWhen(t.createdAt)) + '">' + ago(t.createdAt) + '</span><br>' +
+      '<a href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(where) + '</a></p>' +
+    (t.description ? '<section class="tkd-sec"><h3>What they wrote</h3><div class="desc">' + esc(t.description) + '</div></section>' : '') +
+    (shots ? '<section class="tkd-sec"><h3>Screenshots</h3><div class="tk-shots">' + shots + '</div></section>' : '') +
+    (sel ? '<section class="tkd-sec"><h3>What they pointed at</h3><p class="tkd-el"><b>' + esc(sel.name || sel.tag) + '</b> <span class="muted">&lt;' + esc(sel.tag) + '&gt;</span></p>' +
+      (first ? '<code class="tkd-sel">' + esc(first.css) + '</code>' : '') + '</section>' : '') +
+    '<section class="tkd-sec"><h3>Activity</h3><ul class="tkd-feed">' +
+      '<li><span class="dot"></span><div><div><b>' + esc(t.reporter || 'someone') + '</b> filed it <span class="at">' + ago(t.createdAt) + '</span></div></div></li>' + activity + '</ul>' +
+      (t.canComment ? '<form id="tk-comment" style="margin-top:14px"><textarea id="tk-say" class="tk-say" data-ref="' + esc(t.ref) + '" rows="3" maxlength="20000" placeholder="Add a comment" aria-label="Add a comment"></textarea>' +
+        '<button type="submit" class="btn primary">Comment</button></form>' : '') + '</section>' +
+    '<details class="tkd-more"><summary>Technical details</summary>' +
+      (errs ? '<h4>Errors the page logged</h4><ul class="tkd-errs">' + errs + '</ul>' : '') +
+      (sel && sel.selectors && sel.selectors.length ? '<h4>Selectors</h4>' + sel.selectors.map(x => '<div class="tk-sel"><code>' + esc(x.css) + '</code><span class="muted">' + x.matches + ' match' + (x.matches === 1 ? '' : 'es') + '</span></div>').join('') : '') +
+      (sel && sel.rect ? '<h4>Size and place</h4><p class="muted">' + sel.rect.w + '&times;' + sel.rect.h + ' at ' + sel.rect.x + ',' + sel.rect.y + '</p>' : '') +
+      (sel && sel.component ? '<h4>Component</h4><p class="muted">' + esc(JSON.stringify(sel.component)) + '</p>' : '') +
+      (sel && sel.html ? '<h4>Markup</h4><pre>' + esc(sel.html) + '</pre>' : '') +
+      (sel && sel.styles ? '<h4>Styles</h4><pre>' + esc(JSON.stringify(sel.styles, null, 2)) + '</pre>' : '') +
+      '<h4>Where it was filed from</h4><dl class="tkd-kv">' + rows(Object.assign({ page: t.pageTitle }, t.env)) + '</dl>' +
+    '</details>' +
+    (t.canDelete ? '<p style="margin-top:20px"><button type="button" class="btn danger" id="tk-delete">Delete ticket</button></p>' : ''))
+  const now = $('tk-say')
+  if (now && now !== box && tk.say && tk.say.ref === t.ref) {
+    now.value = tk.say.text
+    if (tk.say.on) { now.focus(); now.setSelectionRange(tk.say.from, tk.say.to) }
+  }
+  // Opening the drawer puts the reader in it, once, so Escape and Tab work from there.
+  if (tk.focused !== openTicket) { tk.focused = openTicket; el.focus() }
+}
+
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'tk-comment') return
+  e.preventDefault()
+  const box = $('tk-say'), button = e.target.querySelector('button'), text = box.value.trim(), ref = box.dataset.ref
+  if (!text) return box.focus()
+  button.disabled = true
+  try {
+    await post('/api/tickets.comment', { id: ref, body: text })
+    const still = $('tk-say')
+    if (still && still.dataset.ref === ref) still.value = ''
+    if (tk.say && tk.say.ref === ref) tk.say = null
+    await refreshTickets()
+  } catch (err) { tell('Could not add the comment', err.message) }
+  button.disabled = false
+})
+
+function closeTicket() {
+  openTicket = null; tk.detail = null
+  history.replaceState(null, '', '#tickets')
+  renderTickets()
+}
+
+async function boardOp(path, body, local) {
+  tk.error = ''
+  if (local && tk.list) { local(tk.list.statuses); renderTickets() }
+  try { await post(path, body) } catch (e) { tk.error = e.message }
+  await refreshTickets()
+}
+
+function moveColumn(name, to) {
+  const names = tk.list.statuses.map(c => c.name)
+  const i = names.indexOf(name)
+  if (i < 0 || to < 0 || to >= names.length || to === i) return
+  const next = names.slice(); next.splice(i, 1); next.splice(to, 0, name)
+  boardOp('/api/tickets.statuses.reorder', { order: next }, (cols) => cols.sort((a, b) => next.indexOf(a.name) - next.indexOf(b.name)))
+}
+
+function columnAction(act, name) {
+  const cols = tk.list.statuses
+  const c = cols.find(x => x.name === name)
+  tk.menu = null
+  if (!c) return renderTickets()
+  if (act === 'left') return moveColumn(name, cols.indexOf(c) - 1)
+  if (act === 'right') return moveColumn(name, cols.indexOf(c) + 1)
+  if (act === 'finish') return boardOp('/api/tickets.statuses.update', { name, finished: !c.finished }, () => { c.finished = !c.finished })
+  if (act === 'rename') {
+    renderTickets()
+    return ask({ title: 'Rename "' + name + '"', field: { value: name }, confirm: 'Rename',
+      onConfirm: (to) => { if (to && to.trim() && to.trim() !== name) boardOp('/api/tickets.statuses.update', { name, to: to.trim() }) } })
+  }
+  if (act === 'delete') {
+    renderTickets()
+    const n = tk.list.tickets.filter(t => t.status === name).length
+    const other = cols.filter(x => x.name !== name)
+    if (!n) return ask({ title: 'Delete "' + name + '"?', body: 'It has no tickets in it.', confirm: 'Delete column', danger: true,
+      onConfirm: () => boardOp('/api/tickets.statuses.remove', { name }) })
+    const idx = cols.indexOf(c)
+    return ask({ title: 'Delete "' + name + '"?', body: n + ' ticket' + (n === 1 ? '' : 's') + ' will move to the column named below.',
+      field: { value: (other[Math.min(idx, other.length - 1)] || {}).name || '' }, confirm: 'Delete column', danger: true,
+      onConfirm: (into) => boardOp('/api/tickets.statuses.remove', { name, into: (into || '').trim() }) })
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const menuBtn = e.target.closest('[data-colmenu]')
+  const act = e.target.closest('[data-colact]')
+  if (act) return columnAction(act.dataset.colact, act.dataset.col)
+  if (menuBtn) { tk.menu = tk.menu === menuBtn.dataset.colmenu ? null : menuBtn.dataset.colmenu; return renderTickets() }
+  if (tk.menu) { tk.menu = null; renderTickets() }
+  const row = e.target.closest('[data-tk]')
+  if (row) { openTicket = row.dataset.tk; tk.detail = null; history.replaceState(null, '', '#tickets/' + encodeURIComponent(openTicket)); renderTickets(); refreshTickets() }
+  else if (e.target.closest('#tk-close') || e.target.closest('#tk-scrim')) closeTicket()
+  else if (e.target.closest('#tk-delete') && tk.detail) {
+    const t = tk.detail
+    ask({ title: 'Delete ' + t.ref + '?', body: 'The ticket and its screenshots are removed for everyone. This cannot be undone.', confirm: 'Delete ticket', danger: true,
+      onConfirm: async () => {
+        // Somebody may have started on it since the drawer was drawn: say so, and show it as it is now.
+        try { await post('/api/tickets.delete', { id: t.id }) } catch (err) { await refreshTickets(); return tell('Could not delete it', err.message) }
+        if (openTicket === t.ref) closeTicket()
+        refreshTickets()
+      } })
+  }
+  else if (e.target.closest('#tk-add')) ask({ title: 'New column', body: 'A status tickets can be moved into. It goes at the end of the board.', field: { placeholder: 'In review' }, confirm: 'Add column',
+    onConfirm: (name) => { if (name && name.trim()) boardOp('/api/tickets.statuses.add', { name: name.trim() }) } })
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openTicket && currentTab === 'tickets' && !$('ask').open) closeTicket()
+  else if (e.key === 'Escape' && tk.menu) { tk.menu = null; renderTickets() }
+})
+document.addEventListener('change', (e) => {
+  const id = e.target.id
+  if (id === 'tk-kind') { tk.kind = e.target.value; refreshTickets() }
+  else if (id === 'tk-host') { tk.host = e.target.value; refreshTickets() }
+  else if (id === 'tk-mine') { tk.mine = e.target.checked; refreshTickets() }
+})
+
+/* Dragging: a column header to another place. Tickets are not dragged: they are the reporters' and the
+   agents', and Atelier only shows them. */
+document.addEventListener('dragstart', (e) => {
+  const head = e.target.closest && e.target.closest('[data-colhead]')
+  if (!head) return
+  tk.drag = { col: head.dataset.colhead }
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('text/plain', head.dataset.colhead)
+  e.target.classList.add('dragging')
+})
+function clearDrag() {
+  document.querySelectorAll('.tk-col.before,.tk-col.after,.dragging').forEach(x => x.classList.remove('before', 'after', 'dragging'))
+}
+document.addEventListener('dragover', (e) => {
+  if (!tk.drag) return
+  const col = e.target.closest && e.target.closest('.tk-col')
+  if (!col) return
+  e.preventDefault()
+  document.querySelectorAll('.tk-col.before,.tk-col.after').forEach(x => x.classList.remove('before', 'after'))
+  const r = col.getBoundingClientRect()
+  tk.drag.over = col.dataset.col
+  tk.drag.after = e.clientX > r.left + r.width / 2
+  col.classList.add(tk.drag.after ? 'after' : 'before')
+})
+document.addEventListener('drop', (e) => {
+  const d = tk.drag
+  const col = e.target.closest && e.target.closest('.tk-col')
+  if (!d || !col) return
+  e.preventDefault()
+  clearDrag(); tk.drag = null
+  const names = tk.list.statuses.map(c => c.name).filter(n => n !== d.col)
+  let at = names.indexOf(col.dataset.col)
+  if (at < 0) return
+  if (d.after) at++
+  const from = tk.list.statuses.findIndex(c => c.name === d.col)
+  if (from !== at) moveColumn(d.col, at)
+})
+document.addEventListener('dragend', () => { clearDrag(); if (tk.drag) { tk.drag = null; refreshTickets() } })
+
+let tkTyping = null
+$('tk-search').addEventListener('input', () => {
+  clearTimeout(tkTyping)
+  tkTyping = setTimeout(() => { tk.text = $('tk-search').value.trim(); refreshTickets() }, 250)
+})
+
 currentTab = readHash()
 applyTab()
 
@@ -1345,29 +2047,6 @@ function barChart(series) {
   const first = series[0], last = series[series.length - 1]
   return svg + '<div class="wf-meta" style="justify-content:space-between;margin-top:6px">' +
     '<span>' + (first ? first.day.slice(5) : '') + '</span><span>' + (last ? last.day.slice(5) : '') + '</span></div>'
-}
-
-function donut(parts) {
-  const total = parts.reduce((n, p) => n + p.n, 0)
-  const R = 46, C = 2 * Math.PI * R
-  let offset = 0
-  let svg = '<svg viewBox="0 0 120 120" width="164" height="164" role="img" aria-label="Run outcomes">' +
-    '<circle cx="60" cy="60" r="' + R + '" fill="none" stroke="var(--line)" stroke-width="15"/>'
-  if (total) {
-    for (const p of parts) {
-      if (!p.n) continue
-      const len = (p.n / total) * C
-      svg += '<circle cx="60" cy="60" r="' + R + '" fill="none" stroke="' + p.color + '" stroke-width="15" ' +
-        'stroke-dasharray="' + len + ' ' + (C - len) + '" stroke-dashoffset="' + (-offset) + '" ' +
-        'transform="rotate(-90 60 60)" stroke-linecap="butt"><title>' + p.label + ': ' + p.n + '</title></circle>'
-      offset += len
-    }
-  }
-  svg += '<text x="60" y="57" text-anchor="middle" font-size="21" font-weight="700" fill="var(--ink)">' +
-    total + '</text>' +
-    '<text x="60" y="72" text-anchor="middle" font-size="9" fill="var(--faint)">' +
-    (total === 1 ? 'run' : 'runs') + '</text></svg>'
-  return svg
 }
 
 /* ------------------------------------------------------------- cards --- */
@@ -1882,6 +2561,8 @@ let people = null
 let pendingInv = null
 let newInvite = null
 let inviteRole = 'user'
+let qaSites = null
+let qaSitesErr = ''
 
 async function loadPeople(pid) {
   try {
@@ -1890,9 +2571,11 @@ async function loadPeople(pid) {
     if (peopleFor !== pid) return
     people = m.members
     pendingInv = i.invites
+    qaSites = (await post('/api/qa.domains.get', { projectId: pid })).domains
   } catch (err) {
     people = null
     pendingInv = null
+    qaSites = null
   }
   if (currentTab === 'project') renderProjectPage()
 }
@@ -1909,14 +2592,19 @@ document.addEventListener('change', async (e) => {
   await loadPeople(sel.dataset.project)
 })
 
+/* Kept across a redraw, like the role. */
+let inviteEmail = ''
+document.addEventListener('input', (e) => { if (e.target.id === 'invite-email') inviteEmail = e.target.value })
+
 function roleOptions(current) {
-  return ['admin', 'user'].map(r =>
-    '<option value="' + r + '"' + (r === current ? ' selected' : '') + '>' + (r === 'admin' ? 'Admin' : 'User') + '</option>').join('')
+  const label = { admin: 'Admin', user: 'User', reporter: 'Reporter' }
+  return ['admin', 'user', 'reporter'].map(r =>
+    '<option value="' + r + '"' + (r === current ? ' selected' : '') + '>' + label[r] + '</option>').join('')
 }
 
 function peopleHtml(p) {
   const head = '<h3 class="wd-steps-head" style="margin-top:34px">People <span>' + (people ? people.length : '') + '</span></h3>' +
-    '<p class="wd-lede wf-desc">Admins can open this page. Users can use everything else in the project.</p>'
+    '<p class="wd-lede wf-desc">Admins can open this page. Users can use everything else in the project. Reporters can only file tickets from the sites below and follow their own, which is what to give a customer or a tester.</p>'
   if (!people) return head + '<p class="wd-lede wf-desc none">Loading</p>'
   const me = latest.me ? latest.me.id : null
   const rows = people.map(m =>
@@ -1924,8 +2612,8 @@ function peopleHtml(p) {
     '<select class="pp-role" data-member-role="' + esc(m.id) + '" data-project="' + esc(p.id) + '" aria-label="Role of ' + esc(m.name) + '">' + roleOptions(m.role) + '</select>' +
     '<button class="btn sm danger" data-member-remove="' + esc(m.id) + '" data-member-name="' + esc(m.name) + '" data-project="' + esc(p.id) + '">Remove</button></div>').join('')
   const pending = (pendingInv || []).map(i =>
-    '<div class="pp-row"><div class="pp-who"><b>Invite link for ' + (i.role === 'admin' ? 'an admin' : 'a user') + '</b>' +
-    '<span>Expires ' + new Date(i.expiresAt).toLocaleDateString() + (i.createdBy ? ' &middot; made by ' + esc(i.createdBy) : '') + '</span></div>' +
+    '<div class="pp-row"><div class="pp-who"><b>Invite link for ' + (i.role === 'admin' ? 'an admin' : i.role === 'reporter' ? 'a reporter' : 'a user') + '</b>' +
+    '<span>Expires ' + new Date(i.expiresAt).toLocaleDateString() + (i.email ? ' &middot; ' + esc(i.email) : '') + (i.createdBy ? ' &middot; made by ' + esc(i.createdBy) : '') + '</span></div>' +
     '<button class="btn sm" data-invite-revoke="' + esc(i.id) + '" data-project="' + esc(p.id) + '">Revoke</button></div>').join('')
   const fresh = newInvite && newInvite.project === p.id
     ? '<div class="pp-link"><span>Send this link. It works once, and it is not shown again.</span><code>' + esc(newInvite.url) + '</code>' +
@@ -1934,7 +2622,32 @@ function peopleHtml(p) {
   return head + '<div class="pp">' + rows + '</div>' +
     (pending ? '<h4 class="wd-steps-head" style="margin-top:22px;font-size:13px">Invites waiting</h4><div class="pp">' + pending + '</div>' : '') +
     '<div class="pp-new"><select class="pp-role" id="invite-role" aria-label="Role for the invite">' + roleOptions(inviteRole) + '</select>' +
-    '<button class="btn" data-invite-new="' + esc(p.id) + '">Create invite link</button></div>' + fresh
+    (mailOn ? '<input class="pp-email" id="invite-email" type="email" placeholder="Email" aria-label="Email to invite" value="' + esc(inviteEmail) + '">' +
+      '<button class="btn primary" data-invite-mail="' + esc(p.id) + '">Send invite</button>' : '') +
+    '<button class="btn" data-invite-new="' + esc(p.id) + '">Create invite link</button></div>' + fresh + qaSitesHtml(p)
+}
+
+/* The sites a team tests. On these, anyone with the extension who is in the project sees the round
+   ticket button. It is a list and nothing else: the person allows each one in their own browser. */
+function qaSitesHtml(p) {
+  const head = '<h3 class="wd-steps-head" style="margin-top:34px">Sites for tickets <span>' + (qaSites ? qaSites.length : '') + '</span></h3>' +
+    '<p class="wd-lede wf-desc">On these sites the extension shows a round button for filing a ticket about the page. ' +
+    'A host such as app.example.com, *.example.com for every subdomain, or localhost:3000. Each person allows the site once, from the extension.</p>'
+  if (!qaSites) return head
+  const rows = qaSites.map(d =>
+    '<div class="pp-row"><div class="pp-who"><b>' + esc(d) + '</b></div>' +
+    '<button class="btn sm" data-qa-remove="' + esc(d) + '" data-project="' + esc(p.id) + '" aria-label="Remove ' + esc(d) + '">Remove</button></div>').join('')
+  return head + '<div class="pp">' + (rows || '<p class="wd-lede wf-desc none">None yet.</p>') + '</div>' +
+    '<div class="pp-new"><input class="pp-role" id="qa-site" type="text" placeholder="app.example.com" autocomplete="off" aria-label="A site to add">' +
+    '<button class="btn" data-qa-add="' + esc(p.id) + '">Add site</button></div>' +
+    (qaSitesErr ? '<p class="wd-lede wf-desc" role="alert" style="color:var(--bad,#dc2626)">' + esc(qaSitesErr) + '</p>' : '')
+}
+
+async function saveQaSites(pid, next) {
+  qaSitesErr = ''
+  try { qaSites = (await post('/api/qa.domains.set', { projectId: pid, domains: next })).domains }
+  catch (err) { qaSitesErr = err.message }
+  renderProjectPage()
 }
 
 async function downloadProject(id) {
@@ -1948,7 +2661,7 @@ async function downloadProject(id) {
   exportingProject = id
   renderProjectPage()
   try {
-    const res = await fetch('/project.zip?' + q)
+    const res = await request('/project.zip?' + q)
     if (!res.ok) {
       let m = res.statusText
       try { m = (await res.json()).error } catch (e) {}
@@ -1974,7 +2687,7 @@ async function downloadProject(id) {
 /* The import dialog: read the file first, say what is in it, then ask. */
 async function sendPack(file, mode, extra) {
   const q = new URLSearchParams(Object.assign({ mode: mode }, extra || {}))
-  const res = await fetch('/project-import?' + q, { method: 'POST', body: file, headers: { 'x-atelier-ui': '1' } })
+  const res = await request('/project-import?' + q, { method: 'POST', body: file })
   const out = await res.json()
   if (!res.ok) throw new Error(out.error || res.statusText)
   return out
@@ -2126,10 +2839,27 @@ function render(d) {
   latest = d
   $('who').textContent = d.me ? d.me.name + (d.role ? ' · ' + d.role : '') : ''
   $('who').hidden = !d.me
+  $('who').classList.toggle('unconfirmed', !!(d.me && d.me.verified === false))
+  $('who').title = d.me && d.me.verified === false ? 'Your email is not confirmed' : 'Your account'
   $('signout').hidden = !d.me
   // A person who belongs to no project sees nothing of anyone's: only the way to make one.
-  if (d.noProject) { if (gateKind !== 'noproject') showNoProject(); return }
-  if (gateKind === 'noproject') closeGate()
+  if (d.noProject) {
+    const want = d.me && d.me.verified === false ? 'confirm' : 'noproject'
+    if (gateKind !== want && !ownPage()) want === 'confirm' ? showConfirm(d.me) : showNoProject()
+    return
+  }
+  // The first frame is when there is an app to show: until then the page before it stays.
+  if (document.body.classList.contains('authing') && !ownPage()) closeGate()
+  // A reporter follows their tickets here and nothing else: the rest of the page is the team's.
+  if (d.role === 'reporter') {
+    document.body.dataset.reporter = ''
+    if (currentTab !== 'tickets') goTab('tickets')
+    else if (!tk.timer) openTicketsTab()
+    return
+  }
+  delete document.body.dataset.reporter
+  if (currentTab === 'tickets' && !tk.timer) openTicketsTab()
+  if (currentTab === 'apps' && !st.timer) openAppsTab()
   // The credential and its revocation are the project's admins'; a user still copies and downloads the file.
   $('mcp-rotate').hidden = d.role !== 'admin'
   const blocked = d.jobs.filter(j => j.status === 'blocked')
@@ -2138,13 +2868,15 @@ function render(d) {
   const decaying = (d.unhealthy || []).length
   const toActivate = (d.pendingActivation || []).length
 
-  /* -- attention: only what is true, and never twice ------------------- */
+  /* -- warnings: only what is true, and never twice ------------------- */
   const cards = []
   for (const j of blocked) {
     cards.push('<div class="wf fragile" style="margin-bottom:14px"><div class="wf-top">' +
       '<span class="wf-name" style="cursor:default">' + esc(j.workflowName) + '</span>' +
       '<span class="tag bad">paused</span></div>' +
-      '<p class="wf-desc">' + esc(j.blockedReason || 'Paused.') + ' Resume it from the Atelier popup.</p></div>')
+      '<p class="wf-desc">' + esc(j.blockedReason || 'Paused.') + '</p>' +
+      '<div class="row-actions" style="display:flex;gap:8px;margin-top:10px"><button class="btn primary" data-job="resume" data-id="' + esc(j.id) + '">Resume</button>' +
+      '<button class="btn" data-job="cancel" data-id="' + esc(j.id) + '">Cancel</button></div></div>')
   }
   if (!attached) {
     cards.push('<div class="wf" style="margin-bottom:14px;border-color:var(--warn)"><div class="wf-top">' +
@@ -2157,6 +2889,8 @@ function render(d) {
   for (const a of asked.slice().reverse()) cards.unshift(askCard(a))
   document.title = (asked.length ? '(' + asked.length + ') ' : '') + 'Atelier'
   paint($('attention'), cards.join(''))
+  $('warnings-empty').hidden = cards.length > 0
+  setBadge('warnings', cards.length, '')
   renderExtension(d)
 
   setBadge('workflows', decaying + toActivate, '')
@@ -2199,15 +2933,6 @@ function render(d) {
   const series = d.runsByDay || []
   $('chart-runs').innerHTML = barChart(series)
   $('chart-runs-2').innerHTML = barChart(series)
-  const failedRuns = totalRuns - okRuns
-  $('chart-donut').innerHTML = donut([
-    { label: 'succeeded', n: okRuns, color: 'var(--ok)' },
-    { label: 'failed', n: failedRuns, color: 'var(--bad)' },
-  ])
-  $('donut-legend').innerHTML = totalRuns
-    ? '<div><i style="background:var(--ok)"></i>Succeeded<b>' + okRuns + '</b></div>' +
-      '<div><i style="background:var(--bad)"></i>Failed<b>' + failedRuns + '</b></div>'
-    : '<div style="color:var(--faint)">Nothing has run yet.</div>'
 
   /* -- overview lists --------------------------------------------------- */
   $('ov-workflows').innerHTML = wfs.length
@@ -2666,7 +3391,7 @@ function fillViewer(a) {
     stage.dataset.showing = a.id
     stage.innerHTML = stageFor(a)
     if (kindOf(a.mime) === 'text') {
-      fetch('/asset/' + a.id)
+      request('/asset/' + a.id)
         .then((r) => r.text())
         .then((t) => { if (stage.dataset.showing === a.id && $('v-text')) $('v-text').textContent = t })
         .catch(() => { if ($('v-text')) $('v-text').textContent = 'Could not read this one.' })
@@ -2758,7 +3483,7 @@ async function loadMcpConfig() {
   const here = latest && latest.activeProject
   if (mcpText !== null && (!here || mcpFor === here.id)) return
   try {
-    const res = await fetch('/mcp.json' + (here ? '?project=' + encodeURIComponent(here.id) : ''))
+    const res = await request('/mcp.json' + (here ? '?project=' + encodeURIComponent(here.id) : ''))
     mcpText = JSON.stringify(await res.json(), null, 2)
     mcpFor = here ? here.id : null
   } catch (e) {
@@ -2829,7 +3554,7 @@ function renderExtension(d) {
     const open = d.exploring ? d.exploring.tabs : 0
     line += browsers.some(b => b.explore)
       ? ' <span class="tag ok">exploring on</span>' + (open ? ' ' + open + (open === 1 ? ' tab' : ' tabs') + ' open.' : '')
-      : ' <span class="tag warn">exploring off</span> Allow it in the extension popup to let an agent browse.'
+      : ' <span class="tag warn">exploring off</span> Turn on Web exploring in the extension settings to let an agent browse.'
   }
   $('ext-status').innerHTML = line
 }
@@ -2883,17 +3608,37 @@ $('proj-file').onchange = () => {
 
 /* ----------------------------------------------------------- actions --- */
 
+/* Every request this page makes goes through here, so there is one place that decides what a
+   status means. Only a 401 is being signed out: the login replaces the page and nothing more is
+   asked until somebody signs in. A server that is down or restarting signs nobody out. */
+async function request(path, init) {
+  const opts = Object.assign({}, init)
+  // x-atelier-ui is what a page on another origin cannot send: it is how the
+  // daemon knows a write that carries the session cookie came from here.
+  if (opts.method === 'POST') opts.headers = Object.assign({ 'x-atelier-ui': '1' }, opts.headers)
+  const res = await fetch(path, opts)
+  if (res.status === 401) { signedOutHere(); throw new Error('You are signed out') }
+  return res
+}
+
+/* Several requests can be refused at once, and one login is enough. */
+let leaving = false
+function signedOutHere() {
+  if (leaving) return
+  leaving = true
+  stopAll()
+  setTimeout(() => boot().finally(() => { leaving = false }), 0)
+}
+
+function stopAll() {
+  if (source) { source.close(); source = null }
+  latest = null
+  stopTickets()
+  stopApps()
+}
+
 async function post(path, body) {
-  const res = await fetch(path, {
-    method: 'POST',
-    // x-atelier-ui is what a page on another origin cannot send: it is how the
-    // daemon knows a write that carries the session cookie came from here.
-    headers: { 'content-type': 'application/json', 'x-atelier-ui': '1' },
-    body: JSON.stringify(body || {}),
-  })
-  // Signed out underneath us (a restart, an expiry): say so and ask again,
-  // rather than failing every button with a message about JSON.
-  if (res.status === 401) { setTimeout(boot, 0); throw new Error('You are signed out') }
+  const res = await request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
   const payload = await res.json()
   if (payload.ok === false) throw new Error(payload.error)
   return payload.result
@@ -3029,12 +3774,33 @@ document.addEventListener('click', async (e) => {
   const open = e.target.closest('[data-open]')
   if (open) return goWorkflow(open.dataset.open)
 
+  const qa = e.target.closest('[data-qa-add]')
+  if (qa) {
+    const v = ($('qa-site').value || '').trim()
+    if (v) await saveQaSites(qa.dataset.qaAdd, (qaSites || []).concat([v]))
+    return
+  }
+  const qr = e.target.closest('[data-qa-remove]')
+  if (qr) return saveQaSites(qr.dataset.project, (qaSites || []).filter(d => d !== qr.dataset.qaRemove))
+
+  const ml = e.target.closest('[data-invite-mail]')
+  if (ml) {
+    ml.disabled = true
+    try {
+      const r = await post('/api/invites.create', { projectId: ml.dataset.inviteMail, role: $('invite-role').value, email: $('invite-email').value || ' ' })
+      inviteEmail = ''
+      said('Invite sent to ' + r.sentTo)
+      await loadPeople(ml.dataset.inviteMail)
+    } catch (err) { tell('Could not send the invite', err.message) }
+    ml.disabled = false
+    return
+  }
   const mk = e.target.closest('[data-invite-new]')
   if (mk) {
     const pid = mk.dataset.inviteNew
     try {
       const made = await post('/api/invites.create', { projectId: pid, role: $('invite-role').value })
-      newInvite = { project: pid, url: location.origin + '/?invite=' + made.token }
+      newInvite = { project: pid, url: location.origin + '/join/' + made.token }
       await loadPeople(pid)
     } catch (err) { tell('Could not make an invite', err.message) }
     return
@@ -3108,6 +3874,15 @@ document.addEventListener('click', async (e) => {
         } catch (err) { tell('Could not delete it', err.message) }
       },
     })
+  }
+
+  // A blocked run: it is retried from the step it stopped on, or given up. The stream takes the card away.
+  const jb = e.target.closest('[data-job]')
+  if (jb) {
+    jb.disabled = true
+    try { await post('/api/jobs.' + jb.dataset.job, { id: jb.dataset.id }) } catch (err) { tell('That did not work', err.message) }
+    jb.disabled = false
+    return
   }
 
   if (e.target.closest('[data-edit-note]')) { editingNote = true; return renderProjectPage() }
@@ -3284,106 +4059,295 @@ document.addEventListener('click', async (e) => {
 
 let source = null
 let gateKind = null
-let inviteToken = new URLSearchParams(location.search).get('invite') || ''
+let inviteToken = ''
+let mailOn = false
+let googleOn = false
 
-function openGate(kind, html) {
+const APP_TITLE = document.title
+
+/* Each of these screens is a page with an address (/signin, /signup, /setup, /join/<token>, /welcome),
+   served by the daemon, so it can be linked, bookmarked and walked with Back and Forward.
+   The app itself lives at / with its own hash routes. Moving between the auth pages is a pushState, so
+   Back works; a redirect the page makes for you is a replaceState, so Back does not trap you in it. */
+function openGate(kind, html, title) {
   gateKind = kind
+  $('auth').dataset.kind = kind
   $('gate-card').innerHTML = html
+  document.title = (title || 'Atelier') + ' · Atelier'
   document.body.classList.add('authing')
   const first = $('gate-card').querySelector('input')
   if (first) first.focus()
 }
-function closeGate() { gateKind = null; document.body.classList.remove('authing') }
-
-const field = (id, label, type, extra) =>
-  '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" ' + (extra || '') + '></div>'
-
-/* The routes that make a session need no session, and say so by being public. */
-async function authPost(path, body) {
-  const res = await fetch(path, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-atelier-ui': '1' }, body: JSON.stringify(body || {}),
-  })
-  const payload = await res.json()
-  if (payload.ok === false) throw new Error(payload.error)
-  return payload.result
+function closeGate() {
+  gateKind = null
+  document.body.classList.remove('authing')
+  document.title = APP_TITLE
+  // Back at the app: its address is / and its hash, not whichever page we were on.
+  if (location.pathname !== '/') history.replaceState(null, '', '/' + location.hash)
 }
+
+/* Where somebody was going when they were sent to sign in, so signing in takes them there. Only an
+   address inside this app is accepted: a hash route, or an invite. Anything else is ignored. */
+function nextOf() {
+  const n = new URLSearchParams(location.search).get('next') || ''
+  return /^#[^\\s]*$/.test(n) || /^\\/join\\/[A-Za-z0-9_-]+$/.test(n) || /^\\/account(\\/(password|email))?$/.test(n) ? n : ''
+}
+const withNext = (path, next) => path + (next ? '?next=' + encodeURIComponent(next) : '')
+function goPath(path, replace) {
+  if (location.pathname + location.search === path) return
+  history[replace ? 'replaceState' : 'pushState'](null, '', path)
+}
+/* A link between the auth pages is a real link; this only makes following it not reload the app. */
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[data-page]')
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+  e.preventDefault()
+  goPath(a.getAttribute('href'))
+  boot()
+})
+window.addEventListener('popstate', () => { if (document.body.classList.contains('authing') || gateKind) boot() })
+
+const field = (id, label, type, extra, beside) =>
+  '<div class="field' + (type === 'password' ? ' has-peek' : '') + '"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" ' + (extra || '') + '>' +
+  (type === 'password' ? '<button class="peek" type="button" data-peek="' + id + '" aria-label="Show password">Show</button>' : '') + (beside || '') + '</div>'
+$('gate-card').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-peek]')
+  if (!b) return
+  const box = $(b.dataset.peek), show = box.type === 'password'
+  box.type = show ? 'text' : 'password'
+  b.textContent = show ? 'Hide' : 'Show'
+  b.setAttribute('aria-label', (show ? 'Hide' : 'Show') + ' password')
+  box.focus()
+})
+/* The one line for what went wrong, or, with good, what went right. */
+function gateSay(text, good) { $('gate-err').className = 'gate-err' + (good ? ' good' : ''); $('gate-err').textContent = text }
 
 /* One form, one submit, one place an error shows. */
 function gateForm(run) {
   const go = $('gate-go')
-  const submit = async () => {
-    $('gate-err').textContent = ''
+  const form = $('gate-card')
+  let busy = false
+  form.onsubmit = async (e) => {
+    e.preventDefault()
+    if (busy) return
+    busy = true
+    gateSay('')
     go.disabled = true
-    try { await run() } catch (err) { $('gate-err').textContent = err.message; go.disabled = false }
+    try { await run() } catch (err) { gateSay(err.message); go.disabled = false }
+    busy = false
   }
-  go.onclick = submit
-  $('gate-card').onkeydown = (e) => { if (e.key === 'Enter') submit() }
+  // The primary button submits the form; the others (sign out, continue) are buttons of their own.
+  go.type = 'submit'
 }
 
 function showSetup() {
-  openGate('setup', '<h3>Create your account</h3>' +
+  openGate('setup', '<h1>Create your account</h1>' +
     '<p>This is the first account on this Atelier. It becomes admin of every project already here.</p>' +
-    field('g-name', 'Your name') +
-    field('g-email', 'Email', 'email', 'autocomplete="username"') +
-    field('g-pass', 'Password (10 characters or more)', 'password', 'autocomplete="new-password"') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
-    '<div class="actions"><button class="btn primary" id="gate-go">Create account</button></div>')
+    field('g-name', 'Your name', 'text', 'autocomplete="name" required') +
+    field('g-email', 'Email', 'email', 'autocomplete="username" required') +
+    field('g-pass', 'Password', 'password', 'autocomplete="new-password" required') +
+    errLine + go('Create account'), 'Set up')
   gateForm(async () => {
-    await authPost('/api/auth.setup', { name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
-    boot()
+    await post('/api/auth.setup', { name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
+    afterSignIn()
   })
 }
 
 function showLogin(note) {
-  openGate('login', '<h3>Sign in</h3>' + (note ? '<p>' + esc(note) + '</p>' : '') +
-    field('g-email', 'Email', 'email', 'autocomplete="username"') +
-    field('g-pass', 'Password', 'password', 'autocomplete="current-password"') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
-    '<div class="actions"><button class="btn primary" id="gate-go">Sign in</button></div>' +
-    '<p class="gate-alt">New here? Ask an admin of a project for an invite link.</p>')
+  const next = nextOf()
+  openGate('login', '<h1>Sign in</h1>' + (note ? '<p>' + esc(note) + '</p>' : '') + googleButton(next) +
+    field('g-email', 'Email', 'email', 'autocomplete="username" required') +
+    field('g-pass', 'Password', 'password', 'autocomplete="current-password" required',
+      mailOn ? '<a class="beside" href="/forgot" data-page>Forgot your password?</a>' : '') +
+    errLine + go('Sign in') +
+    '<p class="gate-alt">New here? <a href="' + esc(withNext('/signup', next)) + '" data-page>Create an account</a></p>', 'Sign in')
+  gateSay(problem())
   gateForm(async () => {
-    await authPost('/api/auth.login', { email: $('g-email').value, password: $('g-pass').value })
-    boot()
+    await post('/api/auth.login', { email: $('g-email').value, password: $('g-pass').value })
+    afterSignIn()
   })
 }
 
+function showSignup() {
+  const next = nextOf()
+  openGate('signup', '<h1>Create an account</h1>' + googleButton(next) +
+    field('g-name', 'Your name', 'text', 'autocomplete="name" required') +
+    field('g-email', 'Email', 'email', 'autocomplete="username" required') +
+    field('g-pass', 'Password', 'password', 'autocomplete="new-password" required') +
+    errLine + go('Create account') +
+    '<p class="gate-alt">Already have one? <a href="' + esc(withNext('/signin', next)) + '" data-page>Sign in</a></p>', 'Create an account')
+  gateForm(async () => {
+    await post('/api/auth.signup', { name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
+    afterSignIn()
+  })
+}
+
+/* Signed in: go where they were headed (an app page or an invite), else to the app. */
+function afterSignIn() {
+  const next = nextOf()
+  history.replaceState(null, '', next && next[0] === '/' ? next : '/' + next)
+  boot()
+}
+
 async function showInvite(status) {
+  const token = inviteToken
   let info
-  try { info = await authPost('/api/auth.inviteInfo', { token: inviteToken }) }
+  try { info = await post('/api/auth.inviteInfo', { token }) }
   catch (err) {
-    openGate('invite', '<h3>This invite is not valid</h3><p>' + esc(err.message) + '</p>' +
-      '<div class="actions"><button class="btn primary" id="gate-go">Continue</button></div>')
-    $('gate-go').onclick = () => { inviteToken = ''; history.replaceState(null, '', location.pathname + location.hash); boot() }
+    openGate('invite', '<h1>This invite is not valid</h1><p>' + esc(err.message) + '</p>' +
+      '<div class="actions"><button class="btn primary" type="button" id="gate-go">Continue</button></div>', 'Invite')
+    $('gate-go').type = 'button'
+    $('gate-go').onclick = () => { inviteToken = ''; history.replaceState(null, '', '/'); boot() }
     return
   }
-  const role = info.role === 'admin' ? 'an admin' : 'a user'
-  const done = () => { inviteToken = ''; history.replaceState(null, '', location.pathname + location.hash); boot() }
+  const role = info.role === 'admin' ? 'an admin' : info.role === 'reporter' ? 'a reporter' : 'a user'
+  const done = () => { inviteToken = ''; history.replaceState(null, '', '/'); boot() }
   if (status.signedIn) {
-    openGate('invite', '<h3>Join ' + esc(info.project) + '</h3><p>You will be ' + role + ' of this project, as ' + esc(status.signedIn.email) + '.</p>' +
-      '<p class="gate-err" id="gate-err" role="alert"></p>' +
-      '<div class="actions"><button class="btn primary" id="gate-go">Join</button></div>')
-    return gateForm(async () => { await authPost('/api/auth.acceptInvite', { token: inviteToken }); done() })
+    openGate('invite', '<h1>Join ' + esc(info.project) + '</h1><p>You will be ' + role + ' of this project, as ' + esc(status.signedIn.email) + '.</p>' +
+      errLine + go('Join'), 'Join ' + info.project)
+    return gateForm(async () => { await post('/api/auth.acceptInvite', { token }); done() })
   }
-  openGate('invite', '<h3>Join ' + esc(info.project) + '</h3><p>You are invited as ' + role + '. Make an account to join.</p>' +
-    field('g-name', 'Your name') + field('g-email', 'Email', 'email', 'autocomplete="username"') +
-    field('g-pass', 'Password (10 characters or more)', 'password', 'autocomplete="new-password"') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
-    '<div class="actions"><button class="btn primary" id="gate-go">Create account and join</button></div>' +
-    '<p class="gate-alt">Already have an account? <button class="linkbtn" id="gate-signin">Sign in first</button></p>')
-  $('gate-signin').onclick = () => showLogin('Sign in, then you can join ' + info.project + '.')
+  openGate('invite', '<h1>Join ' + esc(info.project) + '</h1><p>You are invited as ' + role + '. Make an account to join.</p>' + googleButton('/join/' + token) +
+    field('g-name', 'Your name', 'text', 'autocomplete="name" required') + field('g-email', 'Email', 'email', 'autocomplete="username" required') +
+    field('g-pass', 'Password', 'password', 'autocomplete="new-password" required') +
+    errLine + go('Create account and join') +
+    '<p class="gate-alt">Already have an account? <a href="' + esc(withNext('/signin', '/join/' + token)) + '" data-page>Sign in to join</a></p>', 'Join ' + info.project)
   gateForm(async () => {
-    await authPost('/api/auth.acceptInvite', { token: inviteToken, name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
+    await post('/api/auth.acceptInvite', { token, name: $('g-name').value, email: $('g-email').value, password: $('g-pass').value })
     done()
   })
 }
 
+/* Pages a signed-in person opens over the app; a frame arriving must not replace one. */
+const ownPage = () => gateKind === 'account' || gateKind === 'mailed' || gateKind === 'invite'
+const errLine = '<p class="gate-err" id="gate-err" role="alert"></p>'
+const go = (label) => '<div class="actions"><button class="btn primary" id="gate-go">' + label + '</button></div>'
+
+/* Why Google brought somebody back without signing them in. The address carries only the key. */
+const PROBLEMS = {
+  google_off: 'Google sign-in is not set up here.',
+  google_cancelled: 'Google sign-in was cancelled.',
+  google_failed: 'Google sign-in did not work. Try again.',
+  google_link: 'That email already has an account. Sign in with your password, then connect Google from your account page.',
+  google_taken: 'That Google account is already connected to another account.',
+}
+const problem = () => PROBLEMS[new URLSearchParams(location.search).get('problem')] || ''
+const G_MARK = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.500c3.540 0 6.710 1.220 9.210 3.600l6.850-6.850C35.900 2.380 30.470 0 24 0 14.620 0 6.510 5.380 2.560 13.220l7.980 6.190C12.430 13.720 17.740 9.500 24 9.500z"/><path fill="#4285F4" d="M46.980 24.550c0-1.570-.150-3.090-.380-4.550H24v9.020h12.940c-.580 2.960-2.260 5.480-4.780 7.180l7.730 6c4.510-4.180 7.090-10.360 7.090-17.650z"/><path fill="#FBBC05" d="M10.530 28.590c-.480-1.450-.760-2.990-.760-4.590s.270-3.140.760-4.590l-7.980-6.190C.920 16.460 0 20.120 0 24c0 3.880.920 7.540 2.560 10.780l7.970-6.190z"/><path fill="#34A853" d="M24 48c6.480 0 11.930-2.130 15.890-5.810l-7.730-6c-2.150 1.450-4.920 2.300-8.160 2.300-6.260 0-11.570-4.220-13.470-9.910l-7.980 6.190C6.510 42.620 14.620 48 24 48z"/></svg>'
+const googleButton = (next) => googleOn
+  ? '<a class="btn g-btn" href="/auth/google/start' + (next ? '?next=' + encodeURIComponent(next) : '') + '">' + G_MARK + 'Continue with Google</a><div class="or">or</div>' : ''
+
+function showForgot() {
+  openGate('forgot', '<h1>Reset your password</h1><p>We will email you a link to choose a new one.</p>' +
+    field('g-email', 'Email', 'email', 'autocomplete="username" required') + errLine + go('Email me a link') +
+    '<p class="gate-alt"><a href="/signin" data-page>Back to sign in</a></p>', 'Reset your password')
+  gateForm(async () => {
+    const email = $('g-email').value
+    await post('/api/auth.forgot', { email })
+    openGate('forgot', '<h1>Check your email</h1><p>If ' + esc(email) + ' has an account, a link is on its way. It works for an hour.</p>' +
+      '<p class="gate-alt"><a href="/signin" data-page>Back to sign in</a></p>', 'Check your email')
+  })
+}
+
+/* What a link in an email opens. Opening it changes nothing: mail scanners open links too, so the
+   person presses the button. */
+async function showMailed(page, token) {
+  let info
+  try {
+    info = await post('/api/auth.linkInfo', { token })
+    if ((info.kind === 'reset') !== (page === 'reset')) throw new Error('this link is not valid any more')
+  } catch (err) {
+    openGate('mailed', '<h1>This link does not work</h1><p>It was already used, or it is too old.</p>' +
+      '<p class="gate-alt"><a href="' + (page === 'reset' ? '/forgot' : '/account') + '" data-page>Get a new one</a></p>', 'Link')
+    return
+  }
+  if (page === 'reset') {
+    openGate('mailed', '<h1>Choose a new password</h1><p>For ' + esc(info.email) + '. Every other device is signed out.</p>' +
+      '<input type="hidden" autocomplete="username" value="' + esc(info.email) + '">' +
+      field('g-pass', 'New password', 'password', 'autocomplete="new-password" required') + errLine + go('Change password'), 'New password')
+    $('g-pass').focus()
+    return gateForm(async () => {
+      await post('/api/auth.reset', { token, password: $('g-pass').value })
+      history.replaceState(null, '', '/'); gateKind = null; boot()
+    })
+  }
+  openGate('mailed', '<h1>Confirm your email</h1><p>' + esc(info.email) + '</p>' + errLine + go('Confirm'), 'Confirm your email')
+  gateForm(async () => {
+    await post('/api/auth.verify', { token })
+    openGate('mailed', '<h1>Email confirmed</h1><p>' + esc(info.email) + '</p><p class="gate-alt"><a href="/" data-page>Continue</a></p>', 'Email confirmed')
+  })
+}
+
+async function resend(button) {
+  button.disabled = true
+  try { await post('/api/auth.sendVerification'); gateSay(''); button.textContent = 'Sent' }
+  catch (err) { gateSay(err.message); button.disabled = false }
+}
+
+/* A new account with no project: the address is confirmed before it can make one. */
+function showConfirm(me) {
+  goPath('/welcome', true)
+  openGate('confirm', '<h1>Confirm your email</h1><p>We sent a link to ' + esc(me.email) + '. Open it to continue.</p>' + errLine +
+    '<div class="actions"><button class="btn primary" type="button" id="gate-resend">Send it again</button>' +
+    '<button class="btn" type="button" id="gate-out">Sign out</button></div>' +
+    '<p class="gate-alt">Wrong address? <a href="/account/email" data-page>Change it</a></p>', 'Confirm your email')
+  $('gate-resend').onclick = () => resend($('gate-resend'))
+  $('gate-out').onclick = signOut
+}
+
+function showAccount(me, path) {
+  const back = '<p class="gate-alt"><a href="/account" data-page>Back</a></p>'
+  if (path === '/account/password') {
+    openGate('account', '<h1>Change password</h1>' +
+      field('g-now', 'Current password', 'password', 'autocomplete="current-password" required') +
+      field('g-pass', 'New password', 'password', 'autocomplete="new-password" required') + errLine + go('Change password') + back, 'Change password')
+    return gateForm(async () => {
+      await post('/api/auth.changePassword', { current: $('g-now').value, password: $('g-pass').value })
+      openGate('account', '<h1>Password changed</h1><p>Every other device was signed out.</p>' + back, 'Password changed')
+    })
+  }
+  if (path === '/account/email' && mailOn) {
+    openGate('account', '<h1>Change email</h1><p>It changes when you open the link we send to the new address.</p>' +
+      field('g-email', 'New email', 'email', 'autocomplete="email" required') +
+      field('g-pass', 'Password', 'password', 'autocomplete="current-password" required') + errLine + go('Send the link') + back, 'Change email')
+    return gateForm(async () => {
+      const r = await post('/api/auth.changeEmail', { email: $('g-email').value, password: $('g-pass').value })
+      openGate('account', '<h1>Check your email</h1><p>Open the link we sent to ' + esc(r.sentTo) + '.</p>' + back, 'Check your email')
+    })
+  }
+  const row = (name, value, action) => '<div><span><b>' + name + '</b>' + value + '</span>' + action + '</div>'
+  openGate('account', '<h1>' + esc(me.name) + '</h1>' + errLine +
+    '<div class="set">' +
+    row('Email', esc(me.email) + (me.verified ? '' : ' (not confirmed)'),
+      !me.verified ? '<button class="btn" type="button" id="gate-resend">Send the link</button>'
+        : mailOn && me.password ? '<a class="btn" href="/account/email" data-page>Change</a>' : '') +
+    (me.password ? row('Password', 'Set', '<a class="btn" href="/account/password" data-page>Change</a>')
+      : mailOn ? row('Password', 'Not set', '<a class="btn" href="/forgot" id="set-pass">Set a password</a>') : '') +
+    (me.google ? row('Google', esc(me.google), me.password ? '<button class="btn" type="button" id="g-off">Disconnect</button>' : '')
+      : googleOn ? row('Google', 'Not connected', '<a class="btn" href="/auth/google/start?link=1">Connect Google</a>') : '') +
+    '</div>' +
+    (!me.verified && mailOn && me.password ? '<p class="gate-alt">Wrong address? <a href="/account/email" data-page>Change it</a></p>' : '') +
+    '<p class="gate-alt"><a href="/" data-page>Back to Atelier</a></p>', 'Account')
+  gateSay(problem())
+  if ($('gate-resend')) $('gate-resend').onclick = () => resend($('gate-resend'))
+  if ($('g-off')) $('g-off').onclick = async () => {
+    try { await post('/api/auth.disconnectGoogle'); boot() } catch (err) { gateSay(err.message) }
+  }
+  // No password yet: the link that resets one also sets the first.
+  if ($('set-pass')) $('set-pass').onclick = async (e) => {
+    e.preventDefault()
+    try { await post('/api/auth.forgot', { email: me.email }); gateSay('We sent a link to ' + me.email + '.', true) }
+    catch (err) { gateSay(err.message) }
+  }
+}
+
 function showNoProject() {
-  openGate('noproject', '<h3>You are not in a project</h3>' +
+  goPath('/welcome', true)
+  openGate('noproject', '<h1>You are not in a project</h1>' +
     '<p>Make one, or open an invite link an admin sent you.</p>' +
     field('g-name', 'Project name') +
-    '<p class="gate-err" id="gate-err" role="alert"></p>' +
+    errLine +
     '<div class="actions"><button class="btn primary" id="gate-go">Create project</button>' +
-    '<button class="btn" id="gate-out">Sign out</button></div>')
+    '<button class="btn" type="button" id="gate-out">Sign out</button></div>', 'Welcome')
   $('gate-out').onclick = signOut
   gateForm(async () => {
     const made = await post('/api/projects.create', { name: $('g-name').value })
@@ -3393,34 +4357,68 @@ function showNoProject() {
 
 /* Where a page load, a sign-in and a lost session all end up: ask the daemon who
    this is, and show whichever screen the answer calls for. */
-async function boot() {
-  let status
-  try { status = await authPost('/api/auth.status') }
+async function boot(known) {
+  let status = known && known.status
+  try { if (!status) status = await post('/api/auth.status') }
   catch (err) {
-    openGate('down', '<h3>Cannot reach Atelier</h3><p>' + esc(err.message) + '</p>')
+    openGate('down', '<h1>Cannot reach Atelier</h1><p>' + esc(err.message) + '</p>', 'Offline')
     return setTimeout(boot, 3000)
   }
-  if (inviteToken) return showInvite(status)
-  if (!status.accounts) return showSetup()
-  if (!status.signedIn) return showLogin()
-  if (gateKind !== 'noproject') closeGate()
+  mailOn = !!status.mail
+  googleOn = !!status.google
+  // Sent here from an address with a # of its own, which only the browser knew.
+  if (!status.signedIn && location.pathname === '/signin' && location.hash) goPath(withNext('/signin', location.hash), true)
+  const path = location.pathname
+  const mailed = /^\\/(reset|verify)\\/([A-Za-z0-9_-]+)$/.exec(path)
+  if (mailed) return showMailed(mailed[1], mailed[2])
+  const joining = /^\\/join\\/([A-Za-z0-9_-]+)$/.exec(path)
+  // An invite link from before the invite had a page of its own.
+  const legacy = new URLSearchParams(location.search).get('invite')
+  if (legacy) { history.replaceState(null, '', '/join/' + encodeURIComponent(legacy)); return boot() }
+  if (joining) { inviteToken = joining[1]; return showInvite(status) }
+  if (!status.accounts) { goPath('/setup', true); return showSetup() }
+  if (!status.signedIn) {
+    stopAll()
+    if (path === '/signup') return showSignup()
+    if (path === '/signin') return showLogin()
+    if (path === '/forgot') return showForgot()
+    // Anywhere else needs a person: send them to sign in, remembering where they were going.
+    goPath(withNext('/signin', location.hash && location.pathname === '/' ? location.hash : path.indexOf('/account') === 0 ? path : ''), true)
+    return showLogin()
+  }
+  // Signed in, these pages have nothing for them.
+  if (path === '/signin' || path === '/signup' || path === '/setup' || path === '/forgot') {
+    const next = nextOf()
+    history.replaceState(null, '', next && next[0] === '/' ? next : '/' + next)
+    return boot()
+  }
+  if (path.indexOf('/account') === 0) return showAccount(status.signedIn, path)
+  if (gateKind !== 'noproject' && gateKind !== 'confirm') {
+    if (latest && !latest.noProject) closeGate()
+    else gateKind = null
+  }
+  if (known && known.frame) render(known.frame)
   if (source) source.close()
   source = new EventSource('/events')
   source.onmessage = (e) => { render(JSON.parse(e.data)) }
   // A refused stream does not retry on its own. Ask again who we are: still
   // signed in, it reconnects; signed out, the sign-in screen appears.
-  source.onerror = () => { if (source.readyState === 2) setTimeout(boot, 2000) }
+  source.onerror = () => { if (source && source.readyState === 2) setTimeout(boot, 2000) }
 }
 
 async function signOut() {
   try { await post('/api/auth.logout') } catch (e) { /* already signed out */ }
-  if (source) { source.close(); source = null }
-  latest = null
+  stopAll()
+  gateKind = null
+  history.replaceState(null, '', '/signin')
   boot()
 }
 $('signout').onclick = signOut
 
-boot()
+// The daemon knew who this is from the cookie and sent the answer with the page, so nothing is asked and
+// nothing is drawn that then turns out to be wrong. Later calls, after signing in or out, ask.
+boot(JSON.parse($('start').textContent))
 </script>
+<i id="drawn" hidden></i>
 </body>
 </html>`

@@ -12,7 +12,8 @@
  * watch them work and infer what they meant.
  */
 import { MSG } from './protocol.js'
-import { candidates, getBackend, probe, socketUrl } from './backend.js'
+import { BACKEND, SOCKET_URL, accessToken, callDaemon, dropSession, getSession, isSignedOut, nobodySignedIn, probe, saveSession, unreachable, hasAgreed } from './backend.js'
+import { initQa, handleQa, syncQa, wireQaListeners } from './qa/worker.js'
 import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, registerExploreListeners, setExplore, adoptTab, releaseTab } from './explore.js'
 
 /** Breadcrumbs. An MV3 worker with a silent console is indistinguishable from a
@@ -20,8 +21,6 @@ import { closeAllExplored, exploreAllowed, exploreSummary, handleExplore, regist
 const log = (...a) => console.log('[atelier]', ...a)
 
 let socket = null
-/** The origin of the daemon we are talking to, once found: `http://127.0.0.1:7717` or whatever was configured. */
-let port = null
 /** Latest daemon state, mirrored so the popup opens instantly. */
 let state = { jobs: [], drafts: 0, workflows: [] }
 /* Recording state is NOT held here — see getRecording()/setRecording(). A module
@@ -47,58 +46,87 @@ async function identity() {
 /* -------------------------------------------------------------- session */
 
 /**
- * Once the daemon has accounts, a browser is somebody's. The session token is
- * what says whose; it lives in chrome.storage.local, which outlives the worker
- * and the browser, and is sent as a header on every request and in the
- * WebSocket hello (a WebSocket cannot carry headers).
+ * Once the daemon has accounts, a browser is somebody's. backend.js keeps the
+ * tokens that say whose and puts one on every request; the WebSocket hello
+ * carries one itself, because a socket has no headers.
  */
-async function sessionToken() {
-  return (await chrome.storage.local.get('session')).session || ''
-}
-
-async function authHeaders() {
-  const token = await sessionToken()
-  return token ? { 'x-atelier-session': token } : {}
-}
 
 /** Sign in as a person. The token comes back in the body, because this is not a page and holds no cookie. */
-async function login(email, password) {
-  if (!port) port = await probePort()
-  if (!port) return { error: probeFailure || 'the Atelier daemon is not running' }
+const login = (email, password) => signIn('/api/auth.login', { email, password })
+
+/** Trade something for a sign-in, and start using it. */
+async function signIn(path, body) {
   try {
-    const res = await fetch(`${port}/api/auth.login`, {
-      method: 'POST',
-      credentials: 'omit',
+    const res = await callDaemon(path, {
+      open: true,
       headers: { 'content-type': 'application/json', 'x-atelier-client': 'extension' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(body),
     })
     const payload = await res.json()
-    if (!res.ok || payload.ok === false || !payload.result?.token) return { error: payload.error || `daemon returned ${res.status}` }
-    await chrome.storage.local.set({ session: payload.result.token })
+    if (!res.ok || payload.ok === false || !payload.result?.refresh) return { error: payload.error || `daemon returned ${res.status}` }
+    await saveSession(payload.result)
     await reconnect()
+    syncQa({ force: true })
     return { ok: true, name: payload.result.account?.name ?? '' }
   } catch (e) {
-    return { error: String(e?.message || e) }
+    return { error: unreachable(e) }
   }
+}
+
+const GOOGLE_PROBLEMS = {
+  google_off: 'Google sign-in is not set up on this server.',
+  google_link: 'That email already has an account. Sign in with your password, then connect Google from your account page.',
+  google_cancelled: 'Google sign-in was cancelled.',
+}
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+/**
+ * Google, in a window Chrome opens for it and closes when it comes back to this extension's own
+ * address. Run here because the popup is gone the moment that window appears; what went wrong is
+ * left for the popup to say when it is opened next.
+ */
+async function loginWithGoogle() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)))
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))
+  const ask = new URLSearchParams({ return: chrome.identity.getRedirectURL(), challenge })
+  let res
+  try {
+    const url = await chrome.identity.launchWebAuthFlow({ url: `${BACKEND}/auth/google/start?${ask}`, interactive: true })
+    const back = new URL(url).searchParams
+    res = back.get('code')
+      ? await signIn('/api/auth.exchange', { code: back.get('code'), verifier })
+      : { error: GOOGLE_PROBLEMS[back.get('error')] ?? 'Google sign-in did not work. Try again.' }
+  } catch {
+    // Chrome says the same for a closed window and a page that would not load.
+    res = { error: 'Google sign-in was not finished.' }
+  }
+  if (res.error) await chrome.storage.session.set({ googleProblem: res.error })
+  return res
 }
 
 async function logout() {
-  const headers = { 'content-type': 'application/json', ...(await authHeaders()) }
-  if (port) await fetch(`${port}/api/auth.logout`, { credentials: 'omit', method: 'POST', headers, body: '{}' }).catch(() => {})
-  await chrome.storage.local.remove('session')
-  await reconnect()
+  await callDaemon('/api/auth.logout', { headers: { 'content-type': 'application/json' }, body: '{}', timeout: 5000 }).catch(() => {})
+  await dropSession()
 }
 
-/** A new backend is a new daemon: forget where the old one was and connect to the one now chosen. */
+/** However it came about, being signed out ends everything that talks to the daemon. */
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.backend) {
-    port = null
-    reconnect()
-  }
+  if (area !== 'local' || !changes.signedOut?.newValue) return
+  const old = socket
+  socket = null
+  old?.close()
+  setBadge('', '')
+  syncQa({ force: true })
+  chrome.runtime.sendMessage({ t: 'panel.connection', connected: false, signIn: true }).catch(() => {})
 })
+
+/** Left by versions that could be pointed at another daemon. */
+chrome.storage.local.remove('backend')
 
 /** Drop the socket and open one that carries the current session. */
 async function reconnect() {
+  // One still opening was given the session as it was, so let it finish and replace it.
+  await connecting?.catch(() => {})
   const old = socket
   socket = null
   try {
@@ -111,38 +139,37 @@ async function reconnect() {
 
 /* ----------------------------------------------------------- connection */
 
-/** Why the last probe failed, for whoever asks the worker why it is not connected. */
-let probeFailure = ''
+/** The connection being opened, if one is. The alarm, start-up and signing in can all ask
+ *  at once, and the check before a socket exists takes a round trip: two sockets would
+ *  both be listened to and every command would be carried out twice. */
+let connecting = null
 
-async function probePort() {
-  probeFailure = ''
-  for (const candidate of candidates(await getBackend())) {
-    const found = await probe(candidate)
-    if (found.ok) return candidate
-    probeFailure = found.error
-  }
-  return null
+function connect() {
+  if (socket && socket.readyState <= WebSocket.OPEN) return Promise.resolve()
+  return (connecting ??= open().finally(() => { connecting = null }))
 }
 
-async function connect() {
-  if (socket && socket.readyState <= WebSocket.OPEN) {
-    // Already connected or connecting; nothing to do, and `port` is whatever
-    // found this socket. Do not re-probe — that is what used to null it out.
-    return
-  }
+/** A proxy closes a socket nobody uses, and Chrome stops a worker nobody talks to. */
+setInterval(() => send({ t: MSG.PING }), 20_000)
 
-  port = await probePort()
-  if (!port) {
-    setBadge('', '')
-    return
-  }
+async function open() {
+  // Signed out, there is nothing to open and nobody to open it for.
+  if (await isSignedOut() || !(await hasAgreed())) return
+  if (!(await probe()).ok) return setBadge('', '')
 
   const { profileId, label } = await identity()
-  const session = await sessionToken()
-  socket = new WebSocket(socketUrl(port))
+  let session
+  try {
+    session = await accessToken()
+  } catch (e) {
+    return log('not connecting:', e.message)
+  }
+  // Signed out while the token was on its way.
+  if (await isSignedOut()) return
+  socket = new WebSocket(SOCKET_URL)
 
   socket.addEventListener('open', () => {
-    log('connected to daemon on', port)
+    log('connected to', BACKEND)
     exploreAllowed().then((explore) =>
       send({ t: MSG.HELLO, profileId, label, browser: 'chrome', version: chrome.runtime.getManifest().version, explore, session }),
     )
@@ -171,10 +198,10 @@ async function connect() {
       setBadge('', '')
       chrome.runtime.sendMessage({ t: 'panel.connection', connected: false }).catch(() => {})
     }
-    // 4001 is the daemon saying it wants a person: accounts are on and this
-    // browser has not signed in (or its session ended). The popup shows the
-    // form; nothing here retries faster than the keepalive already does.
-    if (e.code === 4001) chrome.runtime.sendMessage({ t: 'panel.connection', connected: false, signIn: true }).catch(() => {})
+    // 4001 is the daemon saying it wants a person. With a sign-in, ask whether it still
+    // stands: if so the keepalive reconnects with a new token, and if not that signs us
+    // out. Without one there is nothing to ask.
+    if (e.code === 4001) (session ? accessToken(session) : nobodySignedIn()).catch(() => {})
     log('socket closed', e.code || '')
   })
   socket.addEventListener('error', () => {
@@ -193,10 +220,8 @@ function send(msg) {
 /**
  * Whether we are actually talking to the daemon *right now*.
  *
- * Derived from the socket rather than from `port`, which only records that an
- * HTTP probe once succeeded — a single failed probe used to leave `port` null
- * while the socket was still open, and the popup would report "not connected"
- * about a working connection.
+ * Derived from the socket, not from whether an HTTP request last got through: one
+ * that failed used to have the popup report "not connected" about a working socket.
  */
 function isConnected() {
   return socket?.readyState === WebSocket.OPEN
@@ -243,11 +268,9 @@ function notifyBlocked(job) {
 chrome.notifications.onClicked.addListener((id) => {
   if (!id.startsWith('atelier:')) return
   chrome.notifications.clear(id)
-  // A popup can only be opened from a user gesture, and a notification click is
-  // not one Chrome will accept everywhere — so this is attempted and allowed to
-  // fail. The badge is what actually carries a parked job to the person; the
-  // notification is the nudge, not the only signal.
-  chrome.action.openPopup?.().catch(() => {})
+  // Where a parked job is resumed or cancelled. The badge is what carries it to the
+  // person after this; the notification is the nudge, not the only signal.
+  chrome.tabs.create({ url: `${BACKEND}/#warnings` })
 })
 
 /* ------------------------------------------------------ daemon messages */
@@ -416,16 +439,14 @@ async function upload(jobId, workflowName, capture) {
     mime = blob.type || 'image/png'
   }
 
-  await fetch(`${port}/upload`, {
-    method: 'POST',
-    credentials: 'omit',
+  const res = await callDaemon('/upload', {
     body: blob,
     headers: {
       'x-atelier-job': jobId,
       'x-atelier-mime': mime,
-      ...(await authHeaders()),
     },
   })
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `the capture could not be saved (${res.status})`)
 }
 
 /* ----------------------------------------------------------- permissions */
@@ -457,26 +478,15 @@ async function hasOrigins(origins) {
 /** Anything that wants a reply the caller can act on goes through the daemon's
  *  control API rather than the socket. */
 async function daemon(path, body) {
-  if (!port) port = await probePort()
-  if (!port) return { error: probeFailure || 'the Atelier daemon is not running' }
   try {
-    // Never the dashboard's cookie. A person signed in to the dashboard in this
-    // same browser leaves one for this host, and an extension with host access
-    // sends it too; the daemon refuses a cookie-borne write that lacks the page
-    // header, so every call answered 403 and the popup said the daemon was down.
-    // The extension's own session is a header.
-    const res = await fetch(`${port}${path}`, {
-      method: 'POST',
-      credentials: 'omit',
-      headers: { 'content-type': 'application/json', ...(await authHeaders()) },
-      body: JSON.stringify(body ?? {}),
-    })
+    const res = await callDaemon(path, { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
     const payload = await res.json()
-    // 401 is an answer, not a transport failure: the popup shows the sign-in form.
-    if (!res.ok || payload.ok === false) return { error: payload.error || `daemon returned ${res.status}`, signIn: res.status === 401 }
+    if (!res.ok || payload.ok === false) return { error: payload.error || `daemon returned ${res.status}` }
     return { ok: true, result: payload.result }
   } catch (e) {
-    return { error: String(e?.message || e) }
+    // Signed out is an answer, not a transport failure: the popup shows the sign-in form.
+    if (e.signIn) return { error: e.message, signIn: true }
+    return { error: unreachable(e) }
   }
 }
 
@@ -813,7 +823,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
     }
     try {
-      await route(msg, reply)
+      await route(msg, reply, sender)
     } catch (e) {
       log('handler failed', msg?.t, e)
       reply({ error: String(e?.message || e) })
@@ -825,7 +835,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true
 })
 
-async function route(msg, sendResponse) {
+async function route(msg, sendResponse, sender = {}) {
   switch (msg.t) {
     case 'panel.hello': {
       try {
@@ -844,7 +854,6 @@ async function route(msg, sendResponse) {
         // been recycled since the recording started.
         recording: await getRecording(),
         connected: isConnected(),
-        port,
       })
       break
     }
@@ -926,8 +935,16 @@ async function route(msg, sendResponse) {
     case 'panel.daemon':
       sendResponse(await daemon(msg.path, msg.body))
       break
+    case 'panel.qa.status':
+    case 'panel.qa.set':
+    case 'panel.qa.sync':
+      await handleQa(msg, {}, sendResponse)
+      break
     case 'panel.login':
       sendResponse(await login(String(msg.email ?? ''), String(msg.password ?? '')))
+      break
+    case 'panel.google':
+      sendResponse(await loginWithGoogle())
       break
     case 'panel.logout':
       await logout()
@@ -937,6 +954,7 @@ async function route(msg, sendResponse) {
       sendResponse(await daemon('/api/workflows.activate', { name: msg.name }))
       break
     default:
+      if (String(msg.t).startsWith('qa.') && (await handleQa(msg, sender, sendResponse)) !== false) break
       sendResponse({ ok: false })
   }
 }
@@ -951,6 +969,17 @@ chrome.runtime.onInstalled.addListener(() => {
 })
 chrome.runtime.onStartup.addListener(connect)
 registerExploreListeners(send)
-chrome.alarms.onAlarm.addListener(connect)
+chrome.alarms.onAlarm.addListener(() => {
+  connect()
+  syncQa()
+})
+
+initQa({
+  daemon: (path, body) => daemon(path, body),
+  hasSession: async () => !!(await getSession()),
+  backendOrigin: async () => BACKEND,
+})
+wireQaListeners()
+syncQa({ force: true })
 
 connect()

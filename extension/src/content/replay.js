@@ -31,7 +31,7 @@
    * so the step would fail on a selector that was matching the right element
    * all along, two nodes further down the document.
    */
-  const ours = (el) => !!el?.closest?.('#atelier-root')
+  const ours = (el) => !!el?.closest?.('#atelier-root, #atelier-qa-root, #atelier-toast')
 
   /** Resolve a selector candidate to an element. Strategies are tried by the
    *  caller in score order; this just knows how to run one. */

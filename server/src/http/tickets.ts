@@ -1,0 +1,259 @@
+/**
+ * Tickets: what a person files from a page, and what an agent does about it.
+ *
+ * Filing is a person's act, from a page, so `tickets.create` refuses an agent.
+ * Everything after that is shared: a person or an agent reads, comments and moves
+ * a ticket on, and every change records who made it. A reporter — a customer or a
+ * tester outside the team — reaches only the tickets they filed, and may only shut
+ * or reopen those.
+ */
+import * as repo from '../db/repo.ts'
+import * as accounts from '../db/accounts.ts'
+import * as store from '../db/tickets.ts'
+import * as assets from '../core/assets.ts'
+import { displayTitle, hostMatches, isKind, isPriority, normalisePattern } from '../core/tickets.ts'
+import { roleFor, type Caller } from './accounts.ts'
+import type { Role } from '../core/auth.ts'
+
+const missing = (name: string) => {
+  throw new Error(`${name} is required`)
+}
+
+const MAX_SHOT = 8 * 1024 * 1024
+const MAX_JSON = 200_000
+
+/** A ticket as it is shown: the title it has or the one composed for it, and what a screenshot is called. */
+export function ticketView(t: store.Ticket) {
+  const title = displayTitle(t)
+  return {
+    id: t.id, number: t.number, ref: `T-${t.number}`, kind: t.kind, status: t.status, priority: t.priority,
+    title: title.text, titleStandingIn: title.standingIn, written: t.title, description: t.description,
+    url: t.url, pageTitle: t.pageTitle, host: t.host, selection: t.selection, env: t.env, errors: t.errors,
+    screenshots: t.screenshots, reporter: t.reporter, reporterId: t.reporterId, assignee: t.assignee,
+    createdAt: t.createdAt, updatedAt: t.updatedAt,
+  }
+}
+
+type Who = { kind: 'person' | 'agent'; id: string | null; name: string; role: Role | null; accountId: string | null }
+
+function whoIs(caller: Caller | undefined, projectId: string, said?: unknown): Who {
+  if (caller?.kind === 'account') {
+    return { kind: 'person', id: caller.account.id, name: caller.account.name, role: roleFor(caller, projectId), accountId: caller.account.id }
+  }
+  if (caller?.kind === 'agent') {
+    const owner = caller.accountId ? accounts.getAccount(caller.accountId) : null
+    return { kind: 'agent', id: caller.accountId, name: owner ? `${owner.name}'s agent` : 'an agent', role: 'user', accountId: caller.accountId }
+  }
+  // Before accounts exist nobody is signed in: a person says who they are, or is left unnamed.
+  return { kind: 'person', id: null, name: String(said ?? '').trim().slice(0, 80) || 'Someone', role: 'admin', accountId: null }
+}
+
+/** A ticket this person may reach: in the project, and for a reporter, their own. */
+function reach(id: unknown, who: Who): store.Ticket {
+  const project = repo.activeProject()
+  const t = store.findTicket(project.id, id ?? missing('id'))
+  if (!t || (who.role === 'reporter' && t.reporterId !== who.accountId)) throw new Error('no such ticket')
+  return t
+}
+
+/** Only the person who filed it. Not an admin, and not that person's agent. */
+const filedBy = (t: store.Ticket, who: Who) => who.kind === 'person' && t.reporterId === who.accountId
+
+/** What the person who filed it may do from where they read it: take it back until it is
+ *  moved, and answer whoever is working on it after that. */
+const owned = (t: store.Ticket, who: Who) => {
+  const mine = filedBy(t, who), untouched = mine && store.neverMoved(t)
+  return { canDelete: untouched, canComment: mine && !untouched }
+}
+
+const list = (v: unknown): string[] => (Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v]).map(String)
+
+function projectCards(caller: Caller | undefined) {
+  if (caller?.kind === 'account') return accounts.projectsOf(caller.account.id).map(({ project, role }) => ({ id: project.id, name: project.name, role }))
+  if (caller?.kind === 'agent') return []
+  return repo.listProjects().map((p) => ({ id: p.id, name: p.name, role: 'admin' as Role }))
+}
+
+function teamOnly(caller: Caller | undefined) {
+  if (caller?.kind === 'agent') throw new Error('the board\'s columns are arranged by a person')
+}
+
+export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller) => unknown> = {
+  /** What the extension needs to draw the button: every project this person is in, with its sites and their role there. */
+  '/api/qa.config': (_b, _d, caller) => {
+    if (caller?.kind === 'agent') throw new Error('this is for the browser extension')
+    return {
+      accounts: accounts.accountsExist(),
+      projects: projectCards(caller).map((p) => ({ ...p, domains: store.qaDomains(p.id) })),
+    }
+  },
+
+  '/api/qa.domains.get': () => ({ domains: store.qaDomains(repo.activeProject().id) }),
+
+  '/api/qa.domains.set': (b) => {
+    const input = Array.isArray(b?.domains) ? b.domains : missing('domains')
+    const patterns: string[] = []
+    for (const raw of input) {
+      const n = normalisePattern(raw)
+      if ('error' in n) throw new Error(n.error)
+      patterns.push(n.pattern)
+    }
+    return { domains: store.setQaDomains(repo.activeProject().id, patterns) }
+  },
+
+  '/api/tickets.create': (b, _d, caller) => {
+    if (caller?.kind === 'agent') throw new Error('tickets are filed by a person, from a page')
+    const project = repo.activeProject()
+    const who = whoIs(caller, project.id, b?.reporterName)
+    const url = String(b?.url ?? missing('url'))
+    let host = ''
+    try {
+      host = new URL(url).host
+    } catch {
+      throw new Error('url is not an address')
+    }
+    if (!hostMatches(host, store.qaDomains(project.id))) {
+      throw new Error(`${host} is not one of this project's QA sites. An admin can add it in the extension popup or the project settings.`)
+    }
+    const kind = isKind(b?.kind) ? b.kind : 'bug'
+    const title = String(b?.title ?? '').trim().slice(0, 200)
+    const description = String(b?.description ?? '').trim().slice(0, 20_000)
+    if (!title && !description && !b?.selection) throw new Error('say something about it, or point at something')
+    const env = b?.env && typeof b.env === 'object' ? b.env : {}
+    const errors = Array.isArray(b?.errors) ? b.errors.slice(0, 50) : []
+    const selection = b?.selection && typeof b.selection === 'object' ? b.selection : null
+    if (JSON.stringify([env, errors, selection]).length > MAX_JSON) throw new Error('the page details are too large')
+    const shots: Array<{ assetId: string; role: string }> = []
+    for (const s of Array.isArray(b?.screenshots) ? b.screenshots.slice(0, 4) : []) {
+      const mime = /^image\/(png|jpeg|webp)$/.test(String(s?.mime)) ? String(s.mime) : 'image/png'
+      const data = Buffer.from(String(s?.base64 ?? ''), 'base64')
+      if (!data.length) continue
+      if (data.length > MAX_SHOT) throw new Error('a screenshot is larger than 8 MB')
+      const asset = assets.store(data, { mime, description: `Ticket screenshot (${String(s?.role ?? 'page').slice(0, 20)}) from ${host}` }, project.id)
+      shots.push({ assetId: asset.id, role: String(s?.role ?? 'page').slice(0, 20) })
+    }
+    const t = store.createTicket({
+      projectId: project.id, kind, priority: isPriority(b?.priority) ? b.priority : 'normal', title, description, url,
+      pageTitle: String(b?.pageTitle ?? '').slice(0, 300), selection, env, errors, screenshots: shots,
+      reporterId: who.accountId, reporter: who.name,
+    })
+    return ticketView(t)
+  },
+
+  '/api/tickets.list': (b, _d, caller) => {
+    const project = repo.activeProject()
+    const who = whoIs(caller, project.id)
+    const status = list(b?.status).map((x) => store.resolveStatus(project.id, x)?.name).filter((x): x is string => !!x)
+    const kind = list(b?.kind).filter(isKind)
+    const mine = who.role === 'reporter' || b?.mine === true
+    const r = store.listTickets(project.id, {
+      ...(status.length ? { status } : {}), ...(b?.open === true ? { open: true } : {}), ...(kind.length ? { kind } : {}),
+      ...(typeof b?.host === 'string' && b.host ? { host: b.host } : {}),
+      ...(typeof b?.text === 'string' ? { text: b.text } : {}),
+      ...(typeof b?.assignee === 'string' ? { assignee: b.assignee } : {}),
+      ...(typeof b?.since === 'string' ? { since: b.since } : {}),
+      ...(mine && who.accountId ? { reporterId: who.accountId } : {}),
+      ...(typeof b?.limit === 'number' ? { limit: b.limit } : {}), ...(typeof b?.offset === 'number' ? { offset: b.offset } : {}),
+    })
+    return {
+      tickets: r.tickets.map((t) => ({ ...ticketView(t), ...owned(t, who) })), total: r.total,
+      counts: store.countsByStatus(project.id, mine && who.accountId ? who.accountId : undefined),
+      hosts: store.hostsOf(project.id, mine && who.accountId ? who.accountId : undefined),
+      statuses: store.statuses(project.id),
+    }
+  },
+
+  '/api/tickets.get': (b, _d, caller) => {
+    const who = whoIs(caller, repo.activeProject().id)
+    const t = reach(b?.id, who)
+    // The pictures themselves, for an agent that cannot fetch an address behind a session.
+    const images = b?.images === true
+      ? t.screenshots.flatMap((s) => {
+          const a = repo.getProjectAsset(s.assetId, t.projectId)
+          return a ? [{ role: s.role, mime: a.mime, base64: assets.read(a).toString('base64') }] : []
+        })
+      : undefined
+    return {
+      ...ticketView(t),
+      ...owned(t, who),
+      ...(images ? { images } : {}),
+      events: store.events(t.id).map((e) => ({
+        id: e.id, by: e.author, byKind: e.authorKind, body: e.body, from: e.fromStatus, to: e.toStatus, at: e.createdAt,
+      })),
+    }
+  },
+
+  '/api/tickets.update': (b, _d, caller) => {
+    const project = repo.activeProject()
+    const who = whoIs(caller, project.id)
+    const t = reach(b?.id, who)
+    const patch: store.Patch = {}
+    const columns = store.statuses(project.id)
+    const named = (v: unknown) => store.resolveStatus(project.id, v) ?? (() => { throw new Error(`status is one of: ${columns.map((c) => c.name).join(', ')}`) })()
+    if (b?.status !== undefined) patch.status = named(b.status).name
+    if (b?.priority !== undefined) {
+      if (!isPriority(b.priority)) throw new Error('priority is low, normal, high or urgent')
+      patch.priority = b.priority
+    }
+    if (b?.kind !== undefined) {
+      if (!isKind(b.kind)) throw new Error('kind is bug, improvement, task or question')
+      patch.kind = b.kind
+    }
+    if (typeof b?.title === 'string') patch.title = b.title.trim().slice(0, 200)
+    if (typeof b?.description === 'string') patch.description = b.description.trim().slice(0, 20_000)
+    if (typeof b?.assignee === 'string') patch.assignee = b.assignee.trim().slice(0, 80)
+    if (who.role === 'reporter') {
+      // A reporter follows their ticket: they can say something, shut it, or reopen it.
+      // Shut it is one status: the one called Closed, or else the first finished one.
+      const shut = (store.resolveStatus(project.id, 'closed') ?? columns.find((c) => c.finished))?.name
+      const allowed = (name: string) => name === columns[0]!.name || name === shut
+      if (Object.keys(patch).some((k) => k !== 'status') || (patch.status && !allowed(patch.status))) {
+        throw new Error('you can comment on a ticket, close it, or reopen it')
+      }
+    }
+    // An agent that takes a ticket on is its assignee, unless it said otherwise.
+    if (who.kind === 'agent' && patch.status && t.status === columns[0]!.name && !columns.find((c) => c.name === patch.status)!.finished && patch.status !== t.status && !t.assignee && patch.assignee === undefined) patch.assignee = who.name
+    const expect = b?.expect === undefined ? undefined : named(b.expect).name
+    const done = store.updateTicket(t.id, patch, { kind: who.kind, id: who.id, name: who.name }, {
+      ...(expect ? { expect } : {}), comment: typeof b?.comment === 'string' ? b.comment.slice(0, 20_000) : '',
+    })
+    if ('conflict' in done) {
+      return { updated: false, reason: `it is ${done.conflict.status} now, not ${expect}`, ticket: ticketView(done.conflict) }
+    }
+    return { updated: true, ticket: ticketView(done.ticket) }
+  },
+
+  /** The person who filed it takes it back, while nobody has started on it. Its pictures go too. */
+  '/api/tickets.delete': (b, _d, caller) => {
+    const who = whoIs(caller, repo.activeProject().id)
+    const t = reach(b?.id, who)
+    if (!filedBy(t, who)) throw new Error('only the person who filed a ticket can delete it')
+    const gone = store.withdrawTicket(t.id)
+    for (const s of gone.screenshots) if (repo.getProjectAsset(s.assetId, gone.projectId)) assets.remove(s.assetId)
+    return { deleted: `T-${gone.number}` }
+  },
+
+  /* The columns of the board. They are the team's to arrange, so a reporter is not let in (they are
+     not on the reporter list) and neither is an agent: what a project calls its stages is a person's call. */
+  '/api/tickets.statuses.add': (b, _d, caller) => {
+    teamOnly(caller)
+    return { statuses: store.addStatus(repo.activeProject().id, b?.name, b?.finished === true) }
+  },
+  '/api/tickets.statuses.update': (b, _d, caller) => {
+    teamOnly(caller)
+    return { statuses: store.updateStatus(repo.activeProject().id, b?.name ?? missing('name'), { ...(b?.to !== undefined ? { name: b.to } : {}), ...(typeof b?.finished === 'boolean' ? { finished: b.finished } : {}) }) }
+  },
+  '/api/tickets.statuses.reorder': (b, _d, caller) => {
+    teamOnly(caller)
+    return { statuses: store.reorderStatuses(repo.activeProject().id, Array.isArray(b?.order) ? b.order : missing('order')) }
+  },
+  '/api/tickets.statuses.remove': (b, _d, caller) => {
+    teamOnly(caller)
+    return { statuses: store.removeStatus(repo.activeProject().id, b?.name ?? missing('name'), b?.into) }
+  },
+
+  '/api/tickets.comment': (b, d, caller) => {
+    const text = String(b?.body ?? missing('body')).trim() || missing('body')
+    return (ticketRoutes['/api/tickets.update'] as any)({ id: b?.id, comment: text }, d, caller)
+  },
+}

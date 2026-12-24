@@ -1,9 +1,10 @@
 /**
- * A default install, in a real browser: exploring not yet allowed.
+ * A default install, in a real browser: exploring on, with the person's own
+ * switch in the popup.
  *
- * This is the state every real user starts in, and the consent path is the one
- * thing here that is not a stub: the popup's Allow button is clicked, and the
- * daemon is expected to hear about it. An earlier version of this feature made
+ * This is the state every real user starts in. The switch is the one thing here
+ * that is not a stub: Turn off and Allow are clicked in the popup, and the
+ * daemon is expected to hear about each. An earlier version of this feature made
  * the debugger permission optional, which Chrome refuses ("cannot be listed as
  * optional"); a test that edited the manifest to get around the prompt is exactly
  * how that went unseen, so this one loads the manifest as shipped, and checks it
@@ -13,10 +14,11 @@
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extensionFor } from './extcopy.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SRC = join(HERE, '..', '..', 'extension')
@@ -54,10 +56,7 @@ before(async () => {
   sessionId = init.res.headers.get('mcp-session-id')!
   await rpc('notifications/initialized', {}, sessionId)
 
-  const dir = mkdtempSync(join(tmpdir(), 'atelier-extdef-'))
-  cpSync(SRC, dir, { recursive: true })
-  const proto = readFileSync(join(dir, 'src', 'protocol.js'), 'utf-8').replace(/CANDIDATE_PORTS = \[[^\]]*\]/, `CANDIDATE_PORTS = [${PORT}]`)
-  writeFileSync(join(dir, 'src', 'protocol.js'), proto)
+  const dir = extensionFor(PORT)
 
   const puppeteer = (await import('puppeteer-core')).default
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, pipe: true, enableExtensions: [dir], args: ['--no-sandbox', '--disable-gpu'] })
@@ -76,9 +75,9 @@ after(async () => {
 })
 const skip = { skip: CHROME ? false : 'no Chrome on this machine' }
 
-test('without the permissions the extension still starts, connects, and says exploring is off', skip, async () => {
+test('a default install connects with exploring on', skip, async () => {
   const b = (await overview()).browsers[0]
-  assert.equal(b.explore, false)
+  assert.equal(b.explore, true)
   const worker = await browser.targets().find((t: any) => t.type() === 'service_worker').worker()
   assert.equal(await worker.evaluate(() => typeof chrome.debugger?.attach), 'function')
 })
@@ -95,25 +94,27 @@ test('the permissions exploring needs are granted by the manifest as shipped', s
   assert.ok(!(manifest.optional_permissions ?? []).includes('debugger'), 'debugger cannot be optional')
 })
 
-test('an agent that tries to explore is told, in words for the person, what to do', skip, async () => {
-  const { body } = await rpc('tools/call', { name: 'explore_open', arguments: { url: 'example.com' } }, sessionId)
-  assert.equal(body.result.isError, true)
-  assert.match(body.result.content[0].text, /Exploring is off.*Allow exploring/)
+test('an agent on a default install is not turned away', skip, async () => {
+  const { body } = await rpc('tools/call', { name: 'explore_open', arguments: { url: 'about:blank', tab: 'first' } }, sessionId)
+  assert.notEqual(body.result.isError, true, JSON.stringify(body.result))
+  await rpc('tools/call', { name: 'explore_close', arguments: { tabs: ['first'] } }, sessionId)
 })
 
-test('clicking Allow in the popup turns exploring on for the daemon, and Turn off turns it back off', skip, async () => {
+test('the switch in Settings turns exploring off for the daemon, and back on', skip, async () => {
   const page = await browser.newPage()
   await page.goto(`chrome-extension://${extId}/src/panel/panel.html`)
-  await page.waitForSelector('#explore-allow:not([hidden])')
-  await page.click('#explore-allow')
-  await page.waitForSelector('#explore-off:not([hidden])', { timeout: 5000 })
-  for (let i = 0; i < 40 && !(await overview()).browsers[0].explore; i++) await new Promise((r) => setTimeout(r, 150))
-  assert.equal((await overview()).browsers[0].explore, true)
-  assert.match(await page.evaluate(() => document.getElementById('explore-text')!.textContent!), /Exploring is on/)
-  await page.click('#explore-off')
-  await page.waitForSelector('#explore-allow:not([hidden])', { timeout: 5000 })
+  await page.waitForSelector('#tabs:not([hidden])')
+  await page.click('#tabs [data-view=settings]')
+  await page.waitForFunction(() => (document.getElementById('explore-on') as HTMLInputElement).checked)
+  await page.click('#explore-on')
   for (let i = 0; i < 40 && (await overview()).browsers[0].explore; i++) await new Promise((r) => setTimeout(r, 150))
   assert.equal((await overview()).browsers[0].explore, false)
+  const { body } = await rpc('tools/call', { name: 'explore_open', arguments: { url: 'about:blank' } }, sessionId)
+  assert.equal(body.result.isError, true)
+  assert.match(body.result.content[0].text, /Exploring is off.*Web exploring/, 'the person\'s own switch is respected')
+  await page.click('#explore-on')
+  for (let i = 0; i < 40 && !(await overview()).browsers[0].explore; i++) await new Promise((r) => setTimeout(r, 150))
+  assert.equal((await overview()).browsers[0].explore, true)
   await page.close()
 })
 
@@ -123,23 +124,22 @@ test('a tab the person is looking at can be handed to the agent from the popup, 
     return { error: body.result.isError === true, text: String(body.result.content?.[0]?.text ?? '') }
   }
   const theirs = await browser.newPage()
-  await theirs.goto(`http://127.0.0.1:${PORT}/?theirs`)
+  await theirs.goto(`http://127.0.0.1:${PORT}/health?theirs`)
   const setup = await browser.newPage()
   await setup.goto(`chrome-extension://${extId}/src/panel/panel.html`)
-  const tabId = await setup.evaluate(async (u: string) => (await chrome.tabs.query({ url: u + '*' }))[0].id, `http://127.0.0.1:${PORT}/?theirs`)
+  const tabId = await setup.evaluate(async (u: string) => (await chrome.tabs.query({ url: u + '*' }))[0].id, `http://127.0.0.1:${PORT}/health?theirs`)
   await setup.close()
   const page = await browser.newPage()
   await page.goto(`chrome-extension://${extId}/src/panel/panel.html?tab=${tabId}`)
-  await page.waitForSelector('#explore-allow:not([hidden])')
-  await page.click('#explore-allow')
-  await page.waitForSelector('#explore-off:not([hidden])', { timeout: 5000 })
+  await page.waitForSelector('#tabs:not([hidden])')
+  await page.click('#tabs [data-view=home]')
   await page.waitForSelector('#explore-adopt:not([hidden])', { timeout: 5000 })
   const shown = () => page.evaluate(() => ({
     adopt: !document.getElementById('explore-adopt')!.hidden,
     release: !document.getElementById('explore-release')!.hidden,
     text: document.getElementById('explore-this-text')!.textContent,
   }))
-  assert.deepEqual(await shown(), { adopt: true, release: false, text: '' })
+  assert.deepEqual(await shown(), { adopt: true, release: false, text: 'This tab' })
   await page.click('#explore-adopt')
   await page.waitForSelector('#explore-release:not([hidden])', { timeout: 5000 })
   assert.deepEqual(await shown(), { adopt: false, release: true, text: 'The agent is using this tab' })
@@ -152,25 +152,25 @@ test('a tab the person is looking at can be handed to the agent from the popup, 
   await page.click('#explore-release')
   await page.waitForSelector('#explore-adopt:not([hidden])', { timeout: 5000 })
   assert.match((await toolCall('explore_tabs')).text, /\[closed\]/)
-  assert.ok((await browser.pages()).some((p: any) => p.url().includes('?theirs')), 'their tab is still open')
-  await page.click('#explore-off')
+  assert.ok((await browser.pages()).some((p: any) => p.url().includes('health?theirs')), 'their tab is still open')
+  await page.click('#tabs [data-view=settings]')
+  await page.click('#explore-on')
   await theirs.close()
   await page.close()
 })
 
-test('the popup draws the Allow button and nothing throws', skip, async () => {
+test('the popup shows exploring as off, and nothing throws', skip, async () => {
   const page = await browser.newPage()
   const errors: string[] = []
   page.on('pageerror', (e: Error) => errors.push(e.message))
   await page.goto(`chrome-extension://${extId}/src/panel/panel.html`)
-  await page.waitForFunction(() => document.getElementById('explore-text')?.textContent?.includes('explore'), { timeout: 8000 })
-  const state = await page.evaluate(() => ({
-    allow: !document.getElementById('explore-allow')!.hidden,
-    off: !document.getElementById('explore-off')!.hidden,
+  await page.waitForSelector('#tabs:not([hidden])')
+  await page.click('#tabs [data-view=settings]')
+  assert.deepEqual(await page.evaluate(() => ({
+    on: (document.getElementById('explore-on') as HTMLInputElement).checked,
     close: !document.getElementById('explore-close')!.hidden,
-    text: document.getElementById('explore-text')!.textContent,
-  }))
-  assert.deepEqual(state, { allow: true, off: false, close: false, text: 'Let your agent explore the web' })
+    shown: !document.getElementById('view-settings')!.hidden,
+  })), { on: false, close: false, shown: true })
   assert.deepEqual(errors, [])
   await page.close()
 })

@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DB_PATH, ensureDirs } from '../paths.ts'
 
-const SCHEMA_VERSION = 9
+const SCHEMA_VERSION = 10
 
 /**
  * A project's bearer token.
@@ -72,6 +72,30 @@ export function open(path = DB_PATH): DatabaseSync {
 function migrate(db: DatabaseSync): void {
   const columns = (table: string) =>
     (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+
+  /* ---- v10: the reporter role --------------------------------------- */
+
+  // The role CHECK on membership and invite is part of the table, so a database made
+  // before reporters existed has to be rebuilt to accept one. Rows are copied as they are.
+  for (const table of ['membership', 'invite']) {
+    const row = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table) as { sql: string } | undefined
+    if (row && !row.sql.includes('reporter')) {
+      const fixed = row.sql.replace(/\('admin',\s*'user'\)/, `('admin', 'user', 'reporter')`).replace(`CREATE TABLE ${table}`, `CREATE TABLE ${table}_v10`).replace(`CREATE TABLE "${table}"`, `CREATE TABLE ${table}_v10`)
+      db.exec(`PRAGMA foreign_keys = OFF`)
+      db.exec(`BEGIN; ${fixed}; INSERT INTO ${table}_v10 SELECT * FROM ${table}; DROP TABLE ${table}; ALTER TABLE ${table}_v10 RENAME TO ${table}; COMMIT;`)
+      db.exec(`PRAGMA foreign_keys = ON`)
+    }
+  }
+
+  /* ---- account mail ------------------------------------------------- */
+
+  // People who had an account before addresses were confirmed keep working: they are marked
+  // confirmed here, once, in the branch that adds the column. Anyone later confirms.
+  if (!columns('account').includes('email_verified_at')) {
+    db.exec(`ALTER TABLE account ADD COLUMN email_verified_at TEXT`)
+    db.exec(`UPDATE account SET email_verified_at = created_at`)
+  }
+  if (!columns('invite').includes('email')) db.exec(`ALTER TABLE invite ADD COLUMN email TEXT`)
 
   if (!columns('asset').includes('description')) {
     db.exec(`ALTER TABLE asset ADD COLUMN description TEXT`)

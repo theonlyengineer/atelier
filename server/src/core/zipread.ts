@@ -37,7 +37,7 @@ export function safeName(name: string): boolean {
 }
 
 /** Every file in the archive, by name. Directory entries are dropped. */
-export function readZip(buf: Buffer, limits: ZipLimits = DEFAULT_LIMITS): Map<string, Buffer> {
+export function readZip(buf: Buffer, limits: ZipLimits = DEFAULT_LIMITS, want?: (name: string) => boolean): Map<string, Buffer> {
   // The end-of-central-directory record is the last 22 bytes unless a comment
   // follows it, so look backwards for the signature.
   let end = -1
@@ -69,7 +69,8 @@ export function readZip(buf: Buffer, limits: ZipLimits = DEFAULT_LIMITS): Map<st
     const name = buf.subarray(at + 46, at + 46 + nameLen).toString('utf-8')
     at += 46 + nameLen + extraLen + commentLen
 
-    if (name.endsWith('/')) continue
+    // A caller after a few entries of a large archive does not pay to unpack the rest.
+    if (name.endsWith('/') || (want && !want(name))) continue
     if (flags & 1) throw new ZipError('encrypted zips are not supported')
     if (!safeName(name)) throw new ZipError(`the zip holds a file with an unsafe name: ${name}`)
     if (out.has(name)) throw new ZipError(`the zip holds ${name} twice`)

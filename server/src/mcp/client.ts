@@ -65,6 +65,9 @@ async function ensureDaemon(): Promise<number> {
   throw new Error('could not start the Atelier daemon — check ~/.atelier/atelierd.log')
 }
 
+/** Where a spawned process finds the daemon, for an address it hands to the agent. */
+export const daemonOrigin = (): string => `http://127.0.0.1:${knownPort()}`
+
 /** The transport a spawned MCP process uses: loopback HTTP to the daemon. */
 export const httpCall: RawCall = async (path, body) => {
   const port = await ensureDaemon()

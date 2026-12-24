@@ -190,19 +190,41 @@ CREATE TABLE IF NOT EXISTS account (
   id            TEXT PRIMARY KEY,
   email         TEXT NOT NULL UNIQUE,
   name          TEXT NOT NULL,
+  -- Empty for somebody who only signs in with Google: no password matches it.
   password_hash TEXT NOT NULL,
   -- The project this person is looking at. Per account because several people
   -- use one daemon at once, and meta.active_project can only be one of them.
   -- Not a foreign key: it is checked against membership every time it is read.
   active_project TEXT,
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  -- When the person showed that the address is theirs, by using a link sent to it.
+  email_verified_at TEXT
+);
+
+-- A Google account that signs in to one here. Known by Google's own id for it: an address can change
+-- hands, the id cannot.
+CREATE TABLE IF NOT EXISTS google_identity (
+  sub        TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL UNIQUE REFERENCES account(id) ON DELETE CASCADE,
+  email      TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- A link sent by mail. Only its hash is kept; it is for one account, one purpose and one address,
+-- and using it spends every other link of that purpose.
+CREATE TABLE IF NOT EXISTS mail_token (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('verify', 'reset', 'email')),
+  email      TEXT NOT NULL,
+  expires_at TEXT NOT NULL
 );
 
 -- A role is per project. Deleting a project takes its memberships with it.
 CREATE TABLE IF NOT EXISTS membership (
   account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
   project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
-  role       TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+  role       TEXT NOT NULL CHECK (role IN ('admin', 'user', 'reporter')),
   created_at TEXT NOT NULL,
   PRIMARY KEY (account_id, project_id)
 );
@@ -216,14 +238,26 @@ CREATE TABLE IF NOT EXISTS session (
   expires_at TEXT NOT NULL
 );
 
+-- What the extension and the phone app send with each request. Short-lived, and made from the
+-- session as often as needed: a session has several at once, because the popup, the worker and
+-- a second request can each ask at the same moment and none may invalidate another's.
+CREATE TABLE IF NOT EXISTS access (
+  id         TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS invite (
   id         TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
-  role       TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+  role       TEXT NOT NULL CHECK (role IN ('admin', 'user', 'reporter')),
   created_by TEXT REFERENCES account(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  used_at    TEXT
+  used_at    TEXT,
+  -- Set when the invite was mailed. Its link is then known to that mailbox and nobody else, the
+  -- admin included, so joining with it as that address also confirms the address.
+  email      TEXT
 );
 
 -- A connector token is a person's own: the credential an agent runs under, so a
@@ -256,3 +290,131 @@ CREATE TABLE IF NOT EXISTS ask (
   expires_at  TEXT NOT NULL,
   answered_at TEXT
 );
+
+-- The sites the QA button appears on, per project. A pattern is a host, with a
+-- port when one matters ("example.com", "*.example.com", "localhost:3000").
+CREATE TABLE IF NOT EXISTS qa_domain (
+  project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  pattern    TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, pattern)
+);
+
+-- Something a person found on a page and wants a coding agent to deal with. number
+-- is the project's own count, for people to say out loud. description is the
+-- reporter's words and nothing else: a title that was not written is composed
+-- when shown, never stored as if somebody had.
+CREATE TABLE IF NOT EXISTS ticket (
+  id           TEXT PRIMARY KEY,
+  project_id   TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  number       INTEGER NOT NULL,
+  kind         TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'new',
+  priority     TEXT NOT NULL DEFAULT 'normal',
+  title        TEXT NOT NULL DEFAULT '',
+  description  TEXT NOT NULL DEFAULT '',
+  url          TEXT NOT NULL DEFAULT '',
+  page_title   TEXT NOT NULL DEFAULT '',
+  host         TEXT NOT NULL DEFAULT '',
+  selection    TEXT NOT NULL DEFAULT 'null',
+  env          TEXT NOT NULL DEFAULT '{}',
+  errors       TEXT NOT NULL DEFAULT '[]',
+  screenshots  TEXT NOT NULL DEFAULT '[]',
+  reporter_id  TEXT REFERENCES account(id) ON DELETE SET NULL,
+  reporter     TEXT NOT NULL DEFAULT '',
+  assignee     TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL,
+  UNIQUE (project_id, number)
+);
+CREATE INDEX IF NOT EXISTS ticket_by_status ON ticket (project_id, status, updated_at);
+
+-- The highest number a deleted ticket had, so a number is never given out twice: "T-12" in
+-- somebody's notes or an agent's session must not come to mean a different ticket.
+CREATE TABLE IF NOT EXISTS ticket_last_number (
+  project_id TEXT PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE,
+  number     INTEGER NOT NULL
+);
+
+-- A project's ticket statuses: labels the team makes, in the order they are drawn as columns.
+-- ticket.status holds the name. The first one is where a new ticket lands; `finished` marks
+-- the ones that mean there is nothing left to do, which is what "open" leaves out.
+CREATE TABLE IF NOT EXISTS ticket_status (
+  project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  position   INTEGER NOT NULL,
+  finished   INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (project_id, name)
+);
+
+-- Everything that happens to a ticket after it is filed: comments and status
+-- changes, by a person or by an agent.
+CREATE TABLE IF NOT EXISTS ticket_event (
+  id          TEXT PRIMARY KEY,
+  ticket_id   TEXT NOT NULL REFERENCES ticket(id) ON DELETE CASCADE,
+  author_kind TEXT NOT NULL CHECK (author_kind IN ('person', 'agent')),
+  author_id   TEXT,
+  author      TEXT NOT NULL DEFAULT '',
+  body        TEXT NOT NULL DEFAULT '',
+  from_status TEXT,
+  to_status   TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_event_by_ticket ON ticket_event (ticket_id, created_at);
+
+-- The app store. A project's Android apps and every version published of them; the
+-- files themselves are under apps/ in the data directory, named by their hash.
+CREATE TABLE IF NOT EXISTS app (
+  id          TEXT PRIMARY KEY,
+  project_id  TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  package     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  icon_sha    TEXT,
+  icon_mime   TEXT,
+  signer      TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,
+  UNIQUE (project_id, package)
+);
+CREATE TABLE IF NOT EXISTS app_release (
+  id           TEXT PRIMARY KEY,
+  app_id       TEXT NOT NULL REFERENCES app(id) ON DELETE CASCADE,
+  version_code INTEGER NOT NULL,
+  version_name TEXT NOT NULL,
+  notes        TEXT NOT NULL DEFAULT '',
+  sha256       TEXT NOT NULL,
+  bytes        INTEGER NOT NULL,
+  min_sdk      INTEGER NOT NULL,
+  target_sdk   INTEGER NOT NULL,
+  published_by TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  UNIQUE (app_id, version_code)
+);
+
+-- A phone with the mobile app signed in. It belongs to a person, not to a project.
+-- `installed` is what the phone last reported: package -> {versionCode, versionName}.
+CREATE TABLE IF NOT EXISTS device (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  model      TEXT NOT NULL DEFAULT '',
+  sdk        INTEGER NOT NULL DEFAULT 0,
+  installed  TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  last_seen  TEXT NOT NULL
+);
+
+-- Somebody asked for a version to be put on a device; the phone reports how it went.
+CREATE TABLE IF NOT EXISTS app_install (
+  id           TEXT PRIMARY KEY,
+  device_id    TEXT NOT NULL REFERENCES device(id) ON DELETE CASCADE,
+  app_id       TEXT NOT NULL REFERENCES app(id) ON DELETE CASCADE,
+  release_id   TEXT NOT NULL REFERENCES app_release(id) ON DELETE CASCADE,
+  status       TEXT NOT NULL,
+  error        TEXT NOT NULL DEFAULT '',
+  requested_by TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS app_install_by_device ON app_install (device_id, updated_at);

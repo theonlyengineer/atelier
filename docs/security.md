@@ -6,8 +6,10 @@ plainly.
 
 ## What is enforced
 
-**Loopback only.** The daemon binds `127.0.0.1` and rejects any request whose
-remote address is not loopback. Nothing is reachable from the network.
+**One public address, over https.** The daemon itself binds `127.0.0.1` and rejects any
+request whose remote address is not loopback. People and agents reach it at
+`https://at.nh66.org`, through a proxy that terminates TLS, so what guards it is the
+accounts below and not the network. The proxy should redirect plain http to https.
 
 Inside a container loopback means the container, so the daemon binds `0.0.0.0`
 there and stands its own address check down — and the supplied compose file puts
@@ -27,12 +29,25 @@ export it and manage who is in it. Those are refused by the server, not just
 hidden, and a project always keeps an admin. Passwords are scrypt-hashed;
 sessions and invites are stored only as hashes; failed sign-ins are throttled.
 A page's session is an HttpOnly cookie, and a write must also carry a header
-that no other origin can attach. The extension signs in from its popup and
-sends its session as a header. An agent's project token opens `/mcp` and the
+that no other origin can attach. The extension and the
+phone app hold two tokens instead: an access token, sent as a header and good for an
+hour, and a refresh token, sent only to get another. A sign-in ends sixty days after
+it was last used, or at once on signing out, and every access token ends with it. An agent's project token opens `/mcp` and the
 API only, as a plain user of that one project.
 
-Note what this does not add: the daemon speaks plain HTTP, so a cookie or a
-password crossing an untrusted network is readable on it. Publishing the port
+**Signing in with Google.** The daemon trades Google's answer itself and checks it is for this client and this attempt,
+which is tied to the browser that began it. A Google address that belongs to an existing account opens it only if
+Google controls that address; otherwise the owner connects it while signed in. The extension and the phone app are
+handed a code that works once, for two minutes, and only with a secret they kept.
+
+**Links sent by mail.** A reset link works once and for an hour, a confirmation for a day; only hashes are
+stored, and a reset signs out every device. Asking for a reset says the same thing whether or not the address has an
+account. The mail provider sees the links it carries and, if it tracks clicks, sends people through its own address
+first; it should be set not to keep copies of messages. A personal connector token survives a password reset: if
+somebody else had the account, issue a new project token as well. The provider's key lives in `.env`.
+
+The daemon itself speaks plain HTTP, so anything that reaches it without the proxy sends
+cookies and passwords in the clear. The files it hands out always name the https address. Publishing the port
 beyond this machine (`ATELIER_PUBLISH`) is safe on a network you trust, or
 behind something that terminates TLS.
 
@@ -56,7 +71,7 @@ of `access-control-allow-headers`, so no page can even preflight a token-bearing
 request. Neither omission is an oversight to tidy up.
 
 **Site access is granted per origin, by the browser.** The extension ships with
-no host permissions beyond loopback. When you start recording on a site, Chrome
+no host permission but its own server. When you start recording on a site, Chrome
 asks for that one origin; replay refuses, and the job parks with a readable
 reason, if the origin was never granted. This used to be `<all_urls>` in the
 manifest — the daemon enforced the allowlist, but the browser had already handed

@@ -32,6 +32,8 @@ export interface Client {
   explore: boolean
   /** Whose browser this is, once accounts exist. Null before then. */
   accountId: string | null
+  /** The sign-in it presented, so it is sent away when that ends. */
+  sessionId: string | null
 }
 
 type Handler = (msg: ClientMsg, client: Client) => void
@@ -64,6 +66,7 @@ export class Hub {
       connectedAt: Date.now(),
       explore: hello.explore === true,
       accountId: null,
+      sessionId: null,
     }
     this.byProfile.set(hello.profileId, client)
     repo.upsertProfile(hello.profileId, hello.label)

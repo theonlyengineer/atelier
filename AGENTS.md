@@ -23,10 +23,15 @@ does and `docs/architecture.md` for why it is shaped this way.
 server/         TypeScript, Node 22+, no native deps
   src/
     daemon.ts       the long-lived process: HTTP + WebSocket + SQLite + MCP
+    http/google.ts  signing in with Google: there, back, and the one-time code
+    mail.ts         account mail: the provider call, the limits, the wording
     paths.ts        every path, in one place (ATELIER_HOME overrides)
     types.ts        the shared vocabulary; the extension mirrors these shapes
     db/             schema.sql + typed repo. All SQL lives here.
     db/accounts.ts  accounts, memberships, sessions, invites
+    db/tickets.ts   tickets, their history, a project's QA sites
+    core/tickets.ts kinds, the default statuses, the site-pattern rules. Pure.
+    http/tickets.ts the ticket and QA-site routes
     core/auth.ts    roles, the route classification, passwords. Pure.
     http/accounts.ts  who is calling, what they may do, and the account routes
     core/runner.ts  the job state machine
@@ -49,7 +54,12 @@ extension/      Chrome MV3, plain JS, no build step
   src/background.js        service worker: one WebSocket, dispatches steps to tabs
   src/content/replay.js    the step executor — used by replay AND by recording
   src/content/recorder.js  the in-page control panel: pick, name, act, add
-  src/panel/               the popup behind the toolbar icon
+  src/backend.js           the daemon's address, fixed, and this browser's session
+  src/panel/               the popup behind the toolbar icon: Workflows, Tickets, Sites, Settings
+  src/content/qa.js        the round ticket button and the element picker, on supported sites
+  src/content/qa-hook.js   the page-world half: recent errors, failed requests, the component
+  src/qa/                  worker side of tickets (worker.js), the form (composer.*), dictation (voice.*)
+android/        Kotlin, Jetpack Compose: the dashboard as a phone app (see the Android rules below)
 ```
 
 ## Working here
@@ -71,7 +81,13 @@ extension/      Chrome MV3, plain JS, no build step
   themselves when no Chrome is installed. The control panel and the replay
   engine are not testable any other way, and both of the worst bugs in this
   project's history lived in them.
+- **Mind the machine's memory.** The suites that start Chrome (`browser`, `dashboard`, `*.chrome`) and an Android build
+  are each heavy, and other work shares the machine: look at free memory first, run at most two of them at a time and
+  never beside an Android build, and finish a build with `./gradlew --stop`, whose background process otherwise stays.
 - Source uses `.ts` import specifiers; `rewriteRelativeImportExtensions` emits `.js`.
+- **Finished work is merged into `main` (Nizar's rule, 2026-12-23).** Develop on a branch, run the build and every suite on
+  what will be merged, check the change in the running product, then push, open a pull request and merge it. Do not leave
+  finished work on a branch, and do not merge anything with a failing or unrun check: say what is missing instead.
 - `ATELIER_HOME` and `ATELIER_PORT` isolate a test instance. Use them rather than
   touching `~/.atelier`.
 
@@ -195,10 +211,18 @@ there — that is what the in-page control panel is for. The popup's job on
 Record is to start the recording and `window.close()`; the name is asked for in
 the page, where the person is already looking.
 
-**The popup shows this page's workflows and counts the rest.** It is the surface
-you reach for while standing on a site. A list you scan past to find the two
-entries that apply costs more than it gives, and everything else is one click
-away on the dashboard.
+**The extension says what it does and is agreed to before anybody can sign in** (the store's rule: the disclosure is in the
+product, not only in a policy). The popup shows it in place of the sign-in form, and until then neither the popup nor the
+worker contacts the daemon (`hasAgreed` in `backend.js`). It, `/privacy` and the store listing say the same things: when what
+is collected or sent changes, change all three and raise `CONSENT`, so people are asked again. The wiki's store page holds
+the listing's text and the reason for every permission.
+
+**The popup is about the site in front of you.** Four tabs: *Workflows* (this site's, each with a
+page of its own for test run, activate and repointing), *Tickets* (this site's, or a way to enable
+reporting on it), *Sites* (what this browser may use) and *Settings*. Everything else is one click
+away on the dashboard, including blocked and running jobs: the toolbar badge counts what is blocked and
+the dashboard's Warnings page is where it is resumed or cancelled. Signed out, the sign-in is the
+whole popup.
 
 **Never rebuild a list that has a button in it unless it would look different.**
 A click is a mousedown and a mouseup on the *same* element; destroy it in
@@ -211,10 +235,11 @@ always worked because they are written in the HTML. `render()` compares a
 signature and returns early, holds any frame that arrives while a pointer is
 down, and there is no focus listener.
 
-**Every popup action reports what happened.** Resume and Cancel had
-`try { … } finally { refresh() }` and no `catch`, so a failure was silent and a
-success that left the job blocked was indistinguishable from one. `act()` runs
-them all and puts the outcome — the real error, or what it did — in `#said`.
+**Every popup action reports what happened.** Two of them once had
+`try { … } finally { refresh() }` and no `catch`, so a failure was silent. `act()` runs
+them all and `said()` shows the outcome — the real error, or what it did — as a message on the
+page under the popup (`#atelier-toast`), or in the popup's `#said` when the tab cannot be drawn on.
+The toast is outside `#atelier-root`, so the step executor skips it by name.
 
 **Do not add a permission without checking the browser has it.** A permission
 Chrome does not recognise is not ignored quietly: it puts a warning on the
@@ -239,13 +264,9 @@ calling `sendResponse` hangs the caller forever with nothing logged anywhere.
 The worker is needed to *drive* a browser (tabs, scripting, recording); it is
 not needed to *describe* one.
 
-The fallback is there because **Chrome gates the loopback address space per
-document**. Every fetch the popup made for itself was refused — *"Permission was
-denied for this request to access the `loopback` address space"* — while the
-worker's went through untouched, so recording kept working and every button in
-the popup quietly did nothing. The manifest asks for `localNetworkAccess`, which
-is the proper fix; the fallback is what makes the popup work on a browser that
-refuses anyway. **Only a transport failure falls back** — an error the daemon
+The fallback is there because a document's own request can be refused where the
+worker's is not (a browser policy, a filtering extension), and then every button in
+the popup quietly does nothing. **Only a transport failure falls back** — an error the daemon
 returned is an answer, and asking again down a different road would hide it.
 
 **Every `chrome.runtime` call from a content script goes through `send()` in
@@ -372,15 +393,23 @@ test that stubs a transport needs a sibling that stubs it *refusing*.
 port, the profile, the timeouts — is worked out. A new user-facing option needs
 a reason that survives "could this be inferred?". The one page called settings
 is a project's own — its name, token, export, deletion and people — and it is
-the admin's; it is not a place for options. The extension has exactly one
-options page, for the one thing that cannot be inferred: which daemon to talk to
-(`src/backend.js`, empty means 127.0.0.1 on the candidate ports). Saving it asks
-for host permission first (the click's gesture), forgets the session — a session
-belongs to the daemon that issued it and is never sent to another — and then
-stores the address, which the worker watches to reconnect.
+the admin's; it is not a place for options.
 
-**There are two roles, per project, and exactly one page is the line between
-them.** An *admin* can open a project's settings page; a *user* can do
+**The backend is `https://at.nh66.org`, fixed, and no surface offers to change it** (Nizar's
+decision, 2026-12-23). It is written once per part: `extension/src/backend.js` (and the same host in
+the manifest's `host_permissions`), `PUBLIC_ORIGIN` in `server/src/paths.ts`, and `BACKEND` in
+`android/app/build.gradle.kts`. Do not add an address field, a port probe or a fallback to
+localhost. It is the one site the core may name. Files the daemon hands out carry a token, so
+`originFor()` puts the https address in them whatever host was asked; the exception is a daemon
+reached over loopback, which names itself so that a local or test daemon's token never goes to the
+public one. A session is stored with the address that issued it and never sent to another.
+`ATELIER_HOME`, `ATELIER_PORT` and `ATELIER_BIND` configure where a daemon runs, not where clients
+look, and stay. **A test of the extension must use `extensionFor(port)`** (`server/test/extcopy.ts`):
+it edits a copy and throws if the edit did not take, because a test that silently kept the real
+address would sign in and file tickets on the live server.
+
+**There are three roles, per project. Between admin and user the line is one page;
+the third is a customer.** An *admin* can open a project's settings page; a *user* can do
 everything else in the project — record, run, activate, read assets, copy the
 connection file. `core/auth.ts` classifies every route: `ADMIN_ROUTES` (rename,
 note, rotate the token, delete, members, invites), `ACCOUNT_ROUTES` (about the
@@ -393,6 +422,95 @@ the connection file, assets and upload); hiding the page is courtesy, not the
 rule. A project always keeps at least one admin — demoting or removing the last
 is refused, inside one transaction.
 
+**A *reporter* is the third role, for a customer or a tester, and is an allow-list,
+not a member with parts taken away.** The member default is far too much for someone
+who only reports a problem: workflows, runs, assets, the connection file. So
+`REPORTER_ROUTES` in `core/auth.ts` names what a reporter may call (the QA
+configuration and the ticket routes) and `mayCall` refuses everything else; a new route
+is closed to reporters until someone adds it there. They get no connection file, no
+upload, only the assets of their own tickets, a minimal overview, and an agent never
+drives their browser (`isTeam`). A reporter sees only their own tickets and may comment, close and reopen them, and delete one nobody has started on; the team sees all of them and sets every status.
+
+**Tickets are filed by a person, from a page, for an agent to work.** Where a ticket says it came from is
+taken by the worker from the tab, never from the form, which any page can frame.
+`/api/tickets.create` and `/api/qa.config` refuse an agent's token, and the QA-site
+routes are admin routes, so none of the three has an MCP tool — the same exception as
+`auth.`, `members.` and `invites.`. The agent half is `list_tickets` (open ones by
+default), `get_ticket` (with the screenshots as images and a hint for reproducing) and
+`update_ticket`, whose `expect` is the status the agent believes the ticket has, so two
+agents cannot both take the same one. A ticket's `description` is what the reporter wrote
+and nothing else; an empty title is composed **at display time** and marked, never
+stored, for the reason a workflow's description is never invented. **A status is a label the
+team makes, never a fixed list.** A project starts with New, In progress, Blocked, Done, Closed and
+Archived (made on the first read, which also moves tickets filed under the old `in_progress`-style keys
+onto the label that means the same) and adds, renames, reorders and removes them freely
+(`ticket_status`, `tickets.statuses.*`). The first is where a new ticket lands; one marked *finished* is
+what "open" leaves out, which is what `list_tickets` shows by default. `ticket.status` holds the name, a
+rename carries the tickets and their history with it, and a name is matched without regard to case or
+punctuation so an agent's `in_progress` reaches "In progress". A reporter may only reopen (the first
+column) or shut (the one called Closed, else the first finished) their own ticket. Arranging the board is
+a person's call: the column routes refuse a reporter and an agent, and there is deliberately no tool for
+it; `update_ticket` names a status and, if it is not one, answers with the ones there are. The extension
+mirrors the kinds and site-pattern rules in `extension/src/qa/shared.js`, and a test holds the two
+together.
+
+**Tickets are read on the dashboard, never edited there and only listed in the extension. Atelier carries them; it does not work them.** Reporters file them and agents move, assign and comment on them (`update_ticket`); the dashboard has no status, priority, assignee or comment control and a card cannot be dragged, so a person reads the board and the drawer and nothing on either changes a ticket.
+**The exception is the person who filed it (Nizar's decision, 2026-12-23).** While the ticket has never been
+moved from the first column they can delete it (`tickets.delete`), in the drawer or in the popup's Tickets tab; once
+it has been moved they can comment on it, in the drawer only. The daemon says which (`canDelete`, `canComment`). Nobody else can delete it, an admin or that person's own agent included, and once it has been moved it stays, even if it is moved back. A comment is not a move. Its screenshots go
+with it and its number is never used again (`ticket_last_number`). What the board does let the team arrange is its columns. The Tickets page is a tab of
+the dashboard (`#tickets`, `#tickets/T-3`): a board with one column per status, which the team
+rearranges by dragging a header or from its menu (the order is kept on the daemon), filters, and one ticket in a
+drawer over the board with what the reporter said and showed, its activity, and the technical details folded
+away. A reporter gets the same board with their own tickets and no column controls. The extension has no page of its own for a ticket: the popup's Tickets tab names the ones filed on the
+site in front (title, ref, status), and a row, the button's menu and the "filed" toast all open the
+dashboard's page (`openTickets` in `extension/src/qa/worker.js`, in the dashboard's tab if there is one). A reporter's dashboard is that one page
+and nothing else (`body[data-reporter]`); the rest of the nav is the team's. Do not grow the popup's
+list into a second tickets view: no filters, no detail, no comments; deleting one's own untouched ticket is the only change made there.
+
+**The ticket button lives in its own closed shadow root, and nothing typed goes
+near the page.** `content/qa.js` draws under `#atelier-qa-root` (a popover in the top
+layer, moving inside a site's modal dialog, with a constructable stylesheet and DOM
+only, so a strict policy or Trusted Types cannot stop it). It is not `#atelier-root`:
+that one belongs to recording, and the script stands down when it is there. Text fields
+exist only in the form, an extension page in a frame, because a field in the page's own
+document would give every keystroke to the site's shortcut handlers; the page script and
+the form talk by `postMessage` with a nonce that is in the form's address, accepted only
+from that frame. Pictures are cropped in the worker from `captureVisibleTab`, since a page's
+policy can block reading pixels in a content script. What is collected is what identifies
+the problem — address, window, the element and its selectors, trimmed markup **without
+any typed value**, recent errors, failed requests with the query string cut — and never a
+password, card or one-time-code field, cookies or storage. The form shows the picture, and under
+*More options* the page errors and the element's code can each be left out. Voice typing is the browser's speech recognition in the form; where that is
+refused it falls back to a small window of the extension that is asked once.
+
+**A picture of a tab needs the browser's *all sites* permission, and the button on the
+page cannot get it.** `captureVisibleTab` is allowed only with `<all_urls>` (measured:
+`http://*/*` plus `https://*/*` is not enough) or `activeTab`, and `activeTab` is granted by
+a click on the toolbar icon, a shortcut or the context menu, never by a click inside the
+page. So the popup's Sites tab has a *Screenshots* row that asks for
+`<all_urls>`; the worker checks before it captures; and without it the ticket is still filed,
+with the form saying why there is no picture and what to press. Do not reach for the
+debugger to take the picture instead: it puts a "debugging this browser" bar on a
+customer's tab and moves the page by the height of the bar in the very picture.
+
+**The form is addressed by the origin it announces, and the worker names where a ticket
+came from.** `getURL` returns a dynamic address because the form is exposed with
+`use_dynamic_url`, but the frame's real origin is different, and a `postMessage` aimed
+at the first is dropped without a word. The page script therefore waits for the form's
+`ready` (right frame, right nonce, an extension origin) and answers to the origin that
+message came from. On submit the worker takes the address and title from the tab the form
+is in, not from the form, which any page can frame.
+
+**A site is supported by the project's list, and permission to touch it is a click.**
+An admin keeps the list (the dashboard, or *Enable reporting on this site* in the popup); each
+person's browser must be *allowed* it, which only a click inside the extension can do, so the Sites
+tab has *Allow* and *Deny* for each and the request is the first call in the handler. The browser does
+not remember a no, so the extension does (`deniedSites`): a denied site is not asked about again, and
+its permission, with `<all_urls>` that would still reach it, is given back. Chrome match
+patterns have no ports, so a `localhost:3000` entry is matched on the host in the pattern
+and the exact port by the script. The worker registers the scripts only for granted sites.
+
 **Nothing about accounts exists until the first account is made, and then
 everything is gated.** Before it the daemon is open exactly as it was. The
 first account is created on the dashboard with a name, email and password. There is
@@ -402,11 +520,42 @@ existing project, once, in a transaction; creating it closes the sockets of
 browsers that connected while the daemon was open. After that: a page signs in
 with an HttpOnly cookie and must send `x-atelier-ui` on a write (the header is
 not in the CORS allow-list, so another origin cannot — the cookie alone is not
-enough); the extension holds a session token in `chrome.storage.local` and
-sends it as `x-atelier-session`, and in the WebSocket `hello` because a socket
-carries no headers; a project's token opens `/mcp` and `/api` only, as a plain
+enough); the extension and the phone app send an
+access token as `x-atelier-session`, and in the WebSocket `hello` because a socket carries no headers; a project's token opens `/mcp` and `/api` only, as a plain
 user of that one project, never an admin. Only hashes of sessions and invites
 are stored. Passwords are scrypt. Failed sign-ins are throttled.
+
+**A sign-in lasts sixty days from its last use, and only the daemon ending it logs anyone out (Nizar's decision,
+2026-12-23).** The `session` row is the refresh token; the extension and the app keep it, send it only to
+`auth.refresh`, and get an access token that lasts an hour (`access` table). Use of any kind moves the sixty days
+(`keepSession`, written at most once a day). The refresh token is not replaced on use: the popup and the worker, or
+the app and its service, renew at the same moment, and replacing it would log out whichever came second. A page's
+cookie is the session itself, because pictures, downloads and the live stream cannot renew and retry. A dead access
+token is answered 401 on public routes too, or a client would read "nobody is signed in" as an answer.
+
+**Every client has one request handler, and nothing calls the daemon around it.** `callDaemon` in
+`extension/src/backend.js` (popup and worker), `request` in `http/dashboard.ts`, `Api.call` with `Session` in the app.
+On a 401 it renews once and asks again. It logs out only when `auth.refresh` answers 401 with `ended: true`; a dead
+network, a 5xx, a proxy's error page or its own 401 keep the sign-in. Logged out, the login page is shown and nothing
+is sent until somebody signs in: no polling, no socket, no health check. An answer that arrives after a new sign-in is
+about the old one and must not undo it. A test holds the extension and the dashboard to one `fetch` each.
+
+**Signing in with Google is one web client and one flow, on the server** (`server/src/http/google.ts`, Nizar's request,
+2026-12-23). On when `ATELIER_GOOGLE_ID` and `ATELIER_GOOGLE_SECRET` are set; tests answer for Google with `setGoogle`.
+What is registered with Google, and with the mail provider, is recorded in the workspace wiki's page on Atelier's
+registered services: change that page in the same change.
+- An account is found by Google's id for the person, never by address. An address opens an *existing* account only when
+  Google speaks for it (its own mailboxes, a Workspace); for any other its owner signs in and connects Google from `/account`.
+- If the existing account never confirmed the address, everything its maker set up is removed before Google is
+  connected: password, sign-ins, mailed links, connector tokens. Check the stored date, not `confirmed()`.
+- The extension and the app get a one-time code at their own address, traded at `auth.exchange` with a verifier that
+  never left them. The addresses are matched exactly. Never add a route that answers "has it finished yet": whoever
+  sent the link would receive the sign-in.
+- The extension runs it in the worker, since the popup closes when the window opens. The app uses the browser, never a
+  web view, and comes back on a scheme that is its own application id.
+- Google wants a public privacy page: `/privacy` (`http/privacy.ts`). It states what the code does and nothing more, so a
+  change to what is stored, or to who receives it, changes that page too.
+- The first account is made with a password. A person with no password sets one by the reset link.
 
 **What a person looks at belongs to the person.** `account.active_project`,
 not `meta.active_project`: several people use one daemon, and one global answer
@@ -418,10 +567,47 @@ job, recording or asset is refused even to a member of this one (`ownerOf` in
 who are in its project (`Hub.scoped`). A person who belongs to no project sees
 only a way to create one.
 
+**Sign-in, sign-up, setup, an invite and the no-project state are pages with addresses** — `/signin`, `/signup`,
+`/setup`, `/join/<token>`, `/welcome`, and `/forgot`, `/reset/<token>`, `/verify/<token>`, `/account` — served by the daemon as the same document as `/`
+(`isPagePath`), real forms (Enter submits, password managers work), each with its own title. The app is at `/` with
+its hash routes. Moving between auth pages is a `pushState` so Back works; a redirect the page makes for you is a
+`replaceState` so Back is not trapped; asking for the app signed out goes to `/signin?next=<hash>` and signing in
+returns there (only a hash or a `/join/` address is accepted as `next`). A regex in the dashboard's template literal needs its
+backslashes doubled.
+**The daemon decides which page a load is, before sending anything** (`pageRedirect`; Nizar's rule, 2026-12-23: the login
+page is never drawn for somebody signed in). The cookie is HttpOnly, so only the server can know: it redirects, and it puts
+who is asking and the first frame inside the document (`#start`), from which the page draws itself before the first paint.
+Never serve a page that shows one thing and asks later whether it was right, and never hide that with a delay or a
+spinner. After signing in the form stays until the first frame is there. The document is personal: `no-store`, no CORS header.
+**They are designed as one set, and built from shared pieces** (`field`, `errLine`, `go`, `googleButton`, `gateSay`): the form
+beside a picture of the product, which is dropped below 900px and on `/account`. Every button is the full width and the same
+height, labels are in sentence case, and the picture is inline SVG with nothing fetched. A new page uses the same pieces;
+look at it in both themes and at 360px before calling it done.
+
+**Anyone who can reach the daemon may sign up** (`auth.signup`, the sign-in page's *Create an account*). That account belongs to no project and grants nothing: its owner makes a project or opens an invite. Do not gate signup; an invite is how someone gets *into* a project, and its role.
+
 **Invites are a link, once.** An admin creates one for a role; the secret is
 shown once, built into a link from the address the dashboard was opened at, and
 spent in the same transaction that adds the member. It expires in seven days
-and can be revoked. Nothing mails anything.
+and can be revoked. An invite can instead be *mailed*: then its link goes to that mailbox and is not in
+the answer to the admin, because joining with it as that address also confirms the address.
+
+**Account mail goes through `server/src/mail.ts` and nowhere else** (Brevo, Nizar's decision, 2026-12-23): confirming an
+address, a forgotten password, a changed address, an invite, and a notice that a password or address changed. It is on when
+`ATELIER_MAIL_KEY` and `ATELIER_MAIL_FROM` are set (`.env`, never committed) and off otherwise; off, nobody is asked
+to confirm and nothing that needs mail is offered. Tests use `setTransport` and never reach the provider; test the
+one that refuses too. The rules that must hold:
+- A link's secret is stored as a hash, has one purpose and one address, runs out (reset 1 hour, the rest 24) and works once.
+  Opening the link spends nothing, since mail scanners open links: the page has a button.
+- `auth.forgot` answers the same whether or not the account exists, and does not wait for the mail.
+- A reset or a changed password ends every other sign-in, live streams included. It leaves a person's connector tokens
+  alone, since forgetting a password must not stop their agents; rotating the project token is what ends those.
+- An unconfirmed address holds back making or importing a project and inviting by mail, nothing else. Signing up
+  stays open, joining by invite works, and accounts from before this existed count as confirmed.
+- Limits are per recipient and per day overall, never by network address (behind the proxy everybody has one), and the
+  day's last part is kept for resets.
+- A stranger's typed name is not put in a mail to a stranger, except an inviter's and a project's, made plain by `plainName`.
+- No secret, link or recipient in the log.
 
 **An agent can ask a person, and only a person can answer.** `ask_human` and
 `wait_for_answer` (`http/asks.ts`, `db/asks.ts`) put a question to whoever the
@@ -439,8 +625,8 @@ hook of type http (`/claude-hook.json` is its settings, `/hook/permission` the
 endpoint): allow, deny, or — when nobody answers in time — `{}`, which is no decision
 and leaves Claude Code asking in the terminal; the ask is expired at that moment so
 the app never offers a button that does nothing. There is deliberately no rate limit
-on asking. The dashboard shows open asks in the always-visible attention region and
-as a count in the tab title; OS notifications need a secure context (HTTPS) and are
+on asking. The dashboard keeps open asks, parked jobs and a detached browser on one page,
+*Warnings*, counted in the sidebar and in the tab title, and on no other page; OS notifications need a secure context (HTTPS) and are
 not built yet.
 
 **There are two MCP entry points and one tool surface.** `tools.ts` is built per
@@ -478,7 +664,7 @@ reachable over HTTP, an agent cannot use it consistently and will improvise.
 When you add a route to `http/api.ts`, add the matching tool in `mcp/tools.ts`
 in the same change. The deliberate exceptions are `projects.rotateToken` — an
 agent revoking its own credential mid-session would cut itself off, and the
-decision is the human's — and every `auth.`, `members.` and `invites.` route, and the person's half of an ask (`asks.list`, `asks.answer`),
+decision is the human's — and every `auth.`, `members.` and `invites.` route, and the person's half of an ask (`asks.list`, `asks.answer`), and the person's half of a ticket (`tickets.create`, `tickets.delete`, `qa.config`, `qa.domains.get`, `qa.domains.set`),
 and the other admin routes (`rename`, `setNote`, `delete`): a token is a string
 in a config file, and a string must not be able to grant a role, make an
 account or change who is in a project. `authorize()` refuses a project token on
@@ -575,32 +761,59 @@ so `/project.zip` sends no CORS header and `/project-import` needs `x-atelier-ui
 the CORS allow-list does not offer to a page. Files served from `/asset/` are `nosniff`,
 and anything that can carry script is sandboxed, because an imported file is not trusted.
 
-**Exploring is off until the person allows it, touches only tabs it opened or was handed,
-and is reachable only through a project's token.** An agent opens pages in tab groups of its own
-(`core/explore.ts`, `extension/src/explore.js`) and keeps them under names in
-`explore_tab`, so a later turn finds the same tab by name. Chrome does not allow
-`debugger` as an optional permission ("cannot be listed as optional"; it is dropped, so
-the API is simply missing), so it and `tabGroups` are declared outright, which adds an
-install-time warning, and the consent is a setting the extension keeps (`exploreOn`),
-written by the popup's Allow button. Nothing acts on a page while it is off.
-`explore.default.chrome.test.ts` loads the manifest as shipped; a test that edits the
-manifest to get around a permission prompt is how this went unseen once. The extension
-refuses any tab id it did not record as owned, whatever the daemon says. A tab is owned
-three ways, recorded in `exploreOwned` with its kind: opened by exploring; a popup that
-an owned page opened (`webNavigation.onCreatedNavigationTarget`, not `tabs.onCreated`,
-whose opener is the tab in front rather than the page that opened it); or **handed over**
-by the person, one tab at a time, with a click in the popup (2026-12-07; this replaces
-"only tabs it opened" and is why `webNavigation` was added). A daemon request can never
-adopt a tab. A handed-over tab is released, never closed, by `explore_close`, Turn off and
-Close its tabs.
-The route is in `agentRoutes`, not `routes`: the HTTP API answers any web page on the
-machine (a `text/plain` POST is not preflighted), and exploring drives tabs that hold the
-person's sessions. Screenshots and scrolls avoid input events a background tab never
+**Exploring is unrestricted for the agent, and the agent's own judgment is the guardrail (Nizar's
+decision, 2026-12-18; it replaces "off until the person allows it" and "only tabs it opened or was
+handed").** Nothing in the tooling decides what an agent may do in the browser: it can open any
+address, list every tab in the browser (`explore_browser_tabs`), take any of them up by name
+(`explore_attach`), and act on it. Do not add an allow-list, a per-site prompt, a redaction of what
+the agent reads, a size cap that is not a technical limit, or a refusal "to be safe"; those decisions
+belong to the agent and its model. What stays is not a limit on the agent:
+the person's own switch (exploring is on by default; *Web exploring* in the popup's Settings turns it off, and
+nothing acts while it is off); the browser's "debugging this browser" bar, which an extension cannot
+remove; the pages Chrome itself refuses to debug (its own pages, the extensions store), which are
+reported in Chrome's words; and the protections against *other* parties, below.
+
+**The agent works in front of the person.** `tab.open` opens active, an acting tool (click, hover,
+type, key, fill, scroll, drag, upload) brings its tab and window forward, and a cursor
+(`CURSOR_FN` in `extension/src/explore.js`) travels to the target, ripples on a click and rings the page
+while it is busy. `focus: false` on open keeps a tab out of sight. The cursor is drawn in the page in
+the top layer with `pointer-events: none` and is hidden for the instant of a screenshot or a GIF
+frame, so the agent never sees its own pointer. It is the one thing Atelier draws outside
+`#atelier-root`: an exploring tab has no content script, so it is injected over the debugger as its
+own host element, built with the DOM and styled through the CSSOM only (no `innerHTML`, no style
+element), because a site with Trusted Types or a strict `style-src` refuses both and the pointer
+would silently never appear. Acting brings the *tab* forward, never the *window*: only opening a page
+and `explore_focus` take window focus, since moving the person's keyboard focus on every click would
+put their typing into whatever the agent just raised. Which tabs are out of sight is kept in
+`chrome.storage.session`, not a module variable.
+
+**An agent that belongs to a person drives that person's browser unless it names another.** Exploring
+is on by default, so "the first browser that allows it" would be whichever teammate's connected first.
+`runExplore` takes the token owner (`caller.accountId`) and `clientFor` defaults to that person's own
+browsers; `browser:` names any other in the project. A shared project token belongs to nobody and
+keeps the old first-browser behaviour. Explore tools exist only on the HTTP MCP entry: the stdio
+process reaches the daemon over `/api`, which a web page can also reach, so it does not carry them.
+
+**What does not change, because it protects against other parties and not the agent:** the explore
+route stays in `agentRoutes`, not `routes` (the HTTP API answers any web page on the machine, and a
+page that could call it would drive a browser that holds the person's sessions); only a project's
+token reaches it; `Hub.scoped` keeps one project's agent off another person's browser; `/mcp.json`,
+`/project.zip` and the other secret downloads send no CORS header. An agent is trusted with the
+browser; a web page is not trusted with the agent.
+
+A tab is the agent's in three ways, recorded in `exploreOwned` with its kind: opened by exploring;
+a popup an owned page opened (`webNavigation.onCreatedNavigationTarget`, not `tabs.onCreated`, whose
+opener is the tab in front rather than the page that opened it); or **taken up** (`tab.attach`, by the
+agent, or by the person's click in the popup). Ownership no longer gates anything; it decides only
+what closing means. A tab the agent opened is closed by `explore_close`; one it took up is released
+and left open unless `shut` is given. Screenshots and scrolls avoid input events a background tab never
 acknowledges, and pointer events are sent with a bounded wait (a hidden tab acknowledges a
 `mouseMoved` only when the next event arrives, so an awaited drag deadlocked; a hover is
 two moves). `Emulation` resize is per tab and does not touch the person's window; after a
 reset a hidden tab keeps an override at its original size, because clearing it there
-re-applies the old emulated size.
+re-applies the old emulated size. `debugger` and `tabGroups` are declared outright because Chrome
+does not allow `debugger` as an optional permission; `explore.default.chrome.test.ts` loads the
+manifest as shipped, so a test that edits the manifest around a permission prompt cannot hide one.
 
 Frames: `Target.setAutoAttach` (flat) attaches cross-site iframes as sessions, same-site
 frames are asked for by frame id, and a ref remembers its session. Input to a cross-site
@@ -618,9 +831,8 @@ selectors. `SELECTORS_FN` in `extension/src/explore.js` repeats the recorder's
 change one, change the others. A part-of-page `explore_read` keeps existing refs.
 
 **An imported workflow carries its sites and not the permission to use them.** A browser
-grants site access only to a click inside the extension, so the popup lists every site
-a non-disabled workflow acts on that this browser lacks, with one *Allow* button that
-asks for all of them in a single request. The request must be the first call in the
+grants site access only to a click inside the extension, so the popup's Sites tab lists every site
+a non-disabled workflow acts on that this browser lacks, each with its own *Allow*. The request must be the first call in the
 click handler; anything awaited before it loses the gesture. The dashboard cannot do
 this and must not pretend to.
 
@@ -667,6 +879,30 @@ switcher, the Projects link and the theme switch are in the header, because they
 are the frame everything below is read inside rather than places inside it. The
 sidebar's status block was removed: every part of it was invariant,
 uninteresting, or already said louder as an attention card.
+
+## The Android app
+
+`android/` is a client of the same daemon API as the dashboard, not a second product: it adds no route
+the dashboard lacks, and a capability the dashboard has should exist there too. Build and install with
+`./gradlew :app:installDebug` from `android/`.
+
+- **The server address is built in** (`BuildConfig.BACKEND`) and there is no screen for it; a server that does
+  not answer gets *Not connected* and Retry. A test build names its own daemon with
+  `-PatelierBackend=http://127.0.0.1:<port>`, which is also the only build that may use plain http.
+- **It signs in with a token, not a cookie.** A request carrying `x-atelier-client: app` (like the
+  extension's `extension`) is handed an access token and a refresh token in the sign-in body and no cookie; `Session` keeps and renews them. A write that goes through `/project-import` also sends `x-atelier-ui`.
+- **A write closes its editor only on success.** `Vm.act(..., ok)` runs `ok` after the daemon said yes;
+  an editor, dialog or screen that leaves before that hides a refusal (the delete-the-active-project
+  bug). Show the daemon's own error.
+- **The keyboard must never cover what is being typed.** Fields take focus with the cursor at the end,
+  Done submits, and the bottom bar hides while the keyboard is up.
+- **Files come in through Open with / Share as well as the picker.** A project zip becomes a new
+  project and a workflow bundle becomes drafts, both after the same inspect-and-confirm step.
+- To exercise it, run a daemon with `ATELIER_HOME` and `ATELIER_PORT` set, build with `-PatelierBackend`, and
+  `adb reverse` that port to the device. Clean up the test daemon, its home and the reverse afterwards.
+- **The phone connected over USB is dedicated to testing.** Do whatever a test needs on it without asking,
+  including the installer's and Play Protect's prompts; do not hand a tap to the person. To keep the
+  signed-in app as it is, build a copy with another `applicationId` and test that.
 
 ## Testing browser behaviour
 
