@@ -16,6 +16,7 @@ import { APPS_DIR, appFile } from '../paths.ts'
 import { nowIso } from '../db/index.ts'
 import { readApk } from '../core/apk.ts'
 import { isTeam } from '../core/auth.ts'
+import { noticesFor } from './notifications.ts'
 import type { Caller, Ctx } from './accounts.ts'
 
 export const MAX_APK = 512 * 1024 * 1024
@@ -32,7 +33,8 @@ const missing = (name: string) => {
 
 let seq = Date.now()
 const waiting = new Set<() => void>()
-function changed(): void {
+/** Wakes every phone that is waiting, whatever it was that changed. */
+export function changed(): void {
   seq++
   for (const wake of [...waiting]) wake()
 }
@@ -312,7 +314,7 @@ export async function deviceSync(b: any, _deps: unknown, ctx: Ctx) {
 
   // Read again after the wait: the person may have left a project or the phone been removed.
   const now = store.getDevice(id)
-  if (!now || now.accountId !== accountId) return { seq, removed: true, apps: [], installs: [] }
+  if (!now || now.accountId !== accountId) return { seq, removed: true, apps: [], installs: [], notifications: [] }
   store.seen({ ...about })
   return {
     seq,
@@ -328,5 +330,6 @@ export async function deviceSync(b: any, _deps: unknown, ctx: Ctx) {
       id: i.id, appId: i.appId, package: i.package, releaseId: i.releaseId, versionCode: i.versionCode,
       versionName: i.versionName, status: i.status, error: i.error,
     })),
+    notifications: noticesFor(accountId, { unread: true }),
   }
 }

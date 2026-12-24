@@ -10,7 +10,7 @@ class Store(context: Context) {
         // A session belongs to the server that issued it and is never sent to another. Earlier versions could
         // be pointed at one, and kept its address here: what they knew goes with it.
         if (prefs.getString("backend", null) != BuildConfig.BACKEND) {
-            prefs.edit().remove("session").remove("announced").putString("backend", BuildConfig.BACKEND).commit()
+            prefs.edit().remove("session").remove("announced").remove("told").putString("backend", BuildConfig.BACKEND).commit()
         }
     }
 
@@ -35,4 +35,9 @@ class Store(context: Context) {
     var announced: Set<String>?
         get() = prefs.getStringSet("announced", null)
         set(v) { prefs.edit().putStringSet("announced", v).apply() }
+
+    /** Unread messages from agents already shown, so each is shown once and taken down when it is read. */
+    var told: Set<String>
+        get() = prefs.getStringSet("told", null) ?: emptySet()
+        set(v) { prefs.edit().putStringSet("told", v).apply() }
 }

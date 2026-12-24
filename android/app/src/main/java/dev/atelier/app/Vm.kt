@@ -247,6 +247,10 @@ class Vm(app: Application) : AndroidViewModel(app) {
         StoreService.stop(getApplication())
         Shelf.clear()
         store.announced = null
+        val shown = androidx.core.app.NotificationManagerCompat.from(getApplication())
+        store.told.forEach { shown.cancel("notice:$it", 1) }
+        store.told = emptySet()
+        wantedTicket.value = null
     }
 
     fun signOut() {

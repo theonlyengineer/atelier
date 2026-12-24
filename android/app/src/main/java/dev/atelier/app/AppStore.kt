@@ -40,7 +40,7 @@ import java.io.ByteArrayOutputStream
     val active: Boolean get() = status == "queued" || status == "downloading" || status == "confirm"
 }
 
-@Serializable data class Synced(val seq: Long = 0, val removed: Boolean = false, val apps: List<StoreApp> = emptyList(), val installs: List<Install> = emptyList())
+@Serializable data class Synced(val seq: Long = 0, val removed: Boolean = false, val apps: List<StoreApp> = emptyList(), val installs: List<Install> = emptyList(), val notifications: List<Notice> = emptyList())
 
 data class Installed(val versionCode: Long, val versionName: String)
 

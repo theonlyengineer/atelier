@@ -690,6 +690,8 @@ async function readAll() {
     }
     const o = await daemon('/api/overview')
     setReporter(o.role === 'reporter')
+    notices = o.notifications ?? []
+    renderNotices()
     ungranted = await missingAccess(o.workflows ?? [])
     render({ workflows: o.workflows }, true, o.browsers)
     showSignIn(false)
@@ -704,9 +706,9 @@ async function readAll() {
 /* ---------------------------------------------------------------- views */
 
 /** The ones in the bottom bar, then the pages opened from them. */
-const TABS = ['home', 'qa', 'sites', 'settings']
+const TABS = ['home', 'qa', 'notices', 'sites', 'settings']
 const VIEWS = [...TABS, 'wf']
-const TITLES = { home: 'Workflows', wf: '', qa: 'Tickets', settings: 'Settings', sites: 'Sites' }
+const TITLES = { home: 'Workflows', wf: '', qa: 'Tickets', notices: 'Notifications', settings: 'Settings', sites: 'Sites' }
 let view = 'home'
 /** Where the back button on a sub-page goes. */
 let from = 'settings'
@@ -761,6 +763,56 @@ function setReporter(on) {
   if (document.body.classList.contains('reporter') === on) return
   document.body.classList.toggle('reporter', on)
   if (on && ['home', 'wf'].includes(view)) setView('qa')
+}
+
+/* -------------------------------------------------------- notifications */
+
+/** What agents told this person about tickets they filed, in any project. They answer on the dashboard. */
+let notices = []
+let noticeSig = ''
+
+const ago = (iso) => {
+  const m = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000))
+  return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
+}
+
+function renderNotices() {
+  // Never under a click: the next read, two seconds on, draws it.
+  if (pressing) return
+  const sig = JSON.stringify(notices.map((n) => [n.id, n.read, n.title, ago(n.createdAt)]))
+  if (sig === noticeSig) return
+  noticeSig = sig
+  const unread = notices.filter((n) => !n.read).length
+  $('notices-badge').hidden = !unread
+  $('notices-badge').textContent = unread > 9 ? '9+' : String(unread)
+  $('notices-all').hidden = !unread
+  $('notices').hidden = !notices.length
+  $('notices-empty').hidden = notices.length > 0
+  $('notices').replaceChildren(...notices.map(noticeRow))
+}
+
+function noticeRow(n) {
+  const make = (tag, textContent, more = {}) => Object.assign(document.createElement(tag), { textContent, ...more })
+  const li = document.createElement('li')
+  const open = make('button', '', { type: 'button', className: `notice-row${n.read ? '' : ' unread'}` })
+  open.append(make('i', ''), make('b', n.title), make('time', ago(n.createdAt), { title: new Date(n.createdAt).toLocaleString() }),
+    make('p', n.message), make('small', [n.ref, n.project, n.read ? '' : 'Unread'].filter(Boolean).join(' · ')))
+  open.onclick = async () => {
+    open.disabled = true
+    // Read here, since the dashboard may have to ask for a sign-in first. Failing at it must not stop it opening.
+    if (!n.read) await daemon('/api/notifications.seen', { id: n.id }).catch(() => {})
+    const res = await worker({ t: 'qa.open', ref: n.ref, projectId: n.projectId })
+    if (res?.error) { open.disabled = false; return said(res.error, true) }
+    window.close()
+  }
+  li.append(open)
+  return li
+}
+
+$('notices-all').onclick = async () => {
+  $('notices-all').disabled = true
+  try { await daemon('/api/notifications.seen'); await refresh() } catch (e) { said(e.message, true) }
+  $('notices-all').disabled = false
 }
 
 /* ------------------------------------------------------------------- QA */

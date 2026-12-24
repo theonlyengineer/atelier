@@ -13,7 +13,7 @@
  */
 import * as repo from '../db/repo.ts'
 import { accountsExist } from '../db/accounts.ts'
-import { agentRoutes, routes, type ApiDeps } from '../http/api.ts'
+import { agentRoutes, mutates, routes, type ApiDeps } from '../http/api.ts'
 import { accountRoutes, authorize, type Caller, type Ctx } from '../http/accounts.ts'
 import { accessFor } from '../core/auth.ts'
 import { PUBLIC_ORIGIN } from '../paths.ts'
@@ -28,7 +28,7 @@ export function directCall(deps: () => ApiDeps, projectId: string, accountId: st
     const accountRoute = on || accessFor(path) === 'public' ? accountRoutes[path] : undefined
     const route = accountRoute ? undefined : (routes[path] ?? agentRoutes[path])
     if (!accountRoute && !route) throw new Error(`no such endpoint: ${path}`)
-    return repo.withProject(scope, () => {
+    const done = await repo.withProject(scope, () => {
       if (route) return route(body, deps(), caller)
       const ctx: Ctx = {
         caller, remote: 'mcp', sessionId: null, wantsToken: false, origin: PUBLIC_ORIGIN,
@@ -36,5 +36,8 @@ export function directCall(deps: () => ApiDeps, projectId: string, accountId: st
       }
       return accountRoute!(body, deps(), ctx)
     })
+    // An agent's change is on screen as soon as a person's would be. Driving a browser is not one.
+    if (!agentRoutes[path] && mutates(path)) deps().announce?.()
+    return done
   }
 }

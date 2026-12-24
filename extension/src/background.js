@@ -230,8 +230,9 @@ function isConnected() {
 /* -------------------------------------------------------------- badging */
 
 /**
- * The badge is the whole ambient UI. Red count = jobs that need a human; a dot =
- * work in progress. Nothing else earns pixels on the toolbar.
+ * The badge is the whole ambient UI. Red count = jobs that need a human; the accent's =
+ * what agents said that has not been read; a dot = work in progress. Nothing else earns
+ * pixels on the toolbar.
  */
 function setBadge(text, color) {
   chrome.action.setBadgeText({ text })
@@ -242,7 +243,9 @@ function reflect(next) {
   state = next
   const blocked = state.jobs.filter((j) => j.status === 'blocked')
   const running = state.jobs.filter((j) => j.status === 'running' || j.status === 'queued')
+  const unread = state.notifications ?? []
   if (blocked.length) setBadge(String(blocked.length), '#c0392b')
+  else if (unread.length) setBadge(unread.length > 9 ? '9+' : String(unread.length), '#d63f27')
   else if (running.length) setBadge('•', '#2d7d46')
   else setBadge('', '')
   chrome.runtime.sendMessage({ t: 'panel.state', state }).catch(() => {})
@@ -265,7 +268,44 @@ function notifyBlocked(job) {
   })
 }
 
+const NOTICE = 'atelier-notice:'
+/** The unread ones already shown, by id, with the ticket each is about. Stored, because the worker
+ *  is stopped and started all day and each would be shown again every time. */
+const TOLD = 'toldNotices'
+let telling = Promise.resolve()
+
+/** Show what an agent said, once each, and take down what has since been read anywhere. */
+function tellNotices(unread) {
+  // One at a time: two frames together would both find it untold.
+  telling = telling.then(async () => {
+    const before = (await chrome.storage.local.get(TOLD))[TOLD] ?? {}
+    const now = Object.fromEntries(unread.map((n) => [n.id, { ref: n.ref, projectId: n.projectId }]))
+    const fresh = unread.filter((n) => !before[n.id])
+    const gone = Object.keys(before).filter((id) => !now[id])
+    if (!fresh.length && !gone.length) return
+    await chrome.storage.local.set({ [TOLD]: now })
+    for (const id of gone) chrome.notifications.clear(NOTICE + id)
+    // Back after a while there can be many; the badge has the count, so only the newest are shown.
+    for (const n of fresh.slice(0, 3).reverse()) {
+      chrome.notifications.create(NOTICE + n.id, {
+        type: 'basic', iconUrl: chrome.runtime.getURL('src/icons/icon128.png'),
+        title: `${n.ref} ${n.title}`, message: n.message, contextMessage: n.project,
+      })
+    }
+  }).catch((e) => log('notifications:', e.message))
+}
+
+async function openNotice(id) {
+  const about = (await chrome.storage.local.get(TOLD))[TOLD]?.[id]
+  await callDaemon('/api/notifications.seen', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }), timeout: 5000 }).catch(() => {})
+  await handleQa({ t: 'qa.open', ref: about?.ref, projectId: about?.projectId }, {}, () => {})
+}
+
 chrome.notifications.onClicked.addListener((id) => {
+  if (id.startsWith(NOTICE)) {
+    chrome.notifications.clear(id)
+    return void openNotice(id.slice(NOTICE.length))
+  }
   if (!id.startsWith('atelier:')) return
   chrome.notifications.clear(id)
   // Where a parked job is resumed or cancelled. The badge is what carries it to the
@@ -279,6 +319,7 @@ async function handle(msg) {
   switch (msg.t) {
     case MSG.STATE: {
       reflect(msg)
+      tellNotices(msg.notifications ?? [])
       for (const job of msg.jobs) {
         if (job.status === 'blocked') notifyBlocked(job)
         else notified.delete(job.id)

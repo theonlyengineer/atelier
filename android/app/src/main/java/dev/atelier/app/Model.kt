@@ -24,6 +24,19 @@ import kotlinx.serialization.Serializable
     val status: String = "open", val answer: String? = null, val createdAt: String = "", val expiresAt: String = "",
 )
 
+/** What an agent told this person about a ticket they filed. */
+@Serializable data class Notice(
+    val id: String = "", val projectId: String = "", val project: String = "", val ticketId: String = "", val ref: String = "",
+    val title: String = "", val message: String = "", val by: String = "", val createdAt: String = "", val read: Boolean = false,
+)
+
+@Serializable data class TicketEvent(val by: String = "", val byKind: String = "", val body: String = "", val to: String? = null, val at: String = "")
+
+@Serializable data class Ticket(
+    val ref: String = "", val title: String = "", val description: String = "", val status: String = "", val reporter: String = "",
+    val createdAt: String = "", val canComment: Boolean = false, val events: List<TicketEvent> = emptyList(),
+)
+
 @Serializable data class Job(
     val id: String = "", val workflowName: String = "", val status: String = "", val stepIndex: Int = 0,
     val stepCount: Int = 0, val blockedReason: String? = null, val error: String? = null, val isTest: Boolean = false,
@@ -74,7 +87,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class Frame(
     val version: String = "", val noProject: Boolean = false, val me: Me? = null, val role: String? = null,
-    val asks: List<Ask> = emptyList(), val accounts: Boolean = false, val projects: List<ProjectCard> = emptyList(),
+    val asks: List<Ask> = emptyList(), val notifications: List<Notice> = emptyList(), val accounts: Boolean = false, val projects: List<ProjectCard> = emptyList(),
     val activeProject: ProjectRef? = null, val jobs: List<Job> = emptyList(), val recent: List<Job> = emptyList(),
     val workflows: List<Workflow> = emptyList(), val assets: List<Asset> = emptyList(),
     val tags: List<Tag> = emptyList(), val runsByDay: List<Day> = emptyList(), val counts: Counts = Counts(), val extension: Extension = Extension(), val browsers: List<Browser> = emptyList(), val exploring: Exploring? = null,

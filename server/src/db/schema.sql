@@ -373,6 +373,21 @@ CREATE TABLE IF NOT EXISTS ticket_event (
 );
 CREATE INDEX IF NOT EXISTS ticket_event_by_ticket ON ticket_event (ticket_id, created_at);
 
+-- What an agent told the person who filed a ticket. The same words are a comment on the ticket;
+-- this is what makes them reach the person, and whether they have.
+CREATE TABLE IF NOT EXISTS notification (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  ticket_id  TEXT NOT NULL REFERENCES ticket(id) ON DELETE CASCADE,
+  author     TEXT NOT NULL DEFAULT '',
+  message    TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  read_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS notification_by_account ON notification (account_id, created_at);
+CREATE INDEX IF NOT EXISTS notification_by_ticket ON notification (ticket_id);
+
 -- The app store. A project's Android apps and every version published of them; the
 -- files themselves are under apps/ in the data directory, named by their hash.
 CREATE TABLE IF NOT EXISTS app (

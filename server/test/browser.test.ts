@@ -726,7 +726,7 @@ async function popupWith(
   origin = 'https://example.test',
   /** Refuse every request the popup makes for itself, the way a browser that
    *  gates the loopback address space per document does. */
-  opts: { blockDirectFetch?: boolean; denied?: string[]; signedOut?: boolean; qa?: unknown; role?: string; tickets?: unknown[]; noPage?: boolean; ask?: boolean } = {},
+  opts: { blockDirectFetch?: boolean; denied?: string[]; signedOut?: boolean; qa?: unknown; role?: string; tickets?: unknown[]; notices?: unknown[]; noPage?: boolean; ask?: boolean } = {},
 ) {
   const page = await browser.newPage()
   await page.setContent(PANEL_HTML.replace(/<script[\s\S]*?<\/script>/, ''))
@@ -743,11 +743,12 @@ async function popupWith(
     window.__store = ${opts.ask ? '{}' : '{ agreed: 2 }'}
     window.__refuse = false
     window.__tickets = ${JSON.stringify(opts.tickets ?? [])}
+    window.__notices = ${JSON.stringify(opts.notices ?? null)}
     window.__qa = ${JSON.stringify(opts.qa ?? null)}
     window.__role = ${JSON.stringify(opts.role ?? null)}
     const answer = (path) => path.indexOf('/tickets.list') >= 0
       ? { ok: true, result: { tickets: window.__tickets } }
-      : { ok: true, result: { port: 7717, role: window.__role, jobs: [],
+      : { ok: true, result: { port: 7717, role: window.__role, jobs: [], notifications: window.__notices,
                               browsers: [{ label: 'chrome' }],
                               workflows: ${JSON.stringify(workflows)} } }
     window.chrome = {
@@ -915,6 +916,46 @@ test('the Tickets tab lists this site’s tickets, and one opens on the dashboar
   await page.click('#qa-list button')
   assert.equal(((await page.evaluate(`window.__sent.find(m => m.t === 'qa.open')`)) as any).ref, 'T-3')
   await page.close()
+})
+
+test('the Notifications page lists what agents said, and one opens its ticket and is read', skip, async () => {
+  const at = new Date(Date.now() - 5 * 60000).toISOString()
+  const page = await popupWith([], 'https://example.test', { role: 'reporter', qa: QA(), notices: [
+    { id: 'n2', projectId: 'p2', project: 'Payments', ref: 'T-9', title: 'Card is refused', message: 'Which card?\nThe last four digits are enough.', createdAt: at, read: false },
+    { id: 'n1', projectId: 'p1', project: 'Shop', ref: 'T-3', title: 'Pay is dead', message: 'Fixed, please try it.', createdAt: at, read: true },
+  ] })
+  assert.equal(await page.$eval('#notices-badge', (e: any) => e.textContent), '1')
+  await page.click('#tabs [data-view=notices]')
+  assert.equal(await page.$eval('#view-notices', (e: any) => e.getClientRects().length > 0), true, 'a reporter has it too')
+  const rows = await page.$$eval('#notices li', (e: any[]) => e.map((x) => x.innerText))
+  assert.match(rows[0], /Card is refused\s+5m\s+Which card\?\nThe last four[^]*T-9 · Payments · Unread/)
+  assert.doesNotMatch(rows[1], /Unread/)
+  if (process.env.SHOTS) { await page.setViewport({ width: 380, height: 560 }); await page.screenshot({ path: join(process.env.SHOTS, 'popup.png') }) }
+  // The same answer again leaves the row that is about to be pressed where it is.
+  await page.evaluate(`window.__row = document.querySelector('#notices button')`)
+  await new Promise((r) => setTimeout(r, 2500))
+  assert.equal(await page.evaluate(`window.__row.isConnected`), true)
+  await page.click('#notices button')
+  await page.waitForFunction(`window.__closed`)
+  assert.equal(await page.evaluate(`window.__daemonCalls.includes('/api/notifications.seen')`), true)
+  const opened = (await page.evaluate(`window.__sent.find(m => m.t === 'qa.open')`)) as any
+  assert.deepEqual([opened.ref, opened.projectId], ['T-9', 'p2'])
+  await page.close()
+})
+
+test('the Notifications page works through the worker, and with a server that has none', skip, async () => {
+  const blocked = await popupWith([], 'https://example.test', { blockDirectFetch: true, notices: [{ id: 'n', projectId: 'p', project: 'Shop', ref: 'T-1', title: 'x', message: 'hello', createdAt: new Date().toISOString(), read: false }] })
+  await blocked.click('#tabs [data-view=notices]')
+  await blocked.waitForFunction(`document.getElementById('notices').textContent.includes('hello')`)
+  await blocked.evaluate(`window.__sent.length = 0`)
+  await blocked.click('#notices-all')
+  await blocked.waitForFunction(`window.__sent.some(m => m.path === '/api/notifications.seen')`)
+  await blocked.close()
+  const old = await popupWith([], 'https://example.test')
+  await old.click('#tabs [data-view=notices]')
+  assert.equal(await old.$eval('#notices-empty', (e: any) => e.hidden), false)
+  assert.equal(await old.$eval('#notices-badge', (e: any) => e.hidden), true)
+  await old.close()
 })
 
 test('a ticket that can still be taken back has Delete in the Tickets tab, after a question', skip, async () => {

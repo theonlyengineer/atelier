@@ -32,6 +32,7 @@ server/         TypeScript, Node 22+, no native deps
     db/tickets.ts   tickets, their history, a project's QA sites
     core/tickets.ts kinds, the default statuses, the site-pattern rules. Pure.
     http/tickets.ts the ticket and QA-site routes
+    http/notifications.ts  what an agent told a ticket's reporter, and that it was read
     core/names.ts   owner/name: slugs, reserved words, a project's address. Pure.
     core/auth.ts    roles, the route classification, passwords. Pure.
     http/accounts.ts  who is calling, what they may do, and the account routes
@@ -56,7 +57,7 @@ extension/      Chrome MV3, plain JS, no build step
   src/content/replay.js    the step executor — used by replay AND by recording
   src/content/recorder.js  the in-page control panel: pick, name, act, add
   src/backend.js           the daemon's address, fixed, and this browser's session
-  src/panel/               the popup behind the toolbar icon: Workflows, Tickets, Sites, Settings
+  src/panel/               the popup behind the toolbar icon: Workflows, Tickets, Notifications, Sites, Settings
   src/content/qa.js        the round ticket button and the element picker, on supported sites
   src/content/qa-hook.js   the page-world half: recent errors, failed requests, the component
   src/qa/                  worker side of tickets (worker.js), the form (composer.*), dictation (voice.*)
@@ -222,9 +223,9 @@ worker contacts the daemon (`hasAgreed` in `backend.js`). It, `/privacy` and the
 is collected or sent changes, change all three and raise `CONSENT`, so people are asked again. The wiki's store page holds
 the listing's text and the reason for every permission.
 
-**The popup is about the site in front of you.** Four tabs: *Workflows* (this site's, each with a
+**The popup is about the site in front of you.** Five tabs: *Workflows* (this site's, each with a
 page of its own for test run, activate and repointing), *Tickets* (this site's, or a way to enable
-reporting on it), *Sites* (what this browser may use) and *Settings*. Everything else is one click
+reporting on it), *Notifications* (what agents said about this person's tickets, on any site), *Sites* (what this browser may use) and *Settings*. Everything else is one click
 away on the dashboard, including blocked and running jobs: the toolbar badge counts what is blocked and
 the dashboard's Warnings page is where it is resumed or cancelled. Signed out, the sign-in is the
 whole popup.
@@ -462,7 +463,7 @@ together.
 **Tickets are read on the dashboard, never edited there and only listed in the extension. Atelier carries them; it does not work them.** Reporters file them and agents move, assign and comment on them (`update_ticket`); the dashboard has no status, priority, assignee or comment control and a card cannot be dragged, so a person reads the board and the drawer and nothing on either changes a ticket.
 **The exception is the person who filed it (Nizar's decision, 2026-12-23).** While the ticket has never been
 moved from the first column they can delete it (`tickets.delete`), in the drawer or in the popup's Tickets tab; once
-it has been moved they can comment on it, in the drawer only. The daemon says which (`canDelete`, `canComment`). Nobody else can delete it, an admin or that person's own agent included, and once it has been moved it stays, even if it is moved back. A comment is not a move. Its screenshots go
+it has been moved, or an agent has written to them, they can comment on it, in the drawer or the phone app's notification. The daemon says which (`canDelete`, `canComment`). Nobody else can delete it, an admin or that person's own agent included, and once it has been moved it stays, even if it is moved back. A comment is not a move. Its screenshots go
 with it and its number is never used again (`ticket_last_number`). What the board does let the team arrange is its columns. The Tickets page is a tab of
 the dashboard (`#tickets`, `#tickets/T-3`): a board with one column per status, which the team
 rearranges by dragging a header or from its menu (the order is kept on the daemon), filters, and one ticket in a
@@ -470,7 +471,7 @@ drawer over the board with what the reporter said and showed, its activity, and 
 away. A reporter gets the same board with their own tickets and no column controls. The extension has no page of its own for a ticket: the popup's Tickets tab names the ones filed on the
 site in front (title, ref, status), and a row, the button's menu and the "filed" toast all open the
 dashboard's page (`openTickets` in `extension/src/qa/worker.js`, in the dashboard's tab if there is one). A reporter's dashboard is that one page
-and nothing else (`body[data-reporter]`); the rest of the nav is the team's. Do not grow the popup's
+with their notifications and the project switcher, and nothing else (`body[data-reporter]`); the rest of the nav is the team's. Do not grow the popup's
 list into a second tickets view: no filters, no detail, no comments; deleting one's own untouched ticket is the only change made there.
 
 **Finished tickets leave the board for the archive** (Nizar's request, 2026-12-24): seven days after they came to a finished column,
@@ -478,6 +479,21 @@ or as many as the project's admin says, or never (`project.archive_days`, `proje
 (`archived_at`) and not a column, so it keeps the status it ended with. `archiveDue` runs when tickets are read; there is no
 timer. The days count from the move (`status_at`), not from the last comment. Any change of status brings a ticket back and starts the
 days again. Every list, count and search is of the board unless it asks for `archived`. The first column is never archived from.
+
+**An agent can write to the person who filed a ticket, about anything it judges worth saying** (Nizar's request, 2026-12-24).
+`notify_reporter` puts the message on the ticket as a comment and in `notification`, both or neither, and it reaches that person's
+dashboard (the bell in the header), popup (its *Notifications* tab, the toolbar badge, a system notification) and phone (the
+bell, a system notification). Do not add reasons, categories, a limit on how often or on which status: what to say is the agent's
+call. The rules that hold:
+- It goes to the reporter alone, across all of their projects, and only while they are in the ticket's project. When nobody can be
+  reached the agent is told so and nothing is sent. `ask_human` is the other thing: it asks whoever the agent works for.
+- Only the reader says it was read: `notifications.seen` is an account route, refused to a project token, and has no tool.
+  Showing the ticket on the dashboard or the phone, or answering it, marks it; one read anywhere is taken down everywhere.
+- It is answered by a comment, on the dashboard or the phone, also while the ticket is still in the first column. The popup
+  lists them and opens the ticket on the dashboard; there is no reply box in it.
+- What was already shown is kept in storage (`toldNotices`, `Store.told`), never in a variable: the worker is stopped all day,
+  and each would be shown again.
+- What an agent changes through a tool is pushed to open pages like a person's change (`announce` in `mcp/direct.ts`).
 
 **The ticket button lives in its own closed shadow root, and nothing typed goes
 near the page.** `content/qa.js` draws under `#atelier-qa-root` (a popover in the top
@@ -703,7 +719,7 @@ reachable over HTTP, an agent cannot use it consistently and will improvise.
 When you add a route to `http/api.ts`, add the matching tool in `mcp/tools.ts`
 in the same change. The deliberate exceptions are `projects.rotateToken` — an
 agent revoking its own credential mid-session would cut itself off, and the
-decision is the human's — and every `auth.`, `members.` and `invites.` route, and the person's half of an ask (`asks.list`, `asks.answer`), and the person's half of a ticket (`tickets.create`, `tickets.delete`, `qa.config`, `qa.domains.get`, `qa.domains.set`),
+decision is the human's — and every `auth.`, `members.` and `invites.` route, and the person's half of an ask (`asks.list`, `asks.answer`), `notifications.seen`, and the person's half of a ticket (`tickets.create`, `tickets.delete`, `qa.config`, `qa.domains.get`, `qa.domains.set`),
 and the other admin routes (`rename`, `setNote`, `setArchive`, `delete`): a token is a string
 in a config file, and a string must not be able to grant a role, make an
 account or change who is in a project. `authorize()` refuses a project token on
@@ -919,7 +935,7 @@ sign-in or account page names itself through `openGate`, and the server sends a 
 (`firstTitle`). A new section goes in `TITLES`, a new page in `PAGE_TITLES`, and any page the server answers with carries `ICON_LINKS`.
 
 **The sidebar holds the sections of one project and nothing else.** The project
-switcher, the Projects link and the theme switch are in the header, because they
+switcher, the Projects link, the notifications and the theme switch are in the header, because they
 are the frame everything below is read inside rather than places inside it. The
 sidebar's status block was removed: every part of it was invariant,
 uninteresting, or already said louder as an attention card.

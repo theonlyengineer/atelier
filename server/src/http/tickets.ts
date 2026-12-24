@@ -10,6 +10,8 @@
 import * as repo from '../db/repo.ts'
 import * as accounts from '../db/accounts.ts'
 import * as store from '../db/tickets.ts'
+import { markRead, wasNotified } from '../db/notifications.ts'
+import { changed } from './apps.ts'
 import * as assets from '../core/assets.ts'
 import { displayTitle, hostMatches, isKind, isPriority, normalisePattern, normaliseSite, siteHost } from '../core/tickets.ts'
 import { roleFor, type Caller } from './accounts.ts'
@@ -26,6 +28,8 @@ export const MAX_FILES = 10
 export const MAX_FILES_BYTES = 25 * 1024 * 1024
 /** A comment on one file, in characters. */
 export const MAX_NOTE = 500
+/** One message to the person who filed a ticket. */
+const MAX_MESSAGE = 4000
 /** Room for those files and the pictures, once written as base64. */
 export const TICKET_BODY = 64 * 1024 * 1024
 
@@ -81,10 +85,10 @@ function reach(id: unknown, who: Who): store.Ticket {
 const filedBy = (t: store.Ticket, who: Who) => who.kind === 'person' && t.reporterId === who.accountId
 
 /** What the person who filed it may do from where they read it: take it back until it is
- *  moved, and answer whoever is working on it after that. */
+ *  moved, and answer whoever is working on it after that, or as soon as an agent has written to them. */
 const owned = (t: store.Ticket, who: Who) => {
   const mine = filedBy(t, who), untouched = mine && store.neverMoved(t)
-  return { canDelete: untouched, canComment: mine && !untouched }
+  return { canDelete: untouched, canComment: mine && (!untouched || wasNotified(t.id)) }
 }
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : v === undefined || v === null || v === '' ? [] : [v]).map(String)
@@ -270,7 +274,25 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     if ('conflict' in done) {
       return { updated: false, reason: `it is ${done.conflict.status} now, not ${expect}`, ticket: ticketView(done.conflict) }
     }
+    // Whoever answers has read what they were told.
+    if (b?.comment && filedBy(t, who) && who.accountId && markRead(who.accountId, { ticketId: t.id })) changed()
     return { updated: true, ticket: ticketView(done.ticket) }
+  },
+
+  /** An agent writes to the person who filed it: a comment on the ticket that is also brought to them, wherever they are. */
+  '/api/tickets.notify': (b, _d, caller) => {
+    if (caller?.kind !== 'agent') throw new Error('this is how an agent reaches the person who filed a ticket; a person comments on it')
+    const project = repo.activeProject()
+    const who = whoIs(caller, project.id)
+    const t = reach(b?.id, who)
+    const message = String(b?.message ?? missing('message')).trim() || missing('message')
+    if (message.length > MAX_MESSAGE) throw new Error(`that is ${message.length} characters; a message is up to ${MAX_MESSAGE}`)
+    const to = t.reporterId
+    if (!to || !accounts.getAccount(to)) throw new Error(`T-${t.number} was filed by somebody without an account, so there is nobody to notify. Nothing was sent; update_ticket can leave a comment on it`)
+    if (!accounts.roleIn(to, project.id)) throw new Error(`${t.reporter || 'the person who filed it'} is no longer in this project, so they cannot be notified. Nothing was sent; update_ticket can leave a comment on it`)
+    store.notifyReporter(t, to, { kind: 'agent', id: who.id, name: who.name }, message)
+    changed()
+    return { ref: `T-${t.number}`, to: t.reporter }
   },
 
   /** The person who filed it takes it back, while nobody has started on it. Its pictures and files go too. */

@@ -529,18 +529,18 @@ test('the header runs from the sidebar to the far edge, with the drawer handle o
     const handle = document.querySelector('#drawer').getBoundingClientRect()
     const right = document.querySelector('.head-right').getBoundingClientRect()
     return { sideRight: side.right, headLeft: head.left, headRight: head.right,
-             handleLeft: handle.left, w: window.innerWidth, rightLeft: right.left }
+             handleLeft: handle.left, w: window.innerWidth, rightEnd: right.right }
   })()`)) as Record<string, number>
 
   assert.ok(Math.abs(geometry.headLeft! - geometry.sideRight!) < 2, 'it starts where the menu ends')
   // The scrollbar's room is reserved (scrollbar-gutter), so the far edge is one gutter in.
   assert.ok(geometry.w! - geometry.headRight! <= 20, 'and runs to the edge')
   assert.ok(geometry.handleLeft! - geometry.headLeft! < 40, 'the handle is its leftmost thing')
-  assert.ok(geometry.rightLeft! > geometry.w! / 2, 'and the frame controls are at the other end')
+  assert.ok(geometry.headRight! - geometry.rightEnd! < 40, 'and the frame controls are at the other end')
   await page.close()
 })
 
-test('the header controls read theme, then Projects, then the project itself', skip, async () => {
+test('the header controls read notifications, theme, then Projects, then the project itself', skip, async () => {
   // Left to right: the thing about the page, the list of frames, and the frame
   // you are in. The switcher is last because it is the one everything below is
   // being read inside.
@@ -548,7 +548,7 @@ test('the header controls read theme, then Projects, then the project itself', s
   const order = (await page.evaluate(
     `[...document.querySelectorAll('.head-right > *')].map(el => el.id || el.className)`,
   )) as string[]
-  assert.deepEqual(order, ['who', 'signout', 'theme', 'tab-projects', 'switcher'])
+  assert.deepEqual(order, ['who', 'signout', 'tab-notifications', 'theme', 'tab-projects', 'switcher'])
   await page.close()
 })
 
@@ -915,7 +915,7 @@ test('a project holding work offers no delete button at all', skip, async () => 
 test('a project can be created from the page', skip, async () => {
   const page = await open()
   await page.evaluate(`location.hash = '#projects'`)
-  await page.waitForSelector('#proj-new', { timeout: 8000 })
+  await page.waitForSelector('#proj-new', { visible: true, timeout: 8000 })
 
   const name = 'Made From The Page ' + Date.now()
   await page.click('#proj-new')
@@ -2881,5 +2881,67 @@ test('a live update that arrives while the account page is opening does not canc
   } })()`)
   await page.click('#who')
   await page.waitForFunction(`document.body.classList.contains('authing') && location.pathname === '/account'`, { timeout: 4000 })
+  await page.close()
+})
+
+test('what an agent says about a ticket reaches its reporter from any project, and is answered on the ticket', skip, async () => {
+  const store = await import('../src/db/tickets.ts')
+  const notices = await import('../src/db/notifications.ts')
+  const B = `http://127.0.0.1:${PORT}`
+  const owner = accounts.createAccount('notices-owner@example.com', 'Ola Ner', 'not-a-real-hash')
+  const a = accounts.createAccount('notices@example.com', 'Nia Tell', 'not-a-real-hash')
+  const shop = accounts.createProjectFor(owner.id, 'Shop front'), pay = accounts.createProjectFor(owner.id, 'Payments')
+  for (const p of [shop, pay]) accounts.grant(a.id, p.id, 'reporter')
+  accounts.setActiveFor(a.id, shop.id)
+  const file = (p: { id: string }, title: string) => store.createTicket({ projectId: p.id, kind: 'bug', title, description: '', url: 'https://x.test/', pageTitle: '', selection: null, env: {}, errors: [], screenshots: [], reporterId: a.id, reporter: 'Nia' })
+  const button = file(shop, 'The button does nothing'), card = file(pay, 'Card is refused')
+  const notify = async (p: { token: string }, id: string, message: string) => {
+    const r = await fetch(`${B}/api/tickets.notify`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${p.token}` }, body: JSON.stringify({ id, message }) })
+    assert.equal(r.status, 200, await r.text())
+  }
+  const shot = async (page: any, name: string) => { if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, name + '.png') }) }
+
+  const page = await openAsSession(accounts.openSession(a.id).secret, '/#tickets')
+  await page.setViewport({ width: 1280, height: 800 })
+  await page.waitForSelector('.tk-row')
+  assert.equal(await page.$eval('#badge-notifications', (e: any) => e.hidden), true)
+  await page.click('#tab-notifications')
+  await page.waitForFunction(`document.getElementById('notices').textContent.includes('No notifications')`)
+
+  await notify(shop, button.id, 'Which button do you mean?\nThere are <two> on that page.')
+  await notify(pay, card.id, 'Fixed. Please try the same card again.')
+  await page.waitForFunction(`document.getElementById('badge-notifications').textContent === '2'`, { timeout: 5000 })
+  assert.match(await page.title(), /^\(2\) Notifications · Atelier$/)
+  assert.deepEqual(await page.$$eval('.nt b', (e: any[]) => e.map((x) => x.textContent)), ['Card is refused', 'The button does nothing'])
+  assert.match(await page.$eval('.nt.unread:nth-of-type(1) small', (e: any) => e.textContent), /T-1 · Payments/)
+  await shot(page, 'notices')
+  await page.evaluate(`document.documentElement.dataset.theme = 'light'`)
+  // Which project is on screen, and the others to go to, are a reporter's to see too.
+  assert.equal(await page.$eval('#proj-name', (e: any) => e.textContent), 'Shop front')
+  assert.equal(await page.$$eval('#proj-menu [data-switch]', (e: any[]) => e.length), 2)
+
+  // One in this project opens here; its ticket has not been moved, and can be answered all the same.
+  await page.evaluate(`[...document.querySelectorAll('.nt')].find((e) => e.textContent.includes('button')).click()`)
+  await page.waitForFunction(`document.querySelector('#tk-detail .say')?.textContent.includes('<two>')`, { timeout: 8000 })
+  await page.waitForFunction(`document.getElementById('badge-notifications').textContent === '1'`, { timeout: 5000 })
+  await shot(page, 'notice-ticket')
+  await page.type('#tk-say', 'The red one')
+  await page.click('#tk-comment button')
+  await page.waitForFunction(`document.querySelector('.tkd-feed').textContent.includes('The red one')`)
+  assert.equal(store.events(button.id).at(-1)!.body, 'The red one')
+
+  // One said while the ticket is open is read there, without being opened from the list.
+  await notify(shop, button.id, 'Thank you, found it.')
+  await page.waitForFunction(`document.querySelector('.tkd-feed').textContent.includes('found it')`, { timeout: 12000 })
+  await page.waitForFunction(`document.getElementById('badge-notifications').textContent === '1'`, { timeout: 5000 })
+  assert.equal(notices.notificationsFor(a.id, { unread: true }).length, 1)
+
+  // One in another project is opened at that project's address.
+  await page.click('#tk-close')
+  await page.click('#tab-notifications')
+  await page.waitForSelector('.nt.unread')
+  await page.evaluate(`document.querySelector('.nt.unread').click()`)
+  await page.waitForFunction(`location.pathname === '/ola-ner/payments' && location.hash === '#tickets/T-1' && document.querySelector('#tk-detail .say')?.textContent.includes('same card')`, { timeout: 10000 })
+  await page.waitForFunction(`document.getElementById('badge-notifications').hidden`, { timeout: 5000 })
   await page.close()
 })

@@ -155,6 +155,8 @@ export const ACCOUNT_ROUTES: ReadonlySet<string> = new Set([
   // cannot answer its own question or approve its own permission prompt.
   '/api/asks.list',
   '/api/asks.answer',
+  // Likewise what an agent told this person: only they can say it was read.
+  '/api/notifications.seen',
 ])
 
 /** Reachable with no session at all. Everything else, once an account exists,

@@ -47,9 +47,10 @@ class MainActivity : ComponentActivity() {
         vm.finishGoogle(uri.getQueryParameter("code"), uri.getQueryParameter("error"))
     }
 
-    /** A tapped notification: show that app's page. */
+    /** A tapped notification: show that app's page, or that ticket. */
     private fun takeApp(intent: android.content.Intent?) {
         intent?.getStringExtra("app")?.takeIf { it.isNotEmpty() }?.let { Shelf.open.value = it }
+        intent?.getStringExtra("ticket")?.let { wantedTicket.value = it; intent.removeExtra("ticket") }
     }
 
     /** Open with / Share: read what was handed over, and let the signed-in screen decide what to do with it. */
