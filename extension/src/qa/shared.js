@@ -49,3 +49,39 @@ export const MAX_FILES_BYTES = 25 * 1024 * 1024
 
 /** A project's name, with its owner's when two in the list are called the same. */
 export const projectLabel = (p, all) => (p.owner && all.some((x) => x.id !== p.id && x.name === p.name) ? `${p.owner}/${p.name}` : p.name)
+
+/** A site without the part after its host. */
+export const siteHost = (site) => site.split('/')[0]
+
+/** How well a page fits one site of a project: its part of the site first, the longest winning; then the
+ *  host by name; then any subdomain; and last a project whose part of the site this is not. */
+function fit(url, site) {
+  const host = siteHost(site)
+  if (!hostMatches(url.host, [host])) return -1
+  const path = site.slice(host.length)
+  if (path) return url.pathname === path || url.pathname.startsWith(path + '/') ? 1000 + path.length : 0
+  return host.startsWith('*.') ? 1 : 2
+}
+
+/**
+ * Which of the projects on this site a ticket from this page starts on. The address decides when it can;
+ * among those it cannot tell apart, the one last filed to from this site; otherwise '' and the person is
+ * asked, because a wrong guess is a ticket nobody finds.
+ */
+export function pickProject(address, projects, last) {
+  if (projects.length < 2) return projects[0]?.id ?? ''
+  let url
+  try {
+    url = new URL(address)
+  } catch {
+    return ''
+  }
+  const scored = projects.map((p) => ({ id: p.id, score: Math.max(-1, ...(p.sites ?? p.domains ?? []).map((s) => fit(url, s))) }))
+  const top = Math.max(...scored.map((s) => s.score))
+  const best = scored.filter((s) => s.score === top)
+  if (best.length === 1) return best[0].id
+  return best.find((s) => s.id === last)?.id ?? ''
+}
+
+/** Where the project last filed to is remembered, by site, in this browser. */
+export const LAST_PROJECT = 'qaLastProject'

@@ -17,6 +17,7 @@
       </header>
 
       <main>
+        <label id="project-row" class="row inline" hidden>Project <select id="project"></select></label>
         <fieldset class="kinds" aria-label="What kind of ticket">
           <label><input type="radio" name="kind" value="bug" checked /><span>Bug</span></label>
           <label><input type="radio" name="kind" value="improvement" /><span>Idea</span></label>
@@ -61,7 +62,6 @@
         </div>
 
         <div class="more">
-          <label id="project-row" class="row inline" hidden>Project <select id="project"></select></label>
           <label class="row inline">Priority
             <select id="priority">
               <option value="low">Low</option>

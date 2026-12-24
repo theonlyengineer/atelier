@@ -109,7 +109,7 @@ test('a person signs in at the popup, an admin adds a site, and the form files a
     selection: { kind: 'element', name: 'Pay now', tag: 'button', rect: { x: 1, y: 2, w: 90, h: 30 }, selectors: [{ css: '#pay', matches: 1 }], html: '<button id="pay">Pay now</button>' },
     shots: [{ role: 'element', mime: 'image/png', base64: '${PX}' }, { role: 'page', mime: 'image/png', base64: '${PX}' }],
   } }, '*')`)
-  await form.waitForFunction(`document.getElementById('where').textContent === '${SITE}'`)
+  await form.waitForFunction(`document.getElementById('where').textContent === 'Shop · ${SITE}'`)
   assert.match(await form.$eval('#heading', (e: any) => e.textContent), /New ticket/)
   assert.equal(await form.$eval('#picked', (e: any) => e.textContent), 'Pay now')
   // The picture opens to choose between the element and the page.
@@ -376,4 +376,63 @@ test('on a site the project supports, the real button picks an element and the r
   assert.deepEqual(await board.$$eval('.tkf', (els: any[]) => els.map((e) => e.querySelector('.tkf-note')?.textContent ?? null)), ['Only the last line matters', null])
   if (process.env.SHOTS) { await board.evaluate(`document.querySelector('.tkf').scrollIntoView({ block: 'center' })`); await board.screenshot({ path: join(process.env.SHOTS, 'board.png') }) }
   await board.close()
+})
+
+test('two projects on one site: the form says which, follows the address, asks when it cannot tell, and remembers', skip, async () => {
+  const site = `localhost:${PAGE_PORT}`
+  const second = (await api('/api/projects.create', { name: 'Payments' })).result.project
+  const share = async (first: string, other: string) => {
+    await api('/api/qa.domains.set', { projectId, sites: [SITE, first] })
+    await api('/api/qa.domains.set', { projectId: second.id, sites: [other] })
+    const ctl = await browser.newPage()
+    await ctl.goto(ext('src/panel/panel.html'))
+    await ctl.evaluate(`chrome.runtime.sendMessage({ t: 'panel.qa.sync' })`)
+    if (first === other) await ctl.evaluate(`chrome.storage.local.remove('qaLastProject')`)
+    await ctl.close()
+  }
+  const openForm = async (path: string) => {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1000, height: 900 })
+    await page.goto(`http://${site}/`)
+    // As an app that changes the address without loading a page does.
+    await page.evaluate(`history.pushState(null, '', ${JSON.stringify(path)})`)
+    await page.bringToFront()
+    await click(page, 'bubble')
+    await click(page, 'item', 1)
+    let frame: any
+    for (let i = 0; i < 80 && !(frame = page.frames().find((x: any) => x.url().includes('/src/qa/composer.html'))); i++) await new Promise((r) => setTimeout(r, 150))
+    await frame.waitForFunction(`document.getElementById('where').textContent.length > 0`)
+    await new Promise((r) => setTimeout(r, 500))
+    return { page, frame, chosen: await frame.$eval('#project', (e: any) => e.selectedOptions[0].textContent) }
+  }
+  const count = async (id: string) => (await api('/api/tickets.list', { projectId: id })).result.tickets.length
+
+  await share(site, `${site}/pay`)
+  let f = await openForm('/pay/cards')
+  assert.equal(await f.frame.$eval('#project-row', (e: any) => e.getClientRects().length > 0), true)
+  assert.equal(f.chosen, 'Payments')
+  if (process.env.SHOTS) await f.page.screenshot({ path: join(process.env.SHOTS, 'projects.png') })
+  await f.page.close()
+  f = await openForm('/payroll')
+  assert.notEqual(f.chosen, 'Payments')
+  await f.page.close()
+
+  // Nothing tells them apart: it is asked, and nothing is filed until it is answered.
+  await share(site, site)
+  f = await openForm('/')
+  assert.equal(f.chosen, 'Choose a project')
+  const before = await count(second.id)
+  await f.frame.type('#desc', 'Whose is this')
+  await f.frame.click('#submit')
+  await f.frame.waitForFunction(`/Choose the project/.test(document.getElementById('error').textContent)`)
+  assert.equal(await count(second.id), before)
+  await f.frame.select('#project', second.id)
+  await new Promise((r) => setTimeout(r, 400))
+  await f.frame.click('#submit')
+  for (let i = 0; i < 50 && (await count(second.id)) === before; i++) await new Promise((r) => setTimeout(r, 200))
+  assert.equal(await count(second.id), before + 1)
+  await f.page.close()
+  f = await openForm('/')
+  assert.equal(f.chosen, 'Payments', 'the one last filed to from here')
+  await f.page.close()
 })

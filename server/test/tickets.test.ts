@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { displayTitle, hostMatches, normalisePattern, toMatchPattern, KINDS } from '../src/core/tickets.ts'
+import { displayTitle, hostMatches, normalisePattern, normaliseSite, toMatchPattern, KINDS } from '../src/core/tickets.ts'
 
 process.env.ATELIER_HOME = mkdtempSync(join(tmpdir(), 'atelier-tickets-'))
 const PORT = 7813
@@ -425,4 +425,41 @@ test('files travel with a ticket: kept by name, read by the people and agents on
   const shared = await import('../../extension/src/qa/shared.js' as string)
   const routes = await import('../src/http/tickets.ts')
   assert.deepEqual([shared.MAX_FILES, shared.MAX_FILES_BYTES, shared.MAX_NOTE], [routes.MAX_FILES, routes.MAX_FILES_BYTES, routes.MAX_NOTE])
+})
+
+test('one site can be several projects: the address says which when it can, and nobody is guessed for', async () => {
+  const { pickProject } = await import('../../extension/src/qa/shared.js' as string)
+  const at = (url: string, last?: string) => pickProject(url, [
+    { id: 'store', sites: ['shop.test'] }, { id: 'admin', sites: ['shop.test/admin'] }, { id: 'reports', sites: ['shop.test/admin/reports'] }, { id: 'any', sites: ['*.shop.test'] },
+  ], last)
+  assert.equal(at('https://shop.test/cart?x=/admin'), 'store')
+  assert.equal(at('https://shop.test/admin'), 'admin')
+  assert.equal(at('https://shop.test/admin/users#a', 'store'), 'admin', 'the address is stronger than habit')
+  assert.equal(at('https://shop.test/administrators'), 'store', 'a part is whole words of the address')
+  assert.equal(at('https://shop.test/admin/reports/3'), 'reports')
+  assert.equal(at('https://eu.shop.test/admin'), 'any')
+  const two = [{ id: 'a', sites: ['shop.test'] }, { id: 'b', sites: ['shop.test'] }]
+  assert.equal(pickProject('https://shop.test/', two), '', 'asked, not guessed')
+  assert.equal(pickProject('https://shop.test/', two, 'b'), 'b')
+  assert.equal(pickProject('https://shop.test/', two, 'one that is gone'), '')
+  assert.equal(pickProject('https://shop.test/', two.slice(1)), 'b')
+  // From a daemon that sends hosts only.
+  assert.equal(pickProject('https://shop.test/', [{ id: 'a', domains: ['shop.test'] }, { id: 'b', domains: ['*.shop.test'] }]), 'a')
+
+  assert.deepEqual(normaliseSite('https://Shop.Test/Admin/?q=1#x'), { pattern: 'shop.test/Admin' })
+  assert.deepEqual(normaliseSite('localhost:3000/'), { pattern: 'localhost:3000' })
+  for (const bad of ['shop.test/a b', 'shop.test/*', 'no good/x']) assert.ok('error' in normaliseSite(bad), bad)
+})
+
+test('the part of a site is kept, and an extension that knows only hosts does not lose it', async () => {
+  const p = (await call('/api/projects.create', { name: 'Parts' }, admin)).result.project
+  const set = (body: any) => call('/api/qa.domains.set', { projectId: p.id, ...body }, admin)
+  assert.deepEqual((await set({ sites: ['shop.test/admin', 'shop.test/pay', 'other.test'] })).result, { sites: ['other.test', 'shop.test/admin', 'shop.test/pay'], domains: ['other.test', 'shop.test'] })
+  const config = (await call('/api/qa.config', {}, admin)).result.projects.find((x: any) => x.id === p.id)
+  assert.deepEqual(config.domains, ['other.test', 'shop.test'], 'what a browser gives permission for')
+  assert.deepEqual((await set({ domains: ['other.test', 'shop.test', 'new.test'] })).result.sites, ['new.test', 'other.test', 'shop.test/admin', 'shop.test/pay'])
+  // A problem seen in one part may belong to the project of another, so the host is what is checked.
+  const made = await call('/api/tickets.create', { projectId: p.id, description: 'x', url: 'https://shop.test/cart' }, admin)
+  assert.equal(made.status, 200, made.error)
+  assert.deepEqual((await set({ sites: [] })).result.sites, [])
 })

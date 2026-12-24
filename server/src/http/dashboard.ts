@@ -2607,7 +2607,7 @@ async function loadPeople(pid) {
     if (peopleFor !== pid) return
     people = m.members
     pendingInv = i.invites
-    qaSites = (await post('/api/qa.domains.get', { projectId: pid })).domains
+    qaSites = (await post('/api/qa.domains.get', { projectId: pid })).sites
   } catch (err) {
     people = null
     pendingInv = null
@@ -2668,7 +2668,8 @@ function peopleHtml(p) {
 function qaSitesHtml(p) {
   const head = '<h3 class="wd-steps-head" style="margin-top:34px">Sites for tickets <span>' + (qaSites ? qaSites.length : '') + '</span></h3>' +
     '<p class="wd-lede wf-desc">On these sites the extension shows a round button for filing a ticket about the page. ' +
-    'A host such as app.example.com, *.example.com for every subdomain, or localhost:3000. Each person allows the site once, from the extension.</p>'
+    'A host such as app.example.com, *.example.com for every subdomain, or localhost:3000. Each person allows the site once, from the extension.</p>' +
+    '<p class="wd-lede wf-desc">Several projects can share a site. Add the part that is this one, such as example.com/admin, and tickets from there start on this project.</p>'
   if (!qaSites) return head
   const rows = qaSites.map(d =>
     '<div class="pp-row"><div class="pp-who"><b>' + esc(d) + '</b></div>' +
@@ -2681,7 +2682,7 @@ function qaSitesHtml(p) {
 
 async function saveQaSites(pid, next) {
   qaSitesErr = ''
-  try { qaSites = (await post('/api/qa.domains.set', { projectId: pid, domains: next })).domains }
+  try { qaSites = (await post('/api/qa.domains.set', { projectId: pid, sites: next })).sites }
   catch (err) { qaSitesErr = err.message }
   renderProjectPage()
 }

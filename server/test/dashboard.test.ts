@@ -2433,7 +2433,7 @@ test('the address is the project on screen: it follows a switch, keeps old links
   const { page, seen, at } = await watched(secret, '/#assets')
   assert.deepEqual([seen, at], [['app:filled'], '/olu-page/website#assets'])
   // Two called the same are told apart where they are listed.
-  assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('#proj-menu .meta')].map((e) => e.textContent.split(' ')[0])`), ['olu-page/website', 'una-other/website'])
+  assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('#proj-menu .meta')].map((e) => e.textContent.split(' ')[0]).sort()`), ['olu-page/website', 'una-other/website'])
   await page.evaluate(`document.querySelector('#proj-menu [data-switch="${b.id}"]').click()`)
   await page.waitForFunction(`location.pathname + location.hash === '/una-other/website#assets'`, { timeout: 8000 })
   await page.reload()

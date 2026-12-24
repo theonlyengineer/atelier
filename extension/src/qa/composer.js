@@ -10,7 +10,7 @@
  * its frame in a closed shadow root, so the site cannot read that address or learn the
  * nonce, and so cannot slip in a ticket of its own.
  */
-import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE, projectLabel } from './shared.js'
+import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE, LAST_PROJECT, pickProject, projectLabel } from './shared.js'
 
 const $ = (id) => document.getElementById(id)
 const nonce = location.hash.slice(1)
@@ -32,10 +32,16 @@ const dataUrl = (s) => `data:${s.mime};base64,${s.base64}`
 
 function start(p) {
   init = p
-  $('where').textContent = p.host
+  // Always said, chosen or not: one site can be several projects.
+  $('where').textContent = p.projects.length === 1 ? `${p.projects[0].name} · ${p.host}` : p.host
   if (p.projects.length > 1) {
     $('project-row').hidden = false
-    for (const pr of p.projects) $('project').append(new Option(projectLabel(pr, p.projects), pr.id))
+    const ask = new Option('Choose a project', '', true, true)
+    ask.disabled = ask.hidden = true
+    $('project').append(ask, ...p.projects.map((pr) => new Option(projectLabel(pr, p.projects), pr.id)))
+    chrome.storage.local.get(LAST_PROJECT).then((g) => {
+      if (!$('project').value) $('project').value = pickProject(p.env?.url, p.projects, g[LAST_PROJECT]?.[p.host])
+    })
   }
   if (!p.accounts) {
     $('name-row').hidden = false
@@ -329,6 +335,8 @@ $('form').onsubmit = async (e) => {
   e.preventDefault()
   if (!init || filing) return
   fail('')
+  const projectId = init.projects.length > 1 ? $('project').value : init.projects[0].id
+  if (!projectId) { $('project').focus(); return fail('Choose the project this is for.') }
   const description = $('desc').value.trim()
   if (!description && !init.selection && !files.length) return fail('Say something about it, or press the microphone.')
   const sel = init.selection ? { ...init.selection } : null
@@ -352,7 +360,7 @@ $('form').onsubmit = async (e) => {
   }
   const res = await chrome.runtime.sendMessage({
     t: 'qa.submit',
-    projectId: $('project-row').hidden ? init.projects[0].id : $('project').value,
+    projectId,
     ticket: {
       kind: new FormData($('form')).get('kind'), priority: $('priority').value, description,
       url: init.env.url, pageTitle: init.env.title, selection: sel, env: init.env,
@@ -361,7 +369,7 @@ $('form').onsubmit = async (e) => {
     },
   }).catch((err) => ({ error: String(err?.message || err) }))
   busy(false)
-  if (res?.ok) return tell('done', { ref: res.ticket.ref, projectId: $('project-row').hidden ? init.projects[0].id : $('project').value })
+  if (res?.ok) return tell('done', { ref: res.ticket.ref, projectId, project: init.projects.find((p) => p.id === projectId)?.name })
   fail(res?.signIn ? 'You are signed out. Sign in from the Atelier icon in the toolbar, then file it again.' : res?.error || 'The ticket was not filed.')
 }
 

@@ -8,7 +8,7 @@
  * so the scripts are registered for the sites that are both. Nothing is drawn anywhere
  * else.
  */
-import { hostMatches, toMatchPattern } from './shared.js'
+import { LAST_PROJECT, hostMatches, pickProject, toMatchPattern } from './shared.js'
 import { isExploreTab } from '../explore.js'
 
 const CONFIG = 'qaConfig'
@@ -138,6 +138,14 @@ async function openTickets(ref, projectId) {
   }
 }
 
+/** The project a page's tickets are most likely in, when nobody has said. */
+async function projectFor(address) {
+  if (!address) return undefined
+  const host = new URL(address).host
+  const mine = ((await readConfig())?.projects ?? []).filter((p) => hostMatches(host, p.domains ?? []))
+  return pickProject(address, mine, ((await chrome.storage.local.get(LAST_PROJECT))[LAST_PROJECT] ?? {})[host]) || mine[0]?.id
+}
+
 /** How many of this person's tickets have changed since they last looked. Nothing the first time. */
 async function unseen(projects) {
   const since = (await chrome.storage.local.get(SEEN))[SEEN] ?? ''
@@ -169,7 +177,7 @@ export async function handleQa(msg, sender, reply) {
       // yet would otherwise see nothing and have no way to know there was something to do.
       const signedIn = !config?.accounts || (await deps.hasSession())
       return reply({
-        ...base, show: true, signedOut: !signedIn, projects: mine.map((p) => ({ id: p.id, name: p.name, owner: p.owner, slug: p.slug, role: p.role })),
+        ...base, show: true, signedOut: !signedIn, projects: mine.map((p) => ({ id: p.id, name: p.name, owner: p.owner, slug: p.slug, role: p.role, sites: p.sites ?? p.domains })),
         unseen: signedIn ? await unseen(mine) : 0,
       })
     }
@@ -191,10 +199,14 @@ export async function handleQa(msg, sender, reply) {
       if (!at || !/^https?:/.test(at)) return reply({ error: 'Tickets are filed from the page they are about.' })
       const ticket = { ...msg.ticket, url: at, pageTitle: sender.tab.title ?? msg.ticket?.pageTitle ?? '', env: { ...(msg.ticket?.env ?? {}), url: at } }
       const r = await deps.daemon('/api/tickets.create', { projectId: msg.projectId, ...ticket })
+      if (r.ok) {
+        const last = (await chrome.storage.local.get(LAST_PROJECT))[LAST_PROJECT] ?? {}
+        await chrome.storage.local.set({ [LAST_PROJECT]: { ...last, [new URL(at).host]: msg.projectId } })
+      }
       return reply(r.ok ? { ok: true, ticket: r.result } : { error: r.error, signIn: !!r.signIn })
     }
     case 'qa.open':
-      await openTickets(msg.ref, msg.projectId)
+      await openTickets(msg.ref, msg.projectId ?? (await projectFor(sender.tab?.url)))
       return reply({ ok: true })
     case 'qa.signin':
       try {

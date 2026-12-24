@@ -812,13 +812,13 @@ async function renderTickets() {
   if (mine.length) {
     try {
       const lists = await Promise.all(mine.map((p) => daemon('/api/tickets.list', { projectId: p.id, host, limit: 30 })))
-      tickets = lists.flatMap((l, i) => l.tickets.map((t) => ({ ...t, projectId: mine[i].id })))
+      tickets = lists.flatMap((l, i) => l.tickets.map((t) => ({ ...t, projectId: mine[i].id, project: mine.length > 1 ? projectLabel(mine[i], mine) : '' })))
     } catch (e) {
       failed = e.message
     }
   }
   const admin = (qa.projects ?? []).filter((p) => p.role === 'admin')
-  const sig = JSON.stringify([host, qa.known, mine.length, admin.map((p) => p.id), failed, tickets?.map((t) => [t.ref, t.title, t.status, t.canDelete])])
+  const sig = JSON.stringify([host, qa.known, mine.length, admin.map((p) => p.id), failed, tickets?.map((t) => [t.projectId, t.ref, t.title, t.status, t.canDelete])])
   if (sig === ticketSig) return
   ticketSig = sig
 
@@ -850,7 +850,7 @@ function ticketRow(t) {
   open.className = 'row nav-row'
   const title = Object.assign(document.createElement('span'), { className: 'grow ticket-title', textContent: t.title })
   title.title = t.title
-  title.append(Object.assign(document.createElement('small'), { textContent: `${t.ref} · ${t.status}` }))
+  title.append(Object.assign(document.createElement('small'), { textContent: [t.ref, t.status, t.project].filter(Boolean).join(' · ') }))
   open.append(title, Object.assign(document.createElement('span'), { className: 'chev', textContent: '›' }))
   open.onclick = async () => { await worker({ t: 'qa.open', ref: t.ref, projectId: t.projectId }); window.close() }
   li.append(open)
