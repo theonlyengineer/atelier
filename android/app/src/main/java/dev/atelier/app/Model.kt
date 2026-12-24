@@ -11,9 +11,12 @@ import kotlinx.serialization.Serializable
 @Serializable data class Contents(val workflows: Int = 0, val jobs: Int = 0, val assets: Int = 0, val drafts: Int = 0, val assetBytes: Long = 0, val finishedRuns: Int = 0)
 
 @Serializable data class ProjectCard(
-    val id: String = "", val name: String = "", val slug: String = "", val note: String = "", val role: String = "user",
+    val id: String = "", val name: String = "", val slug: String = "", val owner: String = "", val note: String = "", val role: String = "user",
     val contents: Contents = Contents(),
-)
+) {
+    /** Owner and name, which is what tells two projects called the same apart. */
+    val fullName get() = if (owner.isBlank()) slug else "$owner/$slug"
+}
 
 @Serializable data class Ask(
     val id: String = "", val projectId: String = "", val project: String = "", val kind: String = "question",

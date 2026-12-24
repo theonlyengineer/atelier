@@ -13,7 +13,7 @@
  */
 
 import { BACKEND, agree, callDaemon, hasAgreed, nobodySignedIn, unreachable } from '../backend.js'
-import { hostMatches, toMatchPattern } from '../qa/shared.js'
+import { hostMatches, projectLabel, toMatchPattern } from '../qa/shared.js'
 
 const $ = (id) => document.getElementById(id)
 
@@ -840,7 +840,7 @@ async function renderTickets() {
   $('qa-add-site').hidden = !(offer && admin.length)
   const select = $('qa-project')
   select.hidden = !(offer && admin.length > 1)
-  select.replaceChildren(...admin.map((p) => new Option(p.name, p.id)))
+  select.replaceChildren(...admin.map((p) => new Option(projectLabel(p, admin), p.id)))
 }
 
 function ticketRow(t) {
@@ -852,7 +852,7 @@ function ticketRow(t) {
   title.title = t.title
   title.append(Object.assign(document.createElement('small'), { textContent: `${t.ref} · ${t.status}` }))
   open.append(title, Object.assign(document.createElement('span'), { className: 'chev', textContent: '›' }))
-  open.onclick = async () => { await worker({ t: 'qa.open', ref: t.ref }); window.close() }
+  open.onclick = async () => { await worker({ t: 'qa.open', ref: t.ref, projectId: t.projectId }); window.close() }
   li.append(open)
   // Only on a ticket this person filed and nobody has moved: the daemon says which.
   if (t.canDelete) {

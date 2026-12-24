@@ -419,7 +419,7 @@ export function parsePack(buf: Buffer): Pack {
 }
 
 /** What a file holds, for the import page to show before anything is written. */
-export function inspectPack(buf: Buffer) {
+export function inspectPack(buf: Buffer, owner?: string) {
   const p = parsePack(buf)
   return {
     project: p.manifest.project,
@@ -430,13 +430,13 @@ export function inspectPack(buf: Buffer) {
     counts: p.manifest.counts,
     assetBytes: p.assets.reduce((n, a) => n + a.bytes, 0),
     notes: p.manifest.notes,
-    suggestedName: freeName(p.manifest.project.name),
+    suggestedName: freeName(p.manifest.project.name, owner),
   }
 }
 
 /** The name a new project can have: the file's own if free, else "(imported)". */
-function freeName(name: string): string {
-  const taken = new Set(repo.listProjects().map((p) => p.slug))
+function freeName(name: string, owner?: string): string {
+  const taken = new Set(repo.listProjects().filter((p) => p.ownerId === (owner ?? null)).map((p) => p.slug))
   const free = (n: string) => !taken.has(repo.slugify(n))
   if (free(name)) return name
   let candidate = `${name} (imported)`
@@ -491,7 +491,7 @@ export function importPack(
   db.exec('BEGIN IMMEDIATE')
   try {
     const wantName = (want.name ?? '').trim() || pack.manifest.project.name
-    const project = repo.createProject(freeName(wantName), pack.manifest.project.note ?? undefined)
+    const project = repo.createProject(freeName(wantName, want.owner), pack.manifest.project.note ?? undefined, want.owner ?? null)
     // Whoever brought it in is its admin, in the same transaction that made it.
     if (want.owner) accounts.grant(want.owner, project.id, 'admin')
     const out: ImportResult = { project, imported: { workflows: 0, assets: 0, tags: 0, runs: 0 }, needValues: [], notes }

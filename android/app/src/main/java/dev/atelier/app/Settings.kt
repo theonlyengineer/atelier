@@ -60,6 +60,7 @@ fun SettingsScreen(vm: Vm, ui: UiState, f: Frame, openProject: String?, onProjec
                             if (here) Chip("On screen", p.accentSoft, p.accent)
                             Chip(if (pr.role == "admin") "Admin" else "User")
                         }
+                        Dim(pr.fullName, size = 12.sp)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Dim("${pr.contents.workflows} workflows · ${pr.contents.assets} assets · ${pr.contents.jobs} runs", Modifier.weight(1f), size = 12.sp)
                             if (pr.role == "admin") TextButton({ onProject(pr.id) }) { Body("Manage", color = p.accent, size = 13.sp, weight = FontWeight.SemiBold) }

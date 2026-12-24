@@ -33,17 +33,19 @@
  * confusing place to be told. Do not quote identifiers with backticks in here.
  */
 
+import { PROJECT_PATH } from '../core/names.ts'
+
 /** The dashboard is one document served at each of its pages. Sign-in, sign-up, setup and an invite
  *  each have an address of their own, so they can be linked, bookmarked and walked with Back. */
 export function isPagePath(path: string): boolean {
   return path === '/' || path === '/signin' || path === '/signup' || path === '/setup' || path === '/welcome' ||
     path === '/forgot' || path === '/account' || path === '/account/password' || path === '/account/email' ||
-    /^\/(join|reset|verify)\/[A-Za-z0-9_-]+$/.test(path)
+    /^\/(join|reset|verify)\/[A-Za-z0-9_-]+$/.test(path) || PROJECT_PATH.test(path)
 }
 
 /** Where a page load belongs, decided from the cookie before anything is sent, or null to serve what was
  *  asked for. The part after # never reaches a server; the browser carries it across a redirect itself. */
-export function pageRedirect(url: URL, who: { accounts: boolean; signedIn: boolean; noProject: boolean }): string | null {
+export function pageRedirect(url: URL, who: { accounts: boolean; signedIn: boolean; noProject: boolean; home: string }): string | null {
   const path = url.pathname
   // An invite link from before the invite had a page of its own.
   const legacy = path === '/' ? url.searchParams.get('invite') : null
@@ -52,19 +54,22 @@ export function pageRedirect(url: URL, who: { accounts: boolean; signedIn: boole
   if (/^\/(join|reset|verify)\//.test(path)) return null
   if (!who.accounts) return path === '/setup' ? null : '/setup'
   const forGuests = path === '/signin' || path === '/signup' || path === '/forgot'
-  if (!who.signedIn) return forGuests ? null : path.startsWith('/account') ? '/signin?next=' + encodeURIComponent(path) : '/signin'
+  if (!who.signedIn) return forGuests ? null : path.startsWith('/account') || PROJECT_PATH.test(path) ? '/signin?next=' + encodeURIComponent(path) : '/signin'
   if (forGuests || path === '/setup') {
     const next = url.searchParams.get('next') ?? ''
     if (/^\/join\/[A-Za-z0-9_-]+$/.test(next) || /^\/account(\/(password|email))?$/.test(next)) return next
+    if (/^[^\s]+$/.test(next) && PROJECT_PATH.test(next.split('#')[0]!)) return encodeURI(next)
     return '/' + (/^#[^\s]*$/.test(next) ? encodeURI(next) : '')
   }
   if (path === '/' && who.noProject) return '/welcome'
-  if (path === '/welcome' && !who.noProject) return '/'
+  if (path === '/welcome' && !who.noProject) return who.home
+  // The app's address is the project's. An old link's # goes along with it.
+  if (path === '/' && who.home !== '/') return who.home
   return null
 }
 
 /** What the page would otherwise have to ask for before it could draw the right thing. */
-export interface Start { status: unknown; frame: unknown; app: boolean; kind: string }
+export interface Start { status: unknown; frame: unknown; app: boolean; kind: string; missing?: boolean }
 
 export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
 <html lang="en">
@@ -1383,7 +1388,7 @@ export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
 <svg x="428" y="372" width="144" height="100" viewBox="428 372 144 100"><rect x="428" y="372" width="144" height="100" fill="#FFD3A1"/><circle cx="532" cy="404" r="17" fill="#F5523E"/><path d="M420 446c28-32 50-30 72-9s46 14 90-11v60H420z" fill="#D98A5B"/><path d="M420 462c36-24 64-14 90-3s42 6 74-9v40H420z" fill="#8C4A35"/></svg>
 <rect x="430" y="486" width="78" height="8" rx="4" fill="#1B1512"/></g></svg></div></main>
 
-<script type="application/json" id="start">${JSON.stringify({ status: start.status, frame: start.frame }).replace(/</g, '\\u003c')}</script>
+<script type="application/json" id="start">${JSON.stringify({ status: start.status, frame: start.frame, missing: start.missing === true }).replace(/</g, '\\u003c')}</script>
 <script>
 const $ = (id) => document.getElementById(id)
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
@@ -1450,7 +1455,7 @@ let currentTab = 'overview'
 /* Which workflow the workflow tab is showing, by name — in the URL, so the
    extension popup can link straight to one. */
 let openWorkflow = null
-/* Likewise the project page, by slug. */
+/* Likewise the project page, by owner and name. */
 let openProject = null
 /* The app whose page is open on the Apps tab, by package name, also in the URL. */
 let openApp = null
@@ -1524,7 +1529,7 @@ function goTab(t, opts) {
   if (t !== 'tickets') openTicket = null
   if (t !== 'apps') openApp = null
   const want = t === 'workflow' ? 'workflow/' + encodeURIComponent(openWorkflow)
-    : t === 'project' ? 'project/' + encodeURIComponent(openProject)
+    : t === 'project' ? 'project/' + openProject
     : t === 'tickets' && openTicket ? 'tickets/' + encodeURIComponent(openTicket)
     : t === 'apps' && openApp ? 'apps/' + encodeURIComponent(openApp) : t
   if (decodeURIComponent(location.hash.slice(1)) !== want) history.replaceState(null, '', '#' + want)
@@ -1532,8 +1537,17 @@ function goTab(t, opts) {
   if (opts && opts.focus && $('tab-' + t)) $('tab-' + t).focus()
 }
 
-function goProject(slug) {
-  openProject = slug
+/* A project is owner/name: two people can each have a website. One from before there were accounts has no owner. */
+const fullName = (p) => p.owner ? p.owner + '/' + p.slug : p.slug
+const PROJECT_PATH = ${PROJECT_PATH}
+const homePath = () => { const p = latest && latest.activeProject; return p && p.owner ? '/' + fullName(p) : '/' }
+/* The address is the project on screen, whoever is looking and however they got here. */
+function syncAddress() {
+  if (location.pathname !== homePath()) history.replaceState(null, '', homePath() + location.hash)
+}
+
+function goProject(p) {
+  openProject = typeof p === 'string' ? p : fullName(p)
   goTab('project')
 }
 
@@ -2460,11 +2474,11 @@ function projCard(p, here) {
   const isHere = here && p.id === here.id
   // Settings are an admin's: a user's card is a place to switch to, not a door to them.
   const admin = p.role === 'admin'
-  return '<div class="wl-row"' + (admin ? ' role="link" tabindex="0" data-open-project="' + esc(p.slug) + '"' : '') + '>' +
+  return '<div class="wl-row"' + (admin ? ' role="link" tabindex="0" data-open-project="' + esc(fullName(p)) + '"' : '') + '>' +
     '<div class="wl-top"><span class="mono-tile ' + (isHere ? 'pending' : '') + '" aria-hidden="true">' +
     esc(String(p.name.charAt(0) || '?').toUpperCase()) + '</span>' +
     '<div class="wl-main"><span class="wl-name">' + esc(p.name) + '</span>' +
-    '<span class="wl-site">' + esc(p.slug) + '</span></div>' +
+    '<span class="wl-site">' + esc(fullName(p)) + '</span></div>' +
     (isHere ? '<span class="pill go">Showing</span>' : '') + '<span class="chip">' + (admin ? 'Admin' : 'User') + '</span></div>' +
     (p.note ? '<p class="wl-desc">' + esc(p.note) + '</p>' : '<p class="wl-desc none">No note</p>') +
     '<div class="wl-foot">' + projChips(p.contents) +
@@ -2489,7 +2503,9 @@ function exportChoice(p) {
 
 function renderProjectPage() {
   const host = $('project-one')
-  const p = (latest.projects || []).filter(x => x.slug === openProject)[0]
+  // A link from before projects had owners names only the project: fine while one has that name.
+  const named = (latest.projects || []).filter(x => x.slug === openProject)
+  const p = (latest.projects || []).filter(x => fullName(x) === openProject)[0] || (named.length === 1 ? named[0] : null)
   if (!p) {
     return paint(host, '<div class="empty"><b>No project called ' + esc(openProject || '') + '</b>' +
       'It may have been deleted or renamed.</div>')
@@ -2553,7 +2569,7 @@ function renderProjectPage() {
     '<div class="wd-top"><div class="wd-title"><span class="mono-tile lg ' + (isHere ? 'pending' : '') + '" aria-hidden="true">' +
     esc(String(p.name.charAt(0) || '?').toUpperCase()) + '</span><div style="min-width:0"><h2 class="wd-name">' + esc(p.name) + '</h2>' +
     '<p class="wd-state">' + (isHere ? '<span class="wl-dot pending"></span><span><b>Showing</b> The dashboard and the extension are on this project.</span>'
-      : '<span>' + esc(p.slug) + '</span>') + '</p></div></div>' +
+      : '<span>' + esc(fullName(p)) + '</span>') + '</p></div></div>' +
     '<div class="wd-actions">' + actions + '</div></div>' +
     '<div style="margin-top:26px">' + lede + '</div></div>' +
     '<aside class="wd-aside"><dl class="wd-facts rows">' +
@@ -2629,8 +2645,8 @@ function peopleHtml(p) {
   const me = latest.me ? latest.me.id : null
   const rows = people.map(m =>
     '<div class="pp-row"><div class="pp-who"><b>' + esc(m.name) + (m.id === me ? ' (you)' : '') + '</b><span>' + esc(m.email) + '</span></div>' +
-    '<select class="pp-role" data-member-role="' + esc(m.id) + '" data-project="' + esc(p.id) + '" aria-label="Role of ' + esc(m.name) + '">' + roleOptions(m.role) + '</select>' +
-    '<button class="btn sm danger" data-member-remove="' + esc(m.id) + '" data-member-name="' + esc(m.name) + '" data-project="' + esc(p.id) + '">Remove</button></div>').join('')
+    (m.owner ? '<span class="chip">Owner</span></div>' : '<select class="pp-role" data-member-role="' + esc(m.id) + '" data-project="' + esc(p.id) + '" aria-label="Role of ' + esc(m.name) + '">' + roleOptions(m.role) + '</select>' +
+    '<button class="btn sm danger" data-member-remove="' + esc(m.id) + '" data-member-name="' + esc(m.name) + '" data-project="' + esc(p.id) + '">Remove</button></div>')).join('')
   const pending = (pendingInv || []).map(i =>
     '<div class="pp-row"><div class="pp-who"><b>Invite link for ' + (i.role === 'admin' ? 'an admin' : i.role === 'reporter' ? 'a reporter' : 'a user') + '</b>' +
     '<span>Expires ' + new Date(i.expiresAt).toLocaleDateString() + (i.email ? ' &middot; ' + esc(i.email) : '') + (i.createdBy ? ' &middot; made by ' + esc(i.createdBy) : '') + '</span></div>' +
@@ -2757,7 +2773,7 @@ async function openImport(file) {
         workflows: w ? '1' : '0', assets: a ? '1' : '0', stats: s ? '1' : '0', name: $('imp-name').value.trim(),
       })
       $('imp').close()
-      goProject(r.project.slug)
+      goProject(r.project)
       const said = (r.needValues || []).map(v => v.workflow + ' needs a value for: ' + v.steps.join(', ') + '.').concat(r.notes || [])
       if (said.length) tell('Imported', (w ? 'Workflows are drafts. Read each one, then activate it. ' : '') + said.join(' '))
     } catch (err) {
@@ -2870,6 +2886,7 @@ function render(d) {
   }
   // The first frame is when there is an app to show: until then the page before it stays.
   if (document.body.classList.contains('authing') && !ownPage()) closeGate()
+  else if (!gateKind) syncAddress()
   // A reporter follows their tickets here and nothing else: the rest of the page is the team's.
   if (d.role === 'reporter') {
     document.body.dataset.reporter = ''
@@ -3012,7 +3029,7 @@ function render(d) {
     '<li><button role="option" data-switch="' + esc(p.id) + '"' +
     (here && p.id === here.id ? ' aria-selected="true"' : '') + '>' +
     esc(p.name) +
-    '<span class="meta">' + p.contents.workflows + ' workflows · ' + p.contents.assets + ' assets</span>' +
+    '<span class="meta">' + (p.owner ? esc(fullName(p)) : p.contents.workflows + ' workflows · ' + p.contents.assets + ' assets') + '</span>' +
     '</button></li>').join('')
 
   paint($('projects'), '<div class="wl">' + projects.map(p => projCard(p, here)).join('') + '</div>')
@@ -3615,7 +3632,7 @@ $('proj-new').onclick = () => ask({
   confirm: 'Create',
   onConfirm: async (name) => {
     if (!name || !name.trim()) return
-    try { goProject((await post('/api/projects.create', { name: name.trim() })).project.slug) }
+    try { goProject((await post('/api/projects.create', { name: name.trim() })).project) }
     catch (err) { tell('Could not create it', err.message) }
   },
 })
@@ -3873,7 +3890,7 @@ document.addEventListener('click', async (e) => {
         try {
           const r = await post('/api/projects.rename', { id: rn.dataset.rename, name })
           // The page is addressed by slug, and a rename changes it.
-          if (currentTab === 'project') goProject(r.project.slug)
+          if (currentTab === 'project') goProject(r.project)
         } catch (err) { tell('Could not rename it', err.message) }
       },
     })
@@ -4102,16 +4119,18 @@ function closeGate() {
   gateKind = null
   document.body.classList.remove('authing')
   document.title = APP_TITLE
-  // Back at the app: its address is / and its hash, not whichever page we were on.
-  if (location.pathname !== '/') history.replaceState(null, '', '/' + location.hash)
+  // Back at the app: its address is the project's, and its hash, not whichever page we were on.
+  syncAddress()
 }
 
 /* Where somebody was going when they were sent to sign in, so signing in takes them there. Only an
    address inside this app is accepted: a hash route, or an invite. Anything else is ignored. */
 function nextOf() {
   const n = new URLSearchParams(location.search).get('next') || ''
-  return /^#[^\\s]*$/.test(n) || /^\\/join\\/[A-Za-z0-9_-]+$/.test(n) || /^\\/account(\\/(password|email))?$/.test(n) ? n : ''
+  return /^#[^\\s]*$/.test(n) || /^\\/join\\/[A-Za-z0-9_-]+$/.test(n) || /^\\/account(\\/(password|email))?$/.test(n) || inProject(n) ? n : ''
 }
+/* A project's address, with or without a # of its own. */
+const inProject = (n) => /^[^\\s]+$/.test(n) && PROJECT_PATH.test(n.split('#')[0])
 const withNext = (path, next) => path + (next ? '?next=' + encodeURIComponent(next) : '')
 function goPath(path, replace) {
   if (location.pathname + location.search === path) return
@@ -4205,6 +4224,8 @@ function showSignup() {
 /* Signed in: go where they were headed (an app page or an invite), else to the app. */
 function afterSignIn() {
   const next = nextOf()
+  // Which project an address shows is the daemon's to decide, so it is loaded and not drawn from here.
+  if (inProject(next)) return location.replace(next)
   history.replaceState(null, '', next && next[0] === '/' ? next : '/' + next)
   boot()
 }
@@ -4375,6 +4396,13 @@ function showNoProject() {
   })
 }
 
+/* Somebody else's project and one that is not there look the same, so an address says nothing about whose exist. */
+function showMissing() {
+  openGate('missing', '<h1>Project not found</h1><p>It may have been renamed or deleted, or you may not be in it. Ask one of its admins for an invite.</p>' + errLine +
+    go('Go to your project'), 'Project not found')
+  gateForm(async () => { location.assign('/') })
+}
+
 /* Where a page load, a sign-in and a lost session all end up: ask the daemon who
    this is, and show whichever screen the answer calls for. */
 async function boot(known) {
@@ -4387,7 +4415,7 @@ async function boot(known) {
   mailOn = !!status.mail
   googleOn = !!status.google
   // Sent here from an address with a # of its own, which only the browser knew.
-  if (!status.signedIn && location.pathname === '/signin' && location.hash) goPath(withNext('/signin', location.hash), true)
+  if (!status.signedIn && location.pathname === '/signin' && location.hash) goPath(withNext('/signin', (inProject(nextOf()) ? nextOf().split('#')[0] : '') + location.hash), true)
   const path = location.pathname
   const mailed = /^\\/(reset|verify)\\/([A-Za-z0-9_-]+)$/.exec(path)
   if (mailed) return showMailed(mailed[1], mailed[2])
@@ -4403,16 +4431,18 @@ async function boot(known) {
     if (path === '/signin') return showLogin()
     if (path === '/forgot') return showForgot()
     // Anywhere else needs a person: send them to sign in, remembering where they were going.
-    goPath(withNext('/signin', location.hash && location.pathname === '/' ? location.hash : path.indexOf('/account') === 0 ? path : ''), true)
+    goPath(withNext('/signin', location.hash && location.pathname === '/' ? location.hash : path.indexOf('/account') === 0 ? path : PROJECT_PATH.test(path) ? path + location.hash : ''), true)
     return showLogin()
   }
   // Signed in, these pages have nothing for them.
   if (path === '/signin' || path === '/signup' || path === '/setup' || path === '/forgot') {
     const next = nextOf()
+    if (inProject(next)) return location.replace(next)
     history.replaceState(null, '', next && next[0] === '/' ? next : '/' + next)
     return boot()
   }
   if (path.indexOf('/account') === 0) return showAccount(status.signedIn, path)
+  if (known && known.missing) return showMissing()
   if (gateKind !== 'noproject' && gateKind !== 'confirm') {
     if (latest && !latest.noProject) closeGate()
     else gateKind = null

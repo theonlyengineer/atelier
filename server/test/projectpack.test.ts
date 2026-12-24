@@ -276,7 +276,7 @@ test('a failure part way through leaves no project behind', () => {
     db.exec(`DROP TRIGGER fail_asset`)
   }
   assert.equal(repo.listProjects().length, before)
-  assert.equal(repo.getProjectBySlug('doomed'), null)
+  assert.equal((repo.listProjects().find((p) => p.slug === 'doomed') ?? null), null)
   assert.equal(typeof original, 'function')
   assert.equal(repo.listJobs(undefined, 1000, active).length, 0)
 })

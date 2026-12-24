@@ -176,7 +176,7 @@ fun MainScreen(vm: Vm, ui: UiState, f: Frame) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Body(pr.name, weight = FontWeight.SemiBold)
-                                Dim("${pr.contents.workflows} workflows · ${pr.contents.assets} assets")
+                                Dim("${pr.fullName} · ${pr.contents.workflows} workflows")
                             }
                             Chip(if (pr.role == "admin") "Admin" else "User")
                         }

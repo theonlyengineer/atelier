@@ -43,10 +43,11 @@ import { setMailLog } from './mail.ts'
 import { privacyHtml } from './http/privacy.ts'
 import { appPage, finishGoogle, startGoogle } from './http/google.ts'
 import * as tickets from './db/tickets.ts'
+import { PROJECT_PATH, projectPath } from './core/names.ts'
 import { TICKET_BODY } from './http/tickets.ts'
 import { askCards } from './http/asks.ts'
 import {
-  AccessError, accountRoutes, activeProjectFor, authorize, mayMakeProjects, projectCards, roleFor, view, visibleBrowsers,
+  AccessError, accountRoutes, activeProjectFor, namedProject, authorize, mayMakeProjects, projectCards, roleFor, view, visibleBrowsers,
   type Caller, type Ctx,
   statusFor,
 } from './http/accounts.ts'
@@ -202,7 +203,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     const active = activeProjectFor(caller)
     if (!active) return emptyFrame(caller)
     // A reporter is told who they are and which projects they are in, and nothing about the work.
-    if (roleFor(caller, active.id) === 'reporter') return { ...emptyFrame(caller), noProject: false, role: 'reporter', activeProject: { id: active.id, name: active.name, slug: active.slug, note: null } }
+    if (roleFor(caller, active.id) === 'reporter') return { ...emptyFrame(caller), noProject: false, role: 'reporter', activeProject: { id: active.id, name: active.name, slug: active.slug, owner: active.owner, note: null } }
     return repo.withProject(active.id, () => frame(caller))
   }
 
@@ -230,7 +231,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     projects: projectCards(caller),
     activeProject: (() => {
       const p = repo.activeProject()
-      return { id: p.id, name: p.name, slug: p.slug, note: p.note }
+      return { id: p.id, name: p.name, slug: p.slug, owner: p.owner, note: p.note }
     })(),
     port,
     home: HOME,
@@ -513,7 +514,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       // cannot surprise anybody.
       const asked = url.searchParams.get('project')
       const project = asked
-        ? (repo.getProject(asked) ?? repo.getProjectBySlug(asked))
+        ? (repo.getProject(asked) ?? namedProject(caller as Caller, asked))
         : activeProjectFor(caller as Caller)
       if (!project) return json(res, 404, { error: 'no such project' })
       // The token is the project's credential: it goes to its members, and to no
@@ -583,7 +584,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     if (url.pathname === '/project.zip' && req.method === 'GET') {
       res.removeHeader('access-control-allow-origin')
       const asked = url.searchParams.get('project') ?? ''
-      const project = repo.getProject(asked) ?? repo.getProjectBySlug(asked)
+      const project = repo.getProject(asked) ?? namedProject(caller as Caller, asked)
       if (!project) return json(res, 404, { error: 'no such project' })
       // The whole project as a file, typed values included on request: the settings
       // page is where it is offered, so it is an admin's.
@@ -619,7 +620,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       try {
         if (caller) mayMakeProjects(caller)
         const data = await readBuffer(req, MAX_IMPORT_BYTES)
-        if (url.searchParams.get('mode') === 'inspect') return json(res, 200, { pack: inspectPack(data) })
+        if (url.searchParams.get('mode') === 'inspect') return json(res, 200, { pack: inspectPack(data, caller?.kind === 'account' ? caller.account.id : undefined) })
         const on = (k: string) => url.searchParams.get(k) !== '0'
         const result = importPack(data, {
           workflows: on('workflows'), assets: on('assets'), stats: on('stats'),
@@ -686,16 +687,25 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       res.setHeader('cache-control', 'private, no-store')
       const status = statusFor(caller)
       const signedIn = Boolean(status.signedIn)
+      // A project's own address: whoever is in it is shown it, and everybody else the same nothing.
+      const named = signedIn && caller?.kind === 'account' ? PROJECT_PATH.exec(url.pathname) : null
+      const wanted = named ? namedProject(caller as Caller, `${named[1]}/${named[2]}`) : null
+      if (wanted && caller?.kind === 'account' && accounts.activeFor(caller.account.id)?.id !== wanted.id) {
+        accounts.setActiveFor(caller.account.id, wanted.id)
+        pushState()
+      }
       const frame = signedIn ? (overview(caller as Caller) as { noProject?: boolean }) : null
       const noProject = Boolean(frame?.noProject)
-      const elsewhere = pageRedirect(url, { accounts: status.accounts, signedIn, noProject })
+      const here = signedIn ? activeProjectFor(caller as Caller) : null
+      const elsewhere = pageRedirect(url, { accounts: status.accounts, signedIn, noProject, home: here ? projectPath(here) : '/' })
       if (elsewhere) {
         res.writeHead(302, { location: elsewhere })
         return res.end()
       }
       const html = dashboardHtml(VERSION, {
         status, frame,
-        app: url.pathname === '/',
+        app: url.pathname === '/' || Boolean(wanted),
+        missing: Boolean(named && !wanted),
         kind: url.pathname.startsWith('/account') ? 'account' : '',
       })
       res.writeHead(200, {

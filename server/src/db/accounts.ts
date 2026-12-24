@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { open, nowIso } from './index.ts'
 import * as repo from './repo.ts'
 import type { Project } from './repo.ts'
+import { ownerName } from '../core/names.ts'
 import { ACCESS_MINUTES, INVITE_DAYS, SESSION_DAYS, checkName, hashSecret, isRole, leavesNoAdmin, newSecret, type Role } from '../core/auth.ts'
 
 export interface Account {
@@ -18,6 +19,8 @@ export interface Account {
   name: string
   createdAt: string
   emailVerified: boolean
+  /** The person's name in addresses. */
+  handle: string
 }
 
 export interface Member extends Account {
@@ -31,6 +34,7 @@ const rowToAccount = (r: Record<string, unknown>): Account => ({
   name: String(r.name),
   createdAt: String(r.created_at),
   emailVerified: r.email_verified_at != null,
+  handle: String(r.handle ?? ''),
 })
 
 const inDays = (days: number): string => new Date(Date.now() + days * 86_400_000).toISOString()
@@ -69,9 +73,10 @@ export function accountForLogin(email: string): (Account & { passwordHash: strin
 
 function insertAccount(email: string, name: string, passwordHash: string): Account {
   const id = randomUUID()
-  open()
-    .prepare(`INSERT INTO account (id, email, name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)`)
-    .run(id, email, name, passwordHash, nowIso())
+  const db = open()
+  const handle = ownerName(name, (n) => !!db.prepare(`SELECT 1 FROM account WHERE handle = ?`).get(n))
+  db.prepare(`INSERT INTO account (id, email, name, password_hash, created_at, handle) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(id, email, name, passwordHash, nowIso(), handle)
   return getAccount(id)!
 }
 
@@ -85,6 +90,7 @@ export function claimInstall(email: string, name: string, passwordHash: string):
     if (accountsExist()) throw new Error('this install already has accounts — sign in')
     const account = insertAccount(email, name, passwordHash)
     for (const p of repo.listProjects()) grant(account.id, p.id, 'admin')
+    open().prepare(`UPDATE project SET owner_id = ? WHERE owner_id IS NULL`).run(account.id)
     return account
   })
 }
@@ -328,6 +334,8 @@ export function changeMembership(projectId: string, accountId: string, role: Rol
     if (leavesNoAdmin(members, { accountId, role })) {
       throw new Error('a project needs at least one admin — make someone else an admin first')
     }
+    // Its address carries their name, so it stays theirs whoever else runs it.
+    if (role !== 'admin' && repo.getProject(projectId)?.ownerId === accountId) throw new Error('this is their project, so they stay its admin')
     const db = open()
     if (role === null) {
       db.prepare(`DELETE FROM membership WHERE account_id = ? AND project_id = ?`).run(accountId, projectId)
@@ -362,7 +370,7 @@ export function setActiveFor(accountId: string, projectId: string): Project {
 /** A new project, with its creator as its admin, in one transaction. */
 export function createProjectFor(accountId: string, name: string, note?: string): Project {
   return transaction(() => {
-    const project = repo.createProject(name, note)
+    const project = repo.createProject(name, note, accountId)
     grant(accountId, project.id, 'admin')
     return project
   })

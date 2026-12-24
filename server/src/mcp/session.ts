@@ -13,6 +13,7 @@
  * decides what a session is: the process, for stdio; the MCP session id, for
  * HTTP.
  */
+import { fullName, pickProject } from '../core/names.ts'
 
 /** How this session reaches the daemon. Over loopback HTTP from a spawned MCP
  *  process, or by direct dispatch when the MCP surface runs inside the daemon —
@@ -23,6 +24,7 @@ export interface BoundProject {
   id: string
   name: string
   slug: string
+  owner: string | null
 }
 
 /** Thrown when the session has not been told where to work and cannot guess. */
@@ -88,11 +90,11 @@ export function createSession(raw: RawCall): Session {
 
       const pinned = process.env.ATELIER_PROJECT?.trim()
       if (pinned) {
-        const hit = projects.find((p) => p.slug === pinned || p.id === pinned || p.name === pinned)
+        const hit = pickProject(projects, pinned)
         if (hit) return session.bindProject(hit)
         throw new Error(
           `ATELIER_PROJECT is set to "${pinned}", which is not a project here. Known: ${projects
-            .map((p) => p.slug)
+            .map(fullName)
             .join(', ')}`,
         )
       }

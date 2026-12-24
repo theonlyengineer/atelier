@@ -7,6 +7,7 @@
  * several people at once, and a variable here would be two of them sharing one
  * answer to "who am I".
  */
+import { pickProject } from '../core/names.ts'
 import { deviceSync } from './apps.ts'
 import * as repo from '../db/repo.ts'
 import * as accounts from '../db/accounts.ts'
@@ -148,10 +149,16 @@ export function projectCards(caller: Caller) {
   return mine.map(({ project: p, role }) => {
     const counts = packCounts(p.id)
     return {
-      id: p.id, name: p.name, slug: p.slug, note: p.note, createdAt: p.createdAt, role,
+      id: p.id, name: p.name, slug: p.slug, owner: p.owner, note: p.note, createdAt: p.createdAt, role,
       contents: { ...repo.projectContents(p.id), assetBytes: counts.assetBytes, finishedRuns: counts.runs },
     }
   })
+}
+
+/** The project a caller names, among those they can see: by id, by `owner/name`, or by a name only one has. */
+export function namedProject(caller: Caller, asked: string): repo.Project | null {
+  return pickProject(caller.kind === 'account' ? accounts.projectsOf(caller.account.id).map((m) => m.project)
+    : caller.kind === 'agent' ? [repo.getProject(caller.projectId)!] : repo.listProjects(), asked)
 }
 
 /** The project this caller is looking at, or null when it belongs to none. */
@@ -163,7 +170,7 @@ export function activeProjectFor(caller: Caller): repo.Project | null {
 
 function activeCard(caller: Caller) {
   const p = activeProjectFor(caller)
-  return p ? { id: p.id, name: p.name, slug: p.slug, note: p.note } : null
+  return p ? { id: p.id, name: p.name, slug: p.slug, owner: p.owner, note: p.note } : null
 }
 
 /* ---------------------------------------------------------------- routes */
@@ -209,7 +216,7 @@ function me(caller: Caller) {
   const active = accounts.activeFor(caller.account.id)
   return {
     account: view(caller.account),
-    projects: mine.map((m) => ({ id: m.project.id, name: m.project.name, slug: m.project.slug, role: m.role })),
+    projects: mine.map((m) => ({ id: m.project.id, name: m.project.name, slug: m.project.slug, owner: m.project.owner, role: m.role })),
     active: active ? active.id : null,
   }
 }
@@ -413,7 +420,7 @@ export const accountRoutes: Record<string, AccountHandler> = {
 
   /* Members and invites: admin only, enforced by authorize() above. */
   '/api/members.list': (b) => ({
-    members: accounts.membersOf(b?.projectId ?? missing('projectId')).map((m) => ({ ...view(m), role: m.role, joinedAt: m.joinedAt })),
+    members: accounts.membersOf(b?.projectId ?? missing('projectId')).map((m) => ({ ...view(m), role: m.role, owner: repo.getProject(b.projectId)?.ownerId === m.id, joinedAt: m.joinedAt })),
   }),
 
   '/api/members.setRole': (b) => {

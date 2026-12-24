@@ -32,6 +32,7 @@ server/         TypeScript, Node 22+, no native deps
     db/tickets.ts   tickets, their history, a project's QA sites
     core/tickets.ts kinds, the default statuses, the site-pattern rules. Pure.
     http/tickets.ts the ticket and QA-site routes
+    core/names.ts   owner/name: slugs, reserved words, a project's address. Pure.
     core/auth.ts    roles, the route classification, passwords. Pure.
     http/accounts.ts  who is calling, what they may do, and the account routes
     core/runner.ts  the job state machine
@@ -564,6 +565,18 @@ registered services: change that page in the same change.
 - Google wants a public privacy page: `/privacy` (`http/privacy.ts`). It states what the code does and nothing more, so a
   change to what is stored, or to who receives it, changes that page too.
 - The first account is made with a password. A person with no password sets one by the reset link.
+
+**A project is `owner/name`, like a repository, and that is its address** (Nizar's decision, 2026-12-24). `core/names.ts` holds
+the rules. A name is unique among its owner's projects and nobody else's, so never look a project up by its bare name
+across the server: `pickProject` takes the list the caller may see and refuses a name two of them have.
+- The owner is the account that made or imported it (`project.owner_id`), not a role. Other admins can do everything an admin
+  can, but cannot remove or demote the owner, because the address carries their name.
+- An owner's name in addresses (`account.handle`) is made from their name when the account is made and does not change.
+  It cannot be a word the server answers at: a new first segment of an address goes in `RESERVED`, and a test checks.
+- `/<owner>/<project>` is the same for everybody in the project, with the sections after it as a hash (`#tickets/T-3`).
+  Opening it makes it that person's project on screen, before the first frame. `/` sends a person to theirs, and the
+  browser carries the hash along, so links from before this work. Not being in it and it not existing get the same page.
+- Whoever is signed out comes back to the exact address after signing in, with Google too.
 
 **What a person looks at belongs to the person.** `account.active_project`,
 not `meta.active_project`: several people use one daemon, and one global answer
