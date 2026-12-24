@@ -486,8 +486,10 @@ a ticket is never filed with half of them. The limits are written twice, `qa/sha
 together. A file is an asset, served sandboxed when it could carry script, reached by a reporter only on their own ticket, given to an
 agent by id (a picture as an image), and deleted with the ticket. The form is moved by its heading: the handle is the page
 script's, laid over the frame, because a frame that moves under the pointer cannot measure the drag. Where it was put is remembered per site.
-The form shows the picture, and under
-*More options* the page errors and the element's code can each be left out. Voice typing is the browser's speech recognition in the form; where that is
+The form asks for no title and folds nothing away: what is on it is in sight, and the page errors and the
+element's code can each be left out (Nizar's decision, 2026-12-24). Each file takes an optional comment (`note`), shown beside it on the
+dashboard and to an agent. The text box is made taller by a handle of our own that measures on the screen, because the frame
+moves up as the form grows and the browser's handle would run away from the pointer. Voice typing is the browser's speech recognition in the form; where that is
 refused it falls back to a small window of the extension that is asked once.
 
 **A picture of a tab needs the browser's *all sites* permission, and the button on the

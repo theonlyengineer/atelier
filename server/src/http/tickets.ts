@@ -24,6 +24,8 @@ const MAX_JSON = 200_000
 /** What a person may attach to one ticket. The form says the same (extension/src/qa/shared.js). */
 export const MAX_FILES = 10
 export const MAX_FILES_BYTES = 25 * 1024 * 1024
+/** A comment on one file, in characters. */
+export const MAX_NOTE = 500
 /** Room for those files and the pictures, once written as base64. */
 export const TICKET_BODY = 64 * 1024 * 1024
 
@@ -140,7 +142,7 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     const sent = Array.isArray(b?.files) ? b.files : []
     if (sent.length > MAX_FILES) throw new Error(`a ticket takes up to ${MAX_FILES} files`)
     const attached = sent.map((f: any) => ({
-      name: fileName(f?.name), data: Buffer.from(String(f?.base64 ?? ''), 'base64'),
+      name: fileName(f?.name), note: String(f?.note ?? '').trim().slice(0, MAX_NOTE), data: Buffer.from(String(f?.base64 ?? ''), 'base64'),
       mime: /^[\w.+-]{1,60}\/[\w.+-]{1,100}$/.test(String(f?.mime)) ? String(f.mime).toLowerCase() : 'application/octet-stream',
     }))
     for (const f of attached) if (!f.data.length) throw new Error(`${f.name} is empty`)
@@ -154,8 +156,8 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
       const asset = assets.store(data, { mime, description: `Ticket screenshot (${String(s?.role ?? 'page').slice(0, 20)}) from ${host}` }, project.id)
       shots.push({ assetId: asset.id, role: String(s?.role ?? 'page').slice(0, 20) })
     }
-    const files = attached.map((f: { name: string; data: Buffer; mime: string }) => ({
-      assetId: assets.store(f.data, { mime: f.mime, description: `${f.name}, attached to a ticket from ${host}` }, project.id).id, name: f.name,
+    const files = attached.map((f: { name: string; note: string; data: Buffer; mime: string }) => ({
+      assetId: assets.store(f.data, { mime: f.mime, description: `${f.name}, attached to a ticket from ${host}` }, project.id).id, name: f.name, ...(f.note ? { note: f.note } : {}),
     }))
     const t = store.createTicket({
       projectId: project.id, kind, priority: isPriority(b?.priority) ? b.priority : 'normal', title, description, url,

@@ -10,7 +10,7 @@
  * its frame in a closed shadow root, so the site cannot read that address or learn the
  * nonce, and so cannot slip in a ticket of its own.
  */
-import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES } from './shared.js'
+import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE } from './shared.js'
 
 const $ = (id) => document.getElementById(id)
 const nonce = location.hash.slice(1)
@@ -83,9 +83,38 @@ $('thumb').onclick = () => {
 // The frame is as tall as the form, so there is no empty space and nothing to hunt for.
 new ResizeObserver(() => { if (init) tell('size', { height: $('form').offsetHeight }) }).observe($('form'))
 
+/* ------------------------------------------------------- the box's height */
+
+const BOX_MIN = 108
+const BOX_MAX = 480
+function setBox(h) {
+  const now = Math.round(Math.min(BOX_MAX, Math.max(BOX_MIN, h)))
+  $('desc').style.height = `${now}px`
+  for (const [k, v] of [['min', BOX_MIN], ['max', BOX_MAX], ['now', now]]) $('stretch').setAttribute(`aria-value${k}`, String(v))
+}
+setBox(BOX_MIN)
+// Measured on the screen: the frame moves up as the form grows, so the pointer's place in it
+// changes by itself, and the browser's own handle would run away from the hand holding it.
+$('stretch').onpointerdown = (e) => {
+  if (e.button) return
+  e.preventDefault()
+  const from = e.screenY
+  const was = $('desc').offsetHeight
+  $('stretch').setPointerCapture(e.pointerId)
+  $('stretch').classList.add('on')
+  $('stretch').onpointermove = (m) => setBox(was + m.screenY - from)
+  $('stretch').onlostpointercapture = () => { $('stretch').onpointermove = null; $('stretch').classList.remove('on') }
+}
+$('stretch').onkeydown = (e) => {
+  const by = { ArrowDown: 24, ArrowUp: -24 }[e.key]
+  if (!by) return
+  e.preventDefault()
+  setBox($('desc').offsetHeight + by)
+}
+
 /* ----------------------------------------------------------------- files */
 
-/** What will be sent: { file, preview } in the order they were added. Read only when the ticket is filed. */
+/** What will be sent: { file, preview, note } in the order they were added. Read only when the ticket is filed. */
 let files = []
 let filing = false
 const total = () => files.reduce((n, f) => n + f.file.size, 0)
@@ -106,7 +135,7 @@ function addFiles(list) {
     if (!file.size) said.push(`${file.name} is empty.`)
     else if (files.length >= MAX_FILES) full = true
     else if (total() + file.size > MAX_FILES_BYTES) said.push(`${file.name} (${size(file.size)}) does not fit. The limit is ${size(MAX_FILES_BYTES)} in total.`)
-    else files.push({ file, preview: /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) ? URL.createObjectURL(file) : '' })
+    else files.push({ file, preview: /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) ? URL.createObjectURL(file) : '', note: '' })
   }
   if (full) said.push(`A ticket takes up to ${MAX_FILES} files.`)
   drawFiles()
@@ -134,7 +163,12 @@ function drawFiles() {
     const b = node('b')
     b.title = f.file.name
     b.append(node('span', '', f.file.name.slice(0, cut)), node('span', '', f.file.name.slice(cut)))
-    name.append(b, node('small', '', size(f.file.size)))
+    const say = Object.assign(node('input'), { type: 'text', maxLength: MAX_NOTE, placeholder: 'Add a comment (optional)', value: f.note, disabled: filing })
+    say.setAttribute('aria-label', `Comment on ${f.file.name}`)
+    say.oninput = () => { f.note = say.value }
+    // Enter here is the end of a comment, not of the ticket.
+    say.onkeydown = (e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) e.preventDefault() }
+    name.append(b, node('small', '', size(f.file.size)), say)
     const del = node('button', 'fdel', '✕')
     del.type = 'button'
     del.title = 'Remove'
@@ -295,9 +329,8 @@ $('form').onsubmit = async (e) => {
   e.preventDefault()
   if (!init || filing) return
   fail('')
-  const title = $('title').value.trim()
   const description = $('desc').value.trim()
-  if (!title && !description && !init.selection && !files.length) return fail('Say something about it, or press the microphone.')
+  if (!description && !init.selection && !files.length) return fail('Say something about it, or press the microphone.')
   const sel = init.selection ? { ...init.selection } : null
   if (sel && !$('inc-html').checked) delete sel.html
   const reporterName = $('name-row').hidden ? undefined : $('name').value.trim()
@@ -312,7 +345,7 @@ $('form').onsubmit = async (e) => {
   rec?.stop()
   let sent
   try {
-    sent = await Promise.all(files.map((f) => read(f.file)))
+    sent = await Promise.all(files.map(async (f) => ({ ...(await read(f.file)), note: f.note.trim() })))
   } catch (err) {
     busy(false)
     return fail(err.message)
@@ -321,7 +354,7 @@ $('form').onsubmit = async (e) => {
     t: 'qa.submit',
     projectId: $('project-row').hidden ? init.projects[0].id : $('project').value,
     ticket: {
-      kind: new FormData($('form')).get('kind'), priority: $('priority').value, title, description,
+      kind: new FormData($('form')).get('kind'), priority: $('priority').value, description,
       url: init.env.url, pageTitle: init.env.title, selection: sel, env: init.env,
       errors: $('inc-errors').checked ? init.errors : [], screenshots: init.shots, files: sent,
       ...(reporterName ? { reporterName } : {}),

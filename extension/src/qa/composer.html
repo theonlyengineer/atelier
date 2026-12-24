@@ -27,6 +27,7 @@
         <div class="row">
           <div class="field">
             <textarea id="desc" rows="4" placeholder="What happened?" aria-label="Description"></textarea>
+            <div id="stretch" class="stretch" role="separator" aria-orientation="horizontal" aria-label="Height of the text box" aria-controls="desc" tabindex="0" title="Drag to resize"></div>
             <button type="button" id="mic" class="mic" aria-pressed="false" aria-label="Dictate" title="Dictate">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" /></svg>
             </button>
@@ -59,23 +60,19 @@
           <input id="name" type="text" maxlength="80" placeholder="Your name" aria-label="Your name" />
         </div>
 
-        <details>
-          <summary>More options</summary>
-          <div class="more">
-            <input id="title" type="text" maxlength="200" placeholder="Title (optional)" aria-label="Title" />
-            <label id="project-row" class="row inline" hidden>Project <select id="project"></select></label>
-            <label class="row inline">Priority
-              <select id="priority">
-                <option value="low">Low</option>
-                <option value="normal" selected>Normal</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </label>
-            <label class="check" id="errors-row"><input type="checkbox" id="inc-errors" checked /> <span id="inc-errors-text"></span></label>
-            <label class="check" id="html-row"><input type="checkbox" id="inc-html" checked /> Include element code</label>
-          </div>
-        </details>
+        <div class="more">
+          <label id="project-row" class="row inline" hidden>Project <select id="project"></select></label>
+          <label class="row inline">Priority
+            <select id="priority">
+              <option value="low">Low</option>
+              <option value="normal" selected>Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </label>
+          <label class="check" id="errors-row"><input type="checkbox" id="inc-errors" checked /> <span id="inc-errors-text"></span></label>
+          <label class="check" id="html-row"><input type="checkbox" id="inc-html" checked /> Include element code</label>
+        </div>
       </main>
 
       <footer>

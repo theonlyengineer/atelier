@@ -28,7 +28,7 @@ export interface Ticket {
   errors: unknown[]
   screenshots: Array<{ assetId: string; role: string }>
   /** What the reporter attached, by the name it had on their machine. */
-  files: Array<{ assetId: string; name: string }>
+  files: Array<{ assetId: string; name: string; note?: string }>
   reporterId: string | null
   reporter: string
   assignee: string
@@ -100,7 +100,7 @@ export interface NewTicket {
   env: Record<string, unknown>
   errors: unknown[]
   screenshots: Array<{ assetId: string; role: string }>
-  files?: Array<{ assetId: string; name: string }>
+  files?: Array<{ assetId: string; name: string; note?: string }>
   reporterId: string | null
   reporter: string
 }

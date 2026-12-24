@@ -424,5 +424,5 @@ test('files travel with a ticket: kept by name, read by the people and agents on
   // The form's limits and the daemon's are the same ones.
   const shared = await import('../../extension/src/qa/shared.js' as string)
   const routes = await import('../src/http/tickets.ts')
-  assert.deepEqual([shared.MAX_FILES, shared.MAX_FILES_BYTES], [routes.MAX_FILES, routes.MAX_FILES_BYTES])
+  assert.deepEqual([shared.MAX_FILES, shared.MAX_FILES_BYTES, shared.MAX_NOTE], [routes.MAX_FILES, routes.MAX_FILES_BYTES, routes.MAX_NOTE])
 })

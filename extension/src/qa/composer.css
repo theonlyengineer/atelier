@@ -15,10 +15,14 @@ footer { position: sticky; bottom: 0; background: var(--bg); padding: 0 16px 14p
 .row.inline { flex-direction: row; align-items: center; justify-content: space-between; font-size: 13px }
 input[type=text], select, textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px }
 select { width: auto; min-width: 130px }
-textarea { resize: none; display: block; min-height: 108px; padding-right: 46px }
-input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+textarea { resize: none; display: block; height: 108px; padding: 8px 46px 14px 10px }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, .stretch:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
 .field { position: relative }
-.mic { position: absolute; right: 8px; bottom: 8px; width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 0; background: var(--soft); color: var(--fg); cursor: pointer; display: grid; place-items: center }
+/* The box's lower edge, taken hold of to make it taller. */
+.stretch { position: absolute; left: 1px; right: 1px; bottom: 0; height: 12px; border-radius: 0 0 9px 9px; cursor: ns-resize; touch-action: none }
+.stretch::before { content: ''; position: absolute; left: 50%; bottom: 4px; width: 28px; height: 3px; margin-left: -14px; border-radius: 2px; background: color-mix(in srgb, var(--mute) 50%, var(--bg)) }
+.stretch:hover::before, .stretch.on::before { background: var(--brand) }
+.mic { position: absolute; right: 8px; bottom: 14px; width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 0; background: var(--soft); color: var(--fg); cursor: pointer; display: grid; place-items: center }
 .mic svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .mic[aria-pressed=true] { background: var(--bad); color: #fff; animation: pulse 1.2s infinite }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(220,38,38,.5) } 100% { box-shadow: 0 0 0 10px rgba(220,38,38,0) } }
@@ -42,8 +46,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .tabs button { border: 0; background: none; color: var(--mute); font: 600 12px system-ui; padding: 3px 8px; border-radius: 6px; cursor: pointer }
 .tabs button[aria-selected=true] { background: var(--soft); color: var(--fg) }
 .files { display: flex; flex-direction: column; gap: 6px }
-.files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 206px; overflow-y: auto; overscroll-behavior: contain }
-.files li { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px }
+.files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 236px; overflow-y: auto; overscroll-behavior: contain }
+.files li { flex: none; display: flex; align-items: flex-start; gap: 10px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px }
 .ficon { flex: none; width: 40px; height: 40px; border-radius: 7px; background: var(--soft); color: var(--mute); display: grid; place-items: center; overflow: hidden; font: 700 10px/1 system-ui; letter-spacing: .03em }
 .ficon img { width: 100%; height: 100%; object-fit: cover; display: block }
 .fname { flex: 1; min-width: 0 }
@@ -51,6 +55,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .fname b span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .fname b span:last-child { flex: none; white-space: pre }
 .fname small { display: block; color: var(--mute); font-size: 12px }
+.fname input[type=text] { margin-top: 4px; padding: 5px 8px; border-color: transparent; border-radius: 7px; background: var(--soft); font-size: 13px }
+.fname input[type=text]::placeholder { color: var(--mute); opacity: 1 }
 .fdel { flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--mute); font-size: 14px; cursor: pointer }
 .fdel:hover { background: var(--soft); color: var(--fg) }
 .attach { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; border: 1.5px dashed color-mix(in srgb, var(--mute) 55%, var(--bg)); border-radius: 10px; background: none; color: var(--fg); font: 500 13px system-ui; text-align: left; cursor: pointer }
@@ -59,8 +65,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .attach small { margin-left: auto; color: var(--mute); font-size: 12px; font-weight: 400 }
 .attach:disabled, .fdel:disabled { opacity: .5; cursor: default }
 .drop { position: absolute; inset: 6px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--brand); border-radius: 12px; background: color-mix(in srgb, var(--bg) 90%, var(--brand)); font: 600 16px system-ui; pointer-events: none }
-summary { cursor: pointer; font-size: 13px; color: var(--mute) }
-.more { display: flex; flex-direction: column; gap: 8px; padding-top: 10px }
+.more { display: flex; flex-direction: column; gap: 8px }
 .check { display: flex; gap: 8px; align-items: center; font-size: 13px }
 button.primary { width: 100%; font: 600 14px system-ui; border: 0; border-radius: 9px; padding: 10px; cursor: pointer; background: var(--brand); color: #fff }
 button.primary:disabled { opacity: .55; cursor: default }

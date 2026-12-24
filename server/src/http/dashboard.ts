@@ -492,6 +492,7 @@ export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
   .tkf-name{flex:1;min-width:0}
   .tkf-name b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .tkf-name small{color:var(--dim);font-size:12px}
+  .tkf-note{display:block;margin-top:3px;font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap}
   .tkf-go{flex:none;color:var(--dim);font-size:12px}
   .tk-shots a{display:block;text-decoration:none;color:var(--dim);font-size:12px}
   .tk-shots img{width:100%;max-height:320px;object-fit:contain;object-position:left top;background:var(--sunk);border-radius:12px;border:1px solid var(--line);display:block;margin-bottom:4px}
@@ -1835,7 +1836,7 @@ function renderTicketDetail() {
     const kind = kindOf(f.mime), src = '/asset/' + esc(f.assetId), opens = kind !== 'file' && kind !== 'text'
     return '<a class="tkf" href="' + src + '" ' + (opens ? 'target="_blank" rel="noopener"' : 'download="' + esc(f.name) + '"') + '>' +
       '<span class="tkf-pic">' + (/^image\\/(png|jpeg|webp|gif|avif)$/.test(f.mime) ? '<img alt="" loading="lazy" src="' + src + '">' : (ICONS[kind] || ICONS.file)) + '</span>' +
-      '<span class="tkf-name"><b title="' + esc(f.name) + '">' + esc(f.name) + '</b><small>' + stSize(f.bytes) + '</small></span>' +
+      '<span class="tkf-name"><b title="' + esc(f.name) + '">' + esc(f.name) + '</b><small>' + stSize(f.bytes) + '</small>' + (f.note ? '<span class="tkf-note">' + esc(f.note) + '</span>' : '') + '</span>' +
       '<span class="tkf-go">' + (opens ? 'Open' : 'Download') + '</span></a>'
   }).join('')
   const activity = (t.events || []).map(e =>
