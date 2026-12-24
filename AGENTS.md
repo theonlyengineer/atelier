@@ -85,6 +85,10 @@ android/        Kotlin, Jetpack Compose: the dashboard as a phone app (see the A
 - **Mind the machine's memory.** The suites that start Chrome (`browser`, `dashboard`, `*.chrome`) and an Android build
   are each heavy, and other work shares the machine: look at free memory first, run at most two of them at a time and
   never beside an Android build, and finish a build with `./gradlew --stop`, whose background process otherwise stays.
+  Run suites under a hard limit, so that one that runs away is stopped and not the machine:
+  `systemd-run --user --scope -q -p MemoryMax=2G -p MemorySwapMax=0 node … --test test/x.test.ts`.
+  Never compare files or pictures with `assert.deepEqual`: when they differ it writes the difference out byte by byte, and an
+  8 KB file took 10 GB that way (2026-12-24). Use `assert.ok(a.equals(b))`.
 - Source uses `.ts` import specifiers; `rewriteRelativeImportExtensions` emits `.js`.
 - **Finished work is merged into `main` (Nizar's rule, 2026-12-23).** Develop on a branch, run the build and every suite on
   what will be merged, check the change in the running product, then push, open a pull request and merge it. Do not leave
@@ -440,8 +444,8 @@ routes are admin routes, so none of the three has an MCP tool — the same excep
 default), `get_ticket` (with the screenshots as images and a hint for reproducing) and
 `update_ticket`, whose `expect` is the status the agent believes the ticket has, so two
 agents cannot both take the same one. A ticket's `description` is what the reporter wrote
-and nothing else; an empty title is composed **at display time** and marked, never
-stored, for the reason a workflow's description is never invented. **A status is a label the
+and nothing else; an empty title is composed **at display time** and never
+stored (an agent is told; the dashboard does not mark it, since the form asks for no title), for the reason a workflow's description is never invented. **A status is a label the
 team makes, never a fixed list.** A project starts with New, In progress, Blocked, Done, Closed and
 Archived (made on the first read, which also moves tickets filed under the old `in_progress`-style keys
 onto the label that means the same) and adds, renames, reorders and removes them freely

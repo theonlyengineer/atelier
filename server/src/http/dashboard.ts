@@ -471,7 +471,7 @@ export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
     background:var(--panel);border:1px solid var(--line)}
   .tk-row:hover{border-color:var(--dim)} .tk-row[aria-current=true]{border-color:var(--accent)}
   .tk-row:focus-visible{outline:2px solid var(--accent)}
-  .tk-row .t{font-weight:600;margin:5px 0 3px} .tk-row .t.composed{font-style:italic;font-weight:500;color:var(--dim)}
+  .tk-row .t{font-weight:600;margin:5px 0 3px}
   .tk-row .m{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
   .tk-ref{font-variant-numeric:tabular-nums;font-weight:700;color:var(--dim);margin-right:6px}
   .tk-detail{line-height:1.5}
@@ -1774,7 +1774,7 @@ function tkCard(t) {
   return '<button type="button" class="tk-row" data-tk="' + esc(t.ref) + '" aria-current="' + (openTicket === t.ref) + '">' +
     '<div><span class="tk-ref">' + esc(t.ref) + '</span><span class="tag">' + esc(TK_KIND[t.kind]) + '</span>' +
     (t.priority === 'high' || t.priority === 'urgent' ? ' <span class="p-' + t.priority + '">' + esc(t.priority) + '</span>' : '') + '</div>' +
-    '<div class="t' + (t.titleStandingIn ? ' composed' : '') + '">' + esc(t.title) + '</div>' +
+    '<div class="t">' + esc(t.title) + '</div>' +
     '<div class="m"><span>' + esc(t.host) + '</span><span>' + esc(t.reporter || 'someone') + '</span>' +
     (t.assignee ? '<span>&rarr; ' + esc(t.assignee) + '</span>' : '') + '<span>' + ago(t.updatedAt) + '</span></div></button>'
 }
@@ -1864,7 +1864,7 @@ function renderTicketDetail() {
   if (box) tk.say = { ref: box.dataset.ref, text: box.value, from: box.selectionStart, to: box.selectionEnd, on: document.activeElement === box }
   paint(el, close +
     '<div class="tkd-top"><span class="tk-ref">' + esc(t.ref) + '</span><span class="tag">' + esc(TK_KIND[t.kind]) + '</span></div>' +
-    '<h1 class="tkd-title">' + esc(t.title) + (t.titleStandingIn ? ' <span class="muted" title="Nobody wrote a title; this was composed from what is known.">(composed)</span>' : '') + '</h1>' +
+    '<h1 class="tkd-title">' + esc(t.title) + '</h1>' +
     '<div class="tkd-chips"><span class="chip status">' + esc(t.status) + '</span>' +
       (t.priority !== 'normal' ? '<span class="chip p-' + esc(t.priority) + '">' + esc(t.priority) + ' priority</span>' : '') +
       (t.assignee ? '<span class="chip">&rarr; ' + esc(t.assignee) + '</span>' : '') + '</div>' +

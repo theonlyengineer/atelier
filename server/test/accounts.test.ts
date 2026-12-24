@@ -444,6 +444,9 @@ test('no address the server answers at can be an owner', async () => {
   const { readFileSync } = await import('node:fs')
   const source = readFileSync(new URL('../src/daemon.ts', import.meta.url), 'utf-8') + readFileSync(new URL('../src/http/dashboard.ts', import.meta.url), 'utf-8')
   const first = new Set([...source.matchAll(/(?:pathname|path) ?(?:===|\.startsWith\() ?'\/([a-z-]+)/g)].map((m) => m[1]!))
+  // Those matched by a pattern as well: /^\/apk\/… was missed once, and downloads came back as the dashboard.
+  for (const m of source.matchAll(/\/\^\\{1,2}\/(\(?[a-z|-]+\)?)(?=\\)/g)) for (const w of m[1]!.replace(/[()]/g, '').split('|')) first.add(w)
+  for (const w of ['apk', 'asset', 'join']) assert.ok(first.has(w), `${w} was found`)
   assert.ok(first.size > 12, 'the addresses were found')
   for (const w of first) { assert.ok(RESERVED.includes(w), w); assert.equal(PROJECT_PATH.test(`/${w}/x`), false, w) }
   for (const w of ['join', 'reset', 'verify']) assert.ok(RESERVED.includes(w), w)

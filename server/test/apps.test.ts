@@ -114,7 +114,8 @@ test('the file and the icon go to the team and to nobody else', async () => {
   const get = (path: string, who: Who) => fetch(`${BASE}${path}`, { headers: headersOf(who) })
   const file = await get(`/apk/${apps[0].latest.releaseId}`, phone)
   assert.equal(file.status, 200)
-  assert.deepEqual(Buffer.from(await file.arrayBuffer()), apk('v2'))
+  // Not deepEqual: when two files differ it writes out the difference byte by byte, and takes all the memory there is.
+  assert.ok(Buffer.from(await file.arrayBuffer()).equals(apk('v2')), 'the file arrives as it was')
   assert.equal((await get(apps[0].icon, phone)).headers.get('content-type'), 'image/png')
   assert.equal((await get(`/apk/${apps[0].latest.releaseId}`, reporter)).status, 403)
   assert.equal((await get(`/apk/${apps[0].latest.releaseId}`, {})).status, 401)
