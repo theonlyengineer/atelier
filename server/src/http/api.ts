@@ -83,6 +83,9 @@ export const routes: Record<string, Handler> = {
     project: repo.setProjectNote(b?.id ?? missing('id'), String(b?.note ?? '')),
   }),
 
+  /** How long finished tickets stay on the board: { id, days }, where 0 is until somebody turns it on. */
+  '/api/projects.setArchive': (b) => ({ project: repo.setArchiveDays(b?.id ?? missing('id'), b?.days) }),
+
   /** The switch. Everything the dashboard and the extension show follows this. */
   '/api/projects.activate': (b) => ({ project: repo.setActiveProject(b?.id ?? missing('id')) }),
 

@@ -919,7 +919,7 @@ test('the Tickets tab lists this site’s tickets, and one opens on the dashboar
 
 test('a ticket that can still be taken back has Delete in the Tickets tab, after a question', skip, async () => {
   const page = await popupWith([], 'https://example.test', { qa: QA(), tickets: [
-    { id: 'a', ref: 'T-4', title: 'Mine', status: 'New', canDelete: true }, { id: 'b', ref: 'T-3', title: 'Started', status: 'In progress', canDelete: false },
+    { id: 'a', ref: 'T-4', title: 'Mine', status: 'New', canDelete: true }, { id: 'b', ref: 'T-3', title: 'Started', status: 'In Progress', canDelete: false },
   ] })
   await page.click('#tabs [data-view=qa]')
   await page.waitForFunction(`document.querySelectorAll('#qa-list li').length === 2`)

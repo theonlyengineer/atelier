@@ -326,7 +326,7 @@ test('a database from before projects had owners keeps everything, and gives eac
   const old = new DatabaseSync(join(home, 'atelier.db'))
   // The tables as they were: a slug unique on the whole server, and nobody named.
   old.exec(readFileSync(new URL('../src/db/schema.sql', import.meta.url), 'utf-8')
-    .replace('slug       TEXT NOT NULL,', 'slug       TEXT NOT NULL UNIQUE,').replace(/created_at TEXT NOT NULL,\n  -- Whose it is[\s\S]*?REFERENCES account\(id\)\n/, 'created_at TEXT NOT NULL\n')
+    .replace('slug       TEXT NOT NULL,', 'slug       TEXT NOT NULL UNIQUE,').replace(/created_at TEXT NOT NULL,\n  -- Whose it is[\s\S]*?archive_days .*\n/, 'created_at TEXT NOT NULL\n')
     .replace(/email_verified_at TEXT,\n  --.*\n  handle TEXT/, 'email_verified_at TEXT'))
   old.exec(`INSERT INTO meta VALUES ('schema_version', '10');
     INSERT INTO account (id, email, name, password_hash, created_at) VALUES ('a', 'a@x.y', 'Nia', '', '1'), ('b', 'b@x.y', 'Nia', '', '2');

@@ -18,16 +18,25 @@ export type Kind = (typeof KINDS)[number]
  *  these, in this order, and changes them as it likes. `finished` ones are what "open" leaves out. */
 export const DEFAULT_STATUSES: ReadonlyArray<{ name: string; finished: boolean }> = [
   { name: 'New', finished: false },
-  { name: 'In progress', finished: false },
-  { name: 'Blocked', finished: false },
+  { name: 'In Progress', finished: false },
+  { name: 'Testing', finished: false },
   { name: 'Done', finished: true },
   { name: 'Closed', finished: true },
-  { name: 'Archived', finished: true },
 ]
+
+/** How long a finished ticket stays on the board before it goes to the archive, unless the project says
+ *  otherwise. 0 is never. */
+export const ARCHIVE_DAYS = 7
+
+/** The days somebody asked for, or why not. */
+export function cleanArchiveDays(input: unknown): { days: number } | { error: string } {
+  const days = typeof input === 'number' ? input : NaN
+  return Number.isInteger(days) && days >= 0 && days <= 365 ? { days } : { error: 'give a whole number of days from 1 to 365, or 0 to never archive' }
+}
 export type Status = string
 
 /** Two names are the same status when they differ only in case, spacing or punctuation, so an agent
- *  that says `in_progress` reaches "In progress". */
+ *  that says `in_progress` reaches "In Progress". */
 export const statusKey = (name: unknown): string => String(name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
 
 /** What a status is called, or why it cannot be. */

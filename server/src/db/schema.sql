@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS project (
   created_at TEXT NOT NULL,
   -- Whose it is: the account that made it. Its slug is unique among theirs (project_owner_slug_idx),
   -- so two people can each have a "website". NULL only before there are accounts.
-  owner_id   TEXT REFERENCES account(id)
+  owner_id   TEXT REFERENCES account(id),
+  -- Days a finished ticket stays on the board before it is archived; 0 is never.
+  archive_days INTEGER NOT NULL DEFAULT 7
 );
 
 CREATE TABLE IF NOT EXISTS workflow (
@@ -331,6 +333,9 @@ CREATE TABLE IF NOT EXISTS ticket (
   assignee     TEXT NOT NULL DEFAULT '',
   created_at   TEXT NOT NULL,
   updated_at   TEXT NOT NULL,
+  -- When it came to the status it has, which is what the archive counts from, and when it was archived.
+  status_at    TEXT,
+  archived_at  TEXT,
   UNIQUE (project_id, number)
 );
 CREATE INDEX IF NOT EXISTS ticket_by_status ON ticket (project_id, status, updated_at);

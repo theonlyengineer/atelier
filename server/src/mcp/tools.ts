@@ -572,9 +572,10 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
     {
       title: 'List tickets filed by QA and customers',
       description:
-        'Tickets that people filed from a page: bugs, improvements, tasks and questions, each with the page it was filed on. Defaults to the work that is still open, meaning every status the team has not marked finished; pass status to look at particular ones. The statuses are labels the team makes and arranges as the columns of a board, so the result lists the ones this project has. Newest change first. Open one with get_ticket.',
+        'Tickets that people filed from a page: bugs, improvements, tasks and questions, each with the page it was filed on. Defaults to the work that is still open, meaning every status the team has not marked finished; pass status to look at particular ones. The statuses are labels the team makes and arranges as the columns of a board, so the result lists the ones this project has. Finished tickets leave the board for the archive after some days; pass archived to look there instead, for example for how something was fixed before. Newest change first. Open one with get_ticket.',
       inputSchema: {
-        status: z.array(z.string()).optional().describe('Which statuses, by name ("In progress" or in_progress). Default: every status that is not finished.'),
+        status: z.array(z.string()).optional().describe('Which statuses, by name ("In Progress" or in_progress). Default: every status that is not finished.'),
+        archived: z.boolean().optional().describe('The archive instead of the board.'),
         kind: z.array(z.enum(['bug', 'improvement', 'task', 'question'])).optional(),
         domain: z.string().optional().describe('Only tickets filed on this host, e.g. "app.example.com".'),
         text: z.string().optional().describe('Words in the title, description, page, address or reporter.'),
@@ -586,10 +587,10 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
     },
     async (a) => {
       const r = await call<any>('/api/tickets.list', {
-        ...(a.status?.length ? { status: a.status } : { open: true }), kind: a.kind, host: a.domain, text: a.text,
+        ...(a.status?.length ? { status: a.status } : a.archived ? {} : { open: true }), archived: a.archived, kind: a.kind, host: a.domain, text: a.text,
         assignee: a.assignee, since: a.since, limit: a.limit, offset: a.offset,
       })
-      const counts = r.statuses.map((s: { name: string; finished: boolean }) => `${s.name}${s.finished ? ' (finished)' : ''} ${r.counts[s.name] ?? 0}`).join(', ')
+      const counts = r.statuses.map((s: { name: string; finished: boolean }) => `${s.name}${s.finished ? ' (finished)' : ''} ${r.counts[s.name] ?? 0}`).join(', ') + (r.archived ? `; archived ${r.archived}` : '')
       if (!r.tickets.length) return text(`No tickets match.\nIn the project: ${counts}.`)
       return text(`${r.tickets.length} of ${r.total} shown. In the project: ${counts}.\n\n${r.tickets.map(ticketLine).join('\n')}`)
     },
@@ -607,7 +608,7 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
       const t = await call<any>('/api/tickets.get', { id: ticket, images: true })
       const sel = t.selection
       const lines = [
-        `${t.ref}  [${t.status}]  ${t.kind}  priority ${t.priority}`,
+        `${t.ref}  [${t.status}]  ${t.kind}  priority ${t.priority}${t.archivedAt ? `  archived ${t.archivedAt}` : ''}`,
         `Title: ${t.title}${t.titleStandingIn ? '  (composed: nobody wrote a title)' : ''}`,
         `Filed by ${t.reporter || 'someone'} at ${t.createdAt}; last change ${t.updatedAt}${t.assignee ? `; assigned to ${t.assignee}` : ''}`,
         `Page: ${t.url}${t.pageTitle ? `  (“${t.pageTitle}”)` : ''}`,
@@ -648,7 +649,7 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
     {
       title: 'Move a ticket on, or say something on it',
       description:
-        'Change a ticket\'s status, priority, kind, title or assignee, and/or add a comment that the reporter will read. Status is one of the labels the team made for this project (list_tickets shows them, in board order, the first being where new tickets land). When you start, move it out of the first one (pass expect with that status so that if another agent already took it you are told rather than doing the work twice); when the fix is in and ready for a person to check, move it to the status that fits, with a comment saying what you changed; when you cannot go on without someone, say so in a comment (or use ask_human). Finished statuses are usually a person\'s call. Every change records that it was you.',
+        'Change a ticket\'s status, priority, kind, title or assignee, and/or add a comment that the reporter will read. Status is one of the labels the team made for this project (list_tickets shows them, in board order, the first being where new tickets land). When you start, move it out of the first one (pass expect with that status so that if another agent already took it you are told rather than doing the work twice); when the fix is in and ready for a person to check, move it to the status that fits, with a comment saying what you changed; when you cannot go on without someone, say so in a comment (or use ask_human). Finished statuses are usually a person\'s call. Giving an archived ticket another status puts it back on the board. Every change records that it was you.',
       inputSchema: {
         ticket: z.string().describe('The reference, "T-12" or 12.'),
         status: z.string().optional().describe('The name of a status this project has; the error lists them if it is not one.'),

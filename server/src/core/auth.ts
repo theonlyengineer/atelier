@@ -110,6 +110,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
 export const ADMIN_ROUTES: ReadonlySet<string> = new Set([
   '/api/projects.rename',
   '/api/projects.setNote',
+  '/api/projects.setArchive',
   '/api/projects.rotateToken',
   '/api/projects.delete',
   '/api/members.list',

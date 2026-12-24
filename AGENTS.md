@@ -446,13 +446,13 @@ default), `get_ticket` (with the screenshots as images and a hint for reproducin
 agents cannot both take the same one. A ticket's `description` is what the reporter wrote
 and nothing else; an empty title is composed **at display time** and never
 stored (an agent is told; the dashboard does not mark it, since the form asks for no title), for the reason a workflow's description is never invented. **A status is a label the
-team makes, never a fixed list.** A project starts with New, In progress, Blocked, Done, Closed and
-Archived (made on the first read, which also moves tickets filed under the old `in_progress`-style keys
+team makes, never a fixed list.** A project starts with New, In Progress, Testing, Done and
+Closed (Nizar's list, 2026-12-24; made on the first read, which also moves tickets filed under the old `in_progress`-style keys
 onto the label that means the same) and adds, renames, reorders and removes them freely
 (`ticket_status`, `tickets.statuses.*`). The first is where a new ticket lands; one marked *finished* is
 what "open" leaves out, which is what `list_tickets` shows by default. `ticket.status` holds the name, a
 rename carries the tickets and their history with it, and a name is matched without regard to case or
-punctuation so an agent's `in_progress` reaches "In progress". A reporter may only reopen (the first
+punctuation so an agent's `in_progress` reaches "In Progress". A reporter may only reopen (the first
 column) or shut (the one called Closed, else the first finished) their own ticket. Arranging the board is
 a person's call: the column routes refuse a reporter and an agent, and there is deliberately no tool for
 it; `update_ticket` names a status and, if it is not one, answers with the ones there are. The extension
@@ -472,6 +472,12 @@ site in front (title, ref, status), and a row, the button's menu and the "filed"
 dashboard's page (`openTickets` in `extension/src/qa/worker.js`, in the dashboard's tab if there is one). A reporter's dashboard is that one page
 and nothing else (`body[data-reporter]`); the rest of the nav is the team's. Do not grow the popup's
 list into a second tickets view: no filters, no detail, no comments; deleting one's own untouched ticket is the only change made there.
+
+**Finished tickets leave the board for the archive** (Nizar's request, 2026-12-24): seven days after they came to a finished column,
+or as many as the project's admin says, or never (`project.archive_days`, `projects.setArchive`). It is a date on the ticket
+(`archived_at`) and not a column, so it keeps the status it ended with. `archiveDue` runs when tickets are read; there is no
+timer. The days count from the move (`status_at`), not from the last comment. Any change of status brings a ticket back and starts the
+days again. Every list, count and search is of the board unless it asks for `archived`. The first column is never archived from.
 
 **The ticket button lives in its own closed shadow root, and nothing typed goes
 near the page.** `content/qa.js` draws under `#atelier-qa-root` (a popover in the top
@@ -698,7 +704,7 @@ When you add a route to `http/api.ts`, add the matching tool in `mcp/tools.ts`
 in the same change. The deliberate exceptions are `projects.rotateToken` — an
 agent revoking its own credential mid-session would cut itself off, and the
 decision is the human's — and every `auth.`, `members.` and `invites.` route, and the person's half of an ask (`asks.list`, `asks.answer`), and the person's half of a ticket (`tickets.create`, `tickets.delete`, `qa.config`, `qa.domains.get`, `qa.domains.set`),
-and the other admin routes (`rename`, `setNote`, `delete`): a token is a string
+and the other admin routes (`rename`, `setNote`, `setArchive`, `delete`): a token is a string
 in a config file, and a string must not be able to grant a role, make an
 account or change who is in a project. `authorize()` refuses a project token on
 all of them, and `projects.create` for the same reason: a project nobody is
