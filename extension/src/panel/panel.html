@@ -102,6 +102,16 @@
         </div>
       </div>
 
+      <div id="view-notices" role="tabpanel" hidden>
+        <button type="button" id="notices-all" class="link" hidden>Mark all as read</button>
+        <ul id="notices" class="group" hidden></ul>
+        <div id="notices-empty" class="empty">
+          <div class="empty-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4"/></svg></div>
+          <strong>No notifications</strong>
+          <p class="hint">When an agent has a question or news about a ticket you filed, it shows up here.</p>
+        </div>
+      </div>
+
       <div id="view-settings" role="tabpanel" hidden>
         <section id="acct-section">
           <h2 class="label">Account</h2>
@@ -162,6 +172,7 @@
     <nav id="tabs" class="tabs" role="tablist" aria-label="Atelier">
       <button type="button" role="tab" data-view="home" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span>Workflows</span></button>
       <button type="button" role="tab" data-view="qa" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM14 7v10"/></svg><span>Tickets</span><span id="qa-badge" class="badge" hidden></span></button>
+      <button type="button" role="tab" data-view="notices" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4"/></svg><span>Notifications</span><span id="notices-badge" class="badge" hidden></span></button>
       <button type="button" role="tab" data-view="sites" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM9 12l2 2 4-4"/></svg><span>Sites</span><span id="sites-badge" class="badge" hidden></span></button>
       <button type="button" role="tab" data-view="settings" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></button>
     </nav>

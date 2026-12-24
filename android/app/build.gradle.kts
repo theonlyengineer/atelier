@@ -13,8 +13,8 @@ android {
         applicationId = "dev.atelier.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.1"
+        versionCode = 7
+        versionName = "0.5.0"
 
         // The one server. There is no setting for it; a test build names its own with -PatelierBackend=http://...
         val backend = providers.gradleProperty("atelierBackend").getOrElse("https://at.nh66.org")

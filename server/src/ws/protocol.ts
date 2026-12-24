@@ -7,6 +7,9 @@
  */
 import type { Job, Step } from '../types.ts'
 
+/** What an agent told this person about a ticket they filed, and they have not read. */
+export interface Notice { id: string; projectId: string; project: string; ref: string; title: string; message: string; by: string; createdAt: string }
+
 /* daemon → extension */
 export type ServerMsg =
   /** Run one step. The extension acks with step.ok or step.fail. */
@@ -25,7 +28,7 @@ export type ServerMsg =
   | { t: 'job.done'; jobId: string }
   /** Everything the popup renders. Pushed on every state change so the
    *  panel never polls and never computes. */
-  | { t: 'state'; jobs: Job[]; drafts: number; workflows: { name: string; produces: string }[] }
+  | { t: 'state'; jobs: Job[]; drafts: number; workflows: { name: string; produces: string }[]; notifications: Notice[] }
   /** A recording became a proposed workflow. The panel shows it for
    *  confirmation; nothing runs until a human activates it. */
   | { t: 'workflow.proposed'; name: string; steps: number; inputs: string[]; produces: string }

@@ -47,6 +47,7 @@ import { iconFile } from './http/icon.ts'
 import { PROJECT_PATH, projectPath } from './core/names.ts'
 import { TICKET_BODY } from './http/tickets.ts'
 import { askCards } from './http/asks.ts'
+import { noticeCards, noticesFor } from './http/notifications.ts'
 import {
   AccessError, accountRoutes, activeProjectFor, namedProject, authorize, mayMakeProjects, projectCards, roleFor, view, visibleBrowsers,
   type Caller, type Ctx,
@@ -212,7 +213,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     caller.kind === 'account' ? view(caller.account) : null
 
   const emptyFrame = (caller: Caller) => ({
-    version: VERSION, noProject: true, me: me(caller), role: null, asks: askCards(caller), accounts: accounts.accountsExist(),
+    version: VERSION, noProject: true, me: me(caller), role: null, asks: askCards(caller), notifications: noticeCards(caller), accounts: accounts.accountsExist(),
     projects: projectCards(caller), activeProject: null, port, home: HOME,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000), browsers: [], extension: { version: bundledVersion() },
     exploring: { tabs: 0 }, jobs: [], recent: [], workflows: [], pendingActivation: [], unhealthy: [], assets: [],
@@ -223,6 +224,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     version: VERSION,
     me: me(caller),
     asks: askCards(caller),
+    notifications: noticeCards(caller),
     accounts: accounts.accountsExist(),
     role: roleFor(caller, repo.activeProject().id),
     // The token is deliberately not on the project rows: this payload is
@@ -365,8 +367,9 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     pushOverview()
     for (const c of hub.connected()) {
       const scope = clientScope(c)
+      const notifications = c.accountId ? noticesFor(c.accountId, { unread: true }) : []
       if (scope === 'none') {
-        hub.send(c, { t: 'state', jobs: [], drafts: 0, workflows: [] })
+        hub.send(c, { t: 'state', jobs: [], drafts: 0, workflows: [], notifications })
         continue
       }
       repo.withProject(scope, () =>
@@ -375,6 +378,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
           jobs: repo.listJobs(['queued', 'running', 'blocked'], 20),
           drafts: repo.listDrafts(true).length,
           workflows: repo.listWorkflows('active').map((w) => ({ name: w.name, produces: w.produces })),
+          notifications,
         }),
       )
     }
@@ -385,7 +389,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     onChange: pushState,
     notify: (title, body) => log(`NOTIFY ${title}: ${body}`),
   })
-  deps = { hub, runner, version: VERSION, overview }
+  deps = { hub, runner, version: VERSION, overview, announce: pushState }
   if (!accounts.accountsExist()) log('no accounts yet — open the dashboard and create the first one')
 
   // `deps` is assigned above but read lazily, because a session opened later

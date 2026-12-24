@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.BadgedBox
@@ -63,7 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-enum class Tab(val label: String) { Overview("Overview"), Apps("Apps"), Workflows("Workflows"), Asks("Asks"), Assets("Assets"), Settings("Settings") }
+enum class Tab(val label: String) { Overview("Overview"), Apps("Apps"), Workflows("Workflows"), Asks("Asks"), Assets("Assets"), Notices("Notifications"), Settings("Settings") }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -73,6 +74,7 @@ fun MainScreen(vm: Vm, ui: UiState, f: Frame) {
     var openFlow by rememberSaveable { mutableStateOf<String?>(null) }
     var openAsk by rememberSaveable { mutableStateOf<String?>(null) }
     var openProject by rememberSaveable { mutableStateOf<String?>(null) }
+    var openTicket by rememberSaveable { mutableStateOf<String?>(null) }
     var switcher by remember { mutableStateOf(false) }
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.say.collect { snack.currentSnackbarData?.dismiss(); launch { snack.showSnackbar(it) } } }
@@ -80,14 +82,18 @@ fun MainScreen(vm: Vm, ui: UiState, f: Frame) {
     val shelf by Shelf.state.collectAsState()
     val wanted by Shelf.open.collectAsState()
     var openStore by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(wanted) { wanted?.let { tab = Tab.Apps; openStore = it; Shelf.open.value = null } }
+    LaunchedEffect(wanted) { wanted?.let { tab = Tab.Apps; openTicket = null; openStore = it; Shelf.open.value = null } }
+    val ticket by wantedTicket.collectAsState()
+    LaunchedEffect(ticket) { ticket?.let { tab = Tab.Notices; openFlow = null; openAsk = null; openProject = null; openStore = null; openTicket = it; wantedTicket.value = null } }
+    val unread = f.notifications.count { !it.read }
     val updates = shelf.apps.count { shelf.hasUpdate(it) }
 
     val open = f.asks.count { it.status == "open" }
     val needs = f.workflows.count { it.needsYou }
 
-    BackHandler(enabled = openFlow != null || openAsk != null || openProject != null || openStore != null || tab != Tab.Overview) {
+    BackHandler(enabled = openFlow != null || openAsk != null || openProject != null || openStore != null || openTicket != null || tab != Tab.Overview) {
         when {
+            openTicket != null -> openTicket = null
             openStore != null -> openStore = null
             openFlow != null -> openFlow = null
             openAsk != null -> openAsk = null
@@ -106,14 +112,14 @@ fun MainScreen(vm: Vm, ui: UiState, f: Frame) {
             if (!imeUp) NavigationBar(containerColor = p.panel, tonalElevation = 0.dp) {
                 val icons = mapOf(
                     Tab.Overview to Icons.Outlined.Dashboard, Tab.Workflows to Icons.Outlined.AccountTree,
-                    Tab.Asks to Icons.Outlined.Notifications, Tab.Assets to Icons.Outlined.Image, Tab.Apps to Icons.Outlined.Apps,
+                    Tab.Asks to Icons.Outlined.QuestionAnswer, Tab.Assets to Icons.Outlined.Image, Tab.Apps to Icons.Outlined.Apps,
                 )
-                // Five places fit a bottom bar; Settings is the button at the top.
-                Tab.entries.filter { it != Tab.Settings }.forEach { t ->
+                // Five places fit a bottom bar; Notifications, which are not one project's, and Settings are at the top.
+                Tab.entries.filter { it != Tab.Settings && it != Tab.Notices }.forEach { t ->
                     val badge = when (t) { Tab.Asks -> open; Tab.Workflows -> needs; Tab.Apps -> updates; else -> 0 }
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t; openFlow = null; openAsk = null; openProject = null; openStore = null },
+                        onClick = { tab = t; openFlow = null; openAsk = null; openProject = null; openStore = null; openTicket = null },
                         icon = {
                             BadgedBox(badge = { if (badge > 0) Badge(containerColor = p.accent, contentColor = Color.White) { Text("$badge") } }) {
                                 Icon(icons.getValue(t), t.label)
@@ -130,11 +136,12 @@ fun MainScreen(vm: Vm, ui: UiState, f: Frame) {
         },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding().statusBarsPadding()) {
-            val detail = openFlow != null || openAsk != null || (tab == Tab.Settings && openProject != null) || (tab == Tab.Apps && openStore != null)
+            val detail = openFlow != null || openAsk != null || (tab == Tab.Settings && openProject != null) || (tab == Tab.Apps && openStore != null) || (tab == Tab.Notices && f.notifications.any { it.ticketId == openTicket })
             if (!detail) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Serif(tab.label, 24.sp, modifier = Modifier.weight(1f))
-                    Row(
+                    // Notifications come from every project, so there is none to choose.
+                    if (tab != Tab.Notices) Row(
                         Modifier.clip(RoundedCornerShape(12.dp)).background(p.panel).clickable { switcher = true }
                             .padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -143,7 +150,12 @@ fun MainScreen(vm: Vm, ui: UiState, f: Frame) {
                         Body(f.activeProject?.name ?: "", size = 13.sp, weight = FontWeight.SemiBold, maxLines = 1)
                         Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = p.dim)
                     }
-                    Box(Modifier.padding(start = 6.dp).size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { tab = Tab.Settings; openProject = null }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.padding(start = 6.dp).size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { tab = Tab.Notices; openTicket = null }, contentAlignment = Alignment.Center) {
+                        BadgedBox(badge = { if (unread > 0) Badge(containerColor = p.accent, contentColor = Color.White) { Text(if (unread > 9) "9+" else "$unread") } }) {
+                            Icon(Icons.Outlined.Notifications, if (unread > 0) "Notifications, $unread unread" else "Notifications", tint = if (tab == Tab.Notices) p.accent else p.dim)
+                        }
+                    }
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { tab = Tab.Settings; openProject = null }, contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.Settings, "Settings", tint = if (tab == Tab.Settings) p.accent else p.dim)
                     }
                 }
@@ -160,6 +172,7 @@ fun MainScreen(vm: Vm, ui: UiState, f: Frame) {
                     Tab.Workflows -> WorkflowsScreen(vm, f, openFlow, { openFlow = it })
                     Tab.Asks -> AsksScreen(vm, f, openAsk, { openAsk = it })
                     Tab.Assets -> AssetsScreen(vm, f)
+                    Tab.Notices -> NoticesScreen(vm, f, openTicket) { openTicket = it }
                     Tab.Settings -> SettingsScreen(vm, ui, f, openProject) { openProject = it }
                 }
             }

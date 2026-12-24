@@ -337,7 +337,7 @@ test('every ticket and QA route says who may call it', async () => {
   const { REPORTER_ROUTES, ADMIN_ROUTES } = await import('../src/core/auth.ts')
   const mine = Object.keys(routes).filter((p) => /^\/api\/(tickets|qa)\./.test(p))
   assert.ok(mine.length >= 8)
-  for (const p of mine) assert.ok(REPORTER_ROUTES.has(p) || ADMIN_ROUTES.has(p) || p.startsWith('/api/tickets.statuses.'), `${p} is neither a reporter route nor an admin one — decide`)
+  for (const p of mine) assert.ok(REPORTER_ROUTES.has(p) || ADMIN_ROUTES.has(p) || p.startsWith('/api/tickets.statuses.') || p === '/api/tickets.notify', `${p} is neither a reporter route nor an admin one — decide`)
   // A reporter's list is an allow-list: nothing outside tickets and the QA config.
   for (const p of REPORTER_ROUTES) assert.match(p, /^\/api\/(tickets|qa)\./)
 })
@@ -543,4 +543,86 @@ test('a board nobody arranged gets the new default columns; an arranged one, or 
     a: 'New,In Progress,Testing,Done,Closed', b: 'New,In progress,Blocked,Done,Closed,Archived', c: 'New',
     t: { status: 'In Progress', status_at: '2026-01-02T00:00:00.000Z', archived_at: null }, e: 'In Progress', days: 7,
   })
+})
+
+/* ------------------------------------------------ writing to the reporter */
+
+/** The frames an open page is sent, until one passes or the time runs out. */
+async function frameWhere(who: { cookie: string }, ok: (f: any) => boolean, act: () => Promise<unknown>, ms = 4000) {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), ms)
+  try {
+    const res = await fetch(`${BASE}/events`, { headers: { cookie: who.cookie }, signal: stop.signal })
+    const reader = res.body!.getReader()
+    let text = '', acted = false
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return null
+      text += Buffer.from(value).toString()
+      const parts = text.split('\n\n')
+      text = parts.pop()!
+      for (const p of parts) {
+        const f = JSON.parse(p.slice(p.indexOf('{')))
+        if (acted && ok(f)) return f
+      }
+      if (!acted) { acted = true; await act() }
+    }
+  } catch { return null } finally { clearTimeout(timer); stop.abort() }
+}
+const inbox = async (who: { cookie: string }) => (await call('/api/overview', {}, who)).result.notifications as any[]
+
+test('an agent writes to the person who filed a ticket, and only that person is told, at once', async () => {
+  const t = (await call('/api/tickets.create', file({ title: 'Blue button' }), rep)).result
+  const said = 'Which button do you mean?\nThere are two.'
+  let sent: any
+  const f = await frameWhere(rep, (x) => x.notifications.some((n: any) => n.ref === t.ref), async () => { sent = await tool('notify_reporter', { ticket: t.ref, message: said }) })
+  assert.match(sent.content[0].text, /Sent to Rae/)
+  assert.ok(f, 'an open page is told without waiting for the next heartbeat')
+  const n = f.notifications.find((x: any) => x.ref === t.ref)
+  assert.deepEqual([n.message, n.title, n.by, n.read, n.projectId, n.ticketId], [said, 'Blue button', 'an agent', false, project.id, t.id])
+  for (const other of [rep2, mate, admin]) assert.equal((await inbox(other)).length, 0)
+
+  // It is on the ticket, which can be answered although nobody has moved it, and still taken back.
+  const seen = (await call('/api/tickets.get', { id: t.id }, rep)).result
+  assert.equal(seen.events.at(-1).body, said)
+  assert.deepEqual([seen.canComment, seen.canDelete], [true, true])
+
+  // The phone hears of it on the request it keeps open, and again when it is read.
+  const phone = { id: 'rae-phone', name: 'Phone', model: 'x', sdk: 30 }
+  const got = (await call('/api/devices.sync', { device: phone }, rep)).result
+  assert.deepEqual(got.notifications.map((x: any) => x.ref), [t.ref])
+  const held = call('/api/devices.sync', { device: phone, since: got.seq, wait: 20 }, rep)
+  await call('/api/tickets.comment', { projectId: project.id, id: t.id, body: 'The left one' }, rep)
+  assert.deepEqual((await held).result.notifications, [], 'answering it is having read it')
+  assert.equal((await inbox(rep))[0].read, true)
+  assert.match((await tool('get_ticket', { ticket: t.ref })).content[0].text, /Rae: The left one/)
+})
+
+test('what an agent said is marked read by its reader alone', async () => {
+  await tool('notify_reporter', { ticket: 'T-1', message: 'one' })
+  await tool('notify_reporter', { ticket: 'T-1', message: 'two' })
+  await tool('notify_reporter', { ticket: 'T-2', message: 'for Rob' })
+  const unread = async (who: { cookie: string }) => (await inbox(who)).filter((n) => !n.read).map((n) => n.message)
+  assert.deepEqual(await unread(rep), ['two', 'one'], 'newest first')
+  const [two] = await inbox(rep)
+  assert.equal((await call('/api/notifications.seen', { id: two.id }, rep2)).result.seen, 0)
+  assert.equal((await call('/api/notifications.seen', { id: two.id }, { bearer: project.token })).status, 403)
+  assert.deepEqual(await unread(rep), ['two', 'one'])
+  await call('/api/notifications.seen', { id: two.id }, rep)
+  assert.deepEqual(await unread(rep), ['one'])
+  await call('/api/notifications.seen', {}, rep)
+  assert.deepEqual([await unread(rep), await unread(rep2)], [[], ['for Rob']])
+})
+
+test('an agent is told when nobody can be reached, and nothing is left half sent', async () => {
+  assert.equal((await call('/api/tickets.notify', { id: 'T-1', message: 'x' }, mate)).status === 200, false, 'a person comments instead')
+  assert.equal((await tool('notify_reporter', { ticket: 'T-1', message: 'x'.repeat(4001) })).isError, true)
+  const before = (await call('/api/tickets.get', { id: 'T-2' }, admin)).result.events.length
+  const robId = (await call('/api/auth.me', {}, rep2)).result.account.id
+  assert.equal((await call('/api/members.remove', { projectId: project.id, accountId: robId }, admin)).status, 200)
+  const r = await tool('notify_reporter', { ticket: 'T-2', message: 'hello?' })
+  assert.equal(r.isError, true)
+  assert.match(r.content[0].text, /no longer in this project/)
+  assert.equal((await call('/api/tickets.get', { id: 'T-2' }, admin)).result.events.length, before)
+  assert.equal((await inbox(rep2)).length, 0, 'and what was said before went with the project')
 })

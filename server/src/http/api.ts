@@ -19,6 +19,7 @@ import type { Workflow, WorkflowStatus } from '../types.ts'
 import { visibleBrowsers, type Caller } from './accounts.ts'
 import { askRoutes } from './asks.ts'
 import { ticketRoutes } from './tickets.ts'
+import { notificationRoutes } from './notifications.ts'
 import { appRoutes } from './apps.ts'
 import { isTeam } from '../core/auth.ts'
 
@@ -29,6 +30,8 @@ export interface ApiDeps {
   /** The dashboard/panel snapshot. Injected because the daemon owns uptime and
    *  the log tail, which do not belong in the repo layer. */
   overview: (caller?: Caller) => unknown
+  /** Something changed that people are looking at: tell every open page, popup and browser. */
+  announce?: () => void
 }
 
 type Handler = (body: any, deps: ApiDeps, caller?: Caller) => unknown
@@ -57,6 +60,7 @@ const missing = (name: string) => {
 export const routes: Record<string, Handler> = {
   ...askRoutes,
   ...ticketRoutes,
+  ...notificationRoutes,
   ...appRoutes,
 
   /* ------------------------------------------------------------ projects */

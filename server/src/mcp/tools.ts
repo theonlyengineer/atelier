@@ -632,6 +632,7 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
       }
       lines.push('', `To see it yourself: explore_open ${t.url}${sel?.selectors?.length ? `, then explore_find for ${JSON.stringify(sel.selectors[0])}` : ''}.`)
       lines.push(`When you start on it: update_ticket with the status that means in progress and expect ${t.status}, so nobody else takes it too.`)
+      if (t.reporterId) lines.push(`To tell or ask ${t.reporter || 'the reporter'} anything: notify_reporter. Their answer is a comment in the history above.`)
       return {
         content: [
           { type: 'text' as const, text: lines.join('\n') },
@@ -649,11 +650,11 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
     {
       title: 'Move a ticket on, or say something on it',
       description:
-        'Change a ticket\'s status, priority, kind, title or assignee, and/or add a comment that the reporter will read. Status is one of the labels the team made for this project (list_tickets shows them, in board order, the first being where new tickets land). When you start, move it out of the first one (pass expect with that status so that if another agent already took it you are told rather than doing the work twice); when the fix is in and ready for a person to check, move it to the status that fits, with a comment saying what you changed; when you cannot go on without someone, say so in a comment (or use ask_human). Finished statuses are usually a person\'s call. Giving an archived ticket another status puts it back on the board. Every change records that it was you.',
+        'Change a ticket\'s status, priority, kind, title or assignee, and/or add a comment that the reporter will read. Status is one of the labels the team made for this project (list_tickets shows them, in board order, the first being where new tickets land). When you start, move it out of the first one (pass expect with that status so that if another agent already took it you are told rather than doing the work twice); when the fix is in and ready for a person to check, move it to the status that fits, with a comment saying what you changed; when the person who filed it should hear from you, use notify_reporter, since a comment here waits until they happen to open the ticket. Finished statuses are usually a person\'s call. Giving an archived ticket another status puts it back on the board. Every change records that it was you.',
       inputSchema: {
         ticket: z.string().describe('The reference, "T-12" or 12.'),
         status: z.string().optional().describe('The name of a status this project has; the error lists them if it is not one.'),
-        comment: z.string().optional().describe('What you did or need. Written for the person who filed it.'),
+        comment: z.string().optional().describe('What you did. Written for the person who filed it, who sees it when they next open the ticket.'),
         expect: z.string().optional().describe('Only change it if it is in this status right now.'),
         priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
         kind: z.enum(['bug', 'improvement', 'task', 'question']).optional(),
@@ -667,6 +668,23 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
       })
       if (!r.updated) return fail(`Not changed: ${r.reason}.`)
       return text(`${r.ticket.ref} is ${r.ticket.status}${r.ticket.assignee ? `, assigned to ${r.ticket.assignee}` : ''}.`)
+    },
+  )
+
+  server.registerTool(
+    'notify_reporter',
+    {
+      title: 'Write to the person who filed a ticket',
+      description:
+        'Send a message to whoever filed a ticket. They are notified in the dashboard, the browser extension and the mobile app, and it stays in the ticket\'s history. What to say and when is your judgment: a question, something in the report that is missing or does not add up, news, a request to try it, anything they should know. They can answer; the answer is a comment on the ticket, so read it with get_ticket, or list_tickets with since. This does not wait for one. It reaches the reporter, who may be a customer; ask_human reaches the person you work for.',
+      inputSchema: {
+        ticket: z.string().describe('The reference, "T-12" or 12.'),
+        message: z.string().min(1).describe('What they will read, in full. They see the ticket beside it, but not your session or the code.'),
+      },
+    },
+    async ({ ticket, message }) => {
+      const r = await call<any>('/api/tickets.notify', { id: ticket, message })
+      return text(`Sent to ${r.to || 'the reporter'}. An answer will be a comment on ${r.ref}.`)
     },
   )
 

@@ -91,6 +91,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 #qa-off { margin-bottom: 14px; }
 #qa-project { margin: 12px 0 0; }
 
+/* what agents said about this person's tickets */
+#notices-all { margin: 0 0 6px auto; padding: 3px 4px; }
+#notices li + li { border-top: 1px solid var(--line); }
+.notice-row { display: grid; grid-template-columns: 8px 1fr auto; gap: 2px 9px; width: 100%; padding: 11px 12px; border: 0; border-radius: 0; background: none; color: inherit; text-align: left; font-size: 13px; font-weight: 400; }
+.notice-row:hover { background: var(--soft); }
+.notice-row:focus-visible { outline-offset: -2px; }
+.notice-row i { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; }
+.notice-row.unread i { background: var(--accent); }
+.notice-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-row.unread b { font-weight: 650; }
+.notice-row time, .notice-row small { color: var(--muted); font-size: 11px; }
+.notice-row time { line-height: 19px; }
+.notice-row p { grid-column: 2 / 4; margin: 0; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.notice-row small { grid-column: 2 / 4; margin-top: 2px; }
+
 /* cards */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; }
 .card.notice { display: flex; align-items: center; gap: 10px; }

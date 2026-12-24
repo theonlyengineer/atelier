@@ -267,7 +267,26 @@ ${ICON_LINKS}
 
   .hbtn{all:unset;cursor:pointer;display:grid;place-items:center;width:34px;height:34px;
     border-radius:9px;color:var(--dim);flex:none}
-  .hbtn:hover{background:var(--sunk);color:var(--ink)}
+  .hbtn:hover,.hbtn[aria-selected="true"]{background:var(--sunk);color:var(--ink)}
+  .hbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .bell{position:relative}
+  .bell .badge{position:absolute;top:1px;right:0;min-width:16px;height:16px;box-sizing:border-box;padding:0 4px;border-radius:8px;
+    background:var(--accent);color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .nt-bar{display:flex;justify-content:flex-end;margin:0 0 10px;max-width:760px}
+  .nts{list-style:none;margin:0;padding:0;max-width:760px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+  .nts li + li{border-top:1px solid var(--line)}
+  .nt{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:8px 1fr auto;gap:4px 12px;width:100%;padding:14px 16px}
+  .nt:hover{background:var(--sunk)}
+  .nt:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:14px}
+  .nt i{width:8px;height:8px;border-radius:50%;margin-top:6px}
+  .nt.unread i{background:var(--accent)}
+  .nt b{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+  .nt:not(.unread) b{font-weight:500;color:var(--dim)}
+  .nt time{color:var(--faint);font-size:12px;white-space:nowrap}
+  .nt p{grid-column:2/4;margin:0;font-size:13.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+  .nt small{grid-column:2/4;color:var(--faint);font-size:12px}
   .hbtn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;
     stroke-linecap:round;stroke-linejoin:round}
   /* One button, two icons, and the one you can see is the one you would get.
@@ -538,7 +557,7 @@ ${ICON_LINKS}
   .tkd-kv{display:grid;grid-template-columns:max-content 1fr;gap:5px 16px;margin:0;font-size:12.5px}
   .tkd-kv dt{color:var(--dim)} .tkd-kv dd{margin:0;overflow-wrap:anywhere}
   .tk-err{color:var(--bad)} .p-high,.p-urgent{color:var(--warn);font-weight:700;font-size:12px}
-  body[data-reporter] #nav button:not(#tab-tickets){display:none}
+  body[data-reporter] #nav button:not(#tab-tickets),body[data-reporter] #tab-projects{display:none}
   .wl-bar .grow{flex:1}
   #wf-filter{font:inherit;font-size:13px;padding:7px 12px;border-radius:9px;width:210px;
     border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
@@ -1122,6 +1141,10 @@ ${ICON_LINKS}
       <div class="head-right">
         <a class="hlink who" id="who" href="/account" data-page hidden></a>
         <button class="hlink" id="signout" type="button" hidden><span>Sign out</span></button>
+        <button class="hbtn bell" id="tab-notifications" data-tab="notifications" type="button" aria-label="Notifications">
+          <svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 21h4"/></svg>
+          <span class="badge" id="badge-notifications" hidden></span>
+        </button>
         <button class="hbtn" id="theme" type="button" aria-label="Switch between light and dark">
           <svg class="moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
           <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.4M12 19.6V22M4.2 4.2l1.7 1.7M18.1 18.1l1.7 1.7M2 12h2.4M19.6 12H22M4.2 19.8l1.7-1.7M18.1 5.9l1.7-1.7"/></svg>
@@ -1252,6 +1275,11 @@ ${ICON_LINKS}
         <!-- Parked jobs, a detached browser, and anything an agent is waiting on you for. -->
         <div id="attention"></div>
         <div class="empty" id="warnings-empty" hidden><b>Nothing needs you</b>Questions from your agent, paused runs and a missing browser show up here.</div>
+      </div>
+
+      <div role="tabpanel" id="panel-notifications" aria-labelledby="tab-notifications" hidden>
+        <div class="nt-bar" id="nt-bar" hidden><button class="btn" id="nt-all" type="button">Mark all as read</button></div>
+        <div id="notices"></div>
       </div>
 
       <div role="tabpanel" id="panel-apps" aria-labelledby="tab-apps" hidden>
@@ -1454,7 +1482,7 @@ const tell = (title, body) => ask({ title, body, confirm: 'OK', quiet: true })
 
 /* -------------------------------------------------------------- tabs --- */
 
-const TABS = ['overview', 'workflows', 'runs', 'assets', 'apps', 'tickets', 'warnings', 'projects', 'connect', 'workflow', 'project']
+const TABS = ['overview', 'workflows', 'runs', 'assets', 'apps', 'tickets', 'warnings', 'notifications', 'projects', 'connect', 'workflow', 'project']
 const TITLES = {
   overview: ['Overview', 'A little of everything, so the first screen answers the question'],
   workflows: ['Workflows', 'What this project can do, and whether it still can'],
@@ -1463,6 +1491,7 @@ const TITLES = {
   apps: ['Apps', 'Builds you can put on your phone'],
   tickets: ['Tickets', 'What people found on the sites you test, for the agents to work'],
   warnings: ['Warnings', 'What is waiting on you, and what is stuck'],
+  notifications: ['Notifications', 'What agents have told you about tickets you filed'],
   projects: ['Projects', 'Each keeps its own workflows, runs and assets'],
   project: ['Projects', 'What it holds, and how to take it with you'],
   connect: ['Connect', 'A browser to run in, and an agent to call it'],
@@ -1493,7 +1522,7 @@ let latest = null
 function setTitle() {
   if (gateKind) return
   const here = latest && latest.activeProject
-  const said = latest ? (latest.asks || []).filter(a => a.status === 'open').length : 0
+  const said = latest ? (latest.asks || []).filter(a => a.status === 'open').length + unreadNotices().length : 0
   let page = TITLES[currentTab][0]
   if (currentTab === 'workflow' && openWorkflow) page = openWorkflow
   if (currentTab === 'tickets' && inArchive) page = 'Ticket archive'
@@ -1506,7 +1535,7 @@ function setTitle() {
     page = a ? a.name : openApp
   }
   // The pages about projects are not inside the one on screen.
-  let scope = currentTab === 'projects' ? '' : here ? here.name : ''
+  let scope = currentTab === 'projects' || currentTab === 'notifications' ? '' : here ? here.name : ''
   if (currentTab === 'project') {
     const p = shownProject()
     scope = p ? p.name : ''
@@ -1563,7 +1592,8 @@ function applyTab() {
     // The page for one project belongs to the Projects link, which has no page of its own to be on.
     const on = t === currentTab || (t === 'projects' && currentTab === 'project')
     tab.setAttribute('aria-selected', on ? 'true' : 'false')
-    tab.tabIndex = on ? 0 : -1
+    // Arrow keys walk the sidebar; what is in the header is reached by Tab.
+    if ($('nav').contains(tab)) tab.tabIndex = on ? 0 : -1
   }
   $('page-title').textContent = TITLES[currentTab][0]
   $('page-sub').textContent = TITLES[currentTab][1]
@@ -1832,6 +1862,7 @@ async function refreshTickets() {
     tk.error = e.message
   }
   renderTickets()
+  sawTicket()
 }
 
 function tkOptions(el, rows, current) {
@@ -2006,6 +2037,12 @@ document.addEventListener('submit', async (e) => {
   } catch (err) { tell('Could not add the comment', err.message) }
   button.disabled = false
 })
+
+function goTicket(ref) {
+  openTicket = ref; tk.detail = null
+  goTab('tickets')
+  renderTickets()
+}
 
 function closeTicket() {
   openTicket = null; tk.detail = null
@@ -2997,6 +3034,53 @@ async function answerAsk(id, answer) {
   }
 }
 
+/* ----------------------------------------------------- notifications --- */
+
+/* What agents told this person about tickets they filed, in any of their projects: so it is in the
+   header, with the other things that are not one project's. Opening one opens its ticket, and a
+   ticket on screen is what marks them read, however it was reached. */
+const unreadNotices = () => ((latest && latest.notifications) || []).filter(n => !n.read)
+
+function renderNotices() {
+  const all = latest.notifications || [], n = unreadNotices().length
+  setBadge('notifications', n, '')
+  $('tab-notifications').setAttribute('aria-label', n ? 'Notifications, ' + n + ' unread' : 'Notifications')
+  $('nt-bar').hidden = !n
+  paint($('notices'), all.length
+    ? '<ul class="nts">' + all.map(x => '<li><button type="button" class="nt' + (x.read ? '' : ' unread') + '" data-notice="' + esc(x.id) + '"><i></i>' +
+        '<b>' + esc(x.title) + '</b><time title="' + esc(tkWhen(x.createdAt)) + '">' + ago(x.createdAt) + '</time>' +
+        '<p>' + esc(x.message) + '</p><small>' + esc([x.ref, x.project, x.by].join(' · ')) + (x.read ? '' : '<span class="sr"> Unread</span>') + '</small></button></li>').join('') + '</ul>'
+    : '<div class="empty"><b>No notifications</b>When an agent has a question or news about a ticket you filed, it shows up here.</div>')
+  sawTicket()
+}
+
+$('notices').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-notice]')
+  const n = b && (latest.notifications || []).filter(x => x.id === b.dataset.notice)[0]
+  if (!n) return
+  // Another project's ticket is at that project's own address.
+  if (!latest.activeProject || latest.activeProject.id !== n.projectId) return location.assign((n.path ? '/' + n.path : '/') + '#tickets/' + n.ref)
+  goTicket(n.ref)
+})
+$('nt-all').onclick = async () => {
+  try { await post('/api/notifications.seen', {}) } catch (err) { tell('Could not mark them as read', err.message) }
+}
+
+let sawing = false
+async function sawTicket() {
+  const t = tk.detail
+  if (sawing || document.hidden || !t || currentTab !== 'tickets' || openTicket !== t.ref) return
+  const said = unreadNotices().filter(n => n.ticketId === t.id)
+  // Not until what was said is on screen: a message can arrive while an older copy of the ticket is.
+  if (!said.length || !said.every(n => (t.events || []).some(e => e.body === n.message))) return
+  sawing = true
+  const last = $('tk-detail').querySelector('.tkd-feed li:last-child')
+  if (last && document.activeElement !== $('tk-say')) last.scrollIntoView({ block: 'center' })
+  try { await post('/api/notifications.seen', { ticketId: t.id }) } catch (err) { /* asked again with the next frame */ }
+  sawing = false
+}
+document.addEventListener('visibilitychange', () => { if (latest) sawTicket() })
+
 /* ------------------------------------------------------------ render --- */
 
 function render(d) {
@@ -3016,9 +3100,25 @@ function render(d) {
   if (document.body.classList.contains('authing') && !ownPage()) closeGate()
   // Any other address is a page that is being opened: it was asked for, and this frame was not.
   else if (!gateKind && (location.pathname === '/' || PROJECT_PATH.test(location.pathname))) syncAddress()
+  /* -- projects ---------------------------------------------------------- */
+  const projects = d.projects || []
+  // Not named active: that is already the list of running jobs in this function.
+  const here = d.activeProject
+  $('proj-name').textContent = here ? here.name : '—'
+
+  paint($('proj-menu'), projects.map(p =>
+    '<li><button role="option" data-switch="' + esc(p.id) + '"' +
+    (here && p.id === here.id ? ' aria-selected="true"' : '') + '>' +
+    esc(p.name) +
+    '<span class="meta">' + (p.owner ? esc(fullName(p)) : p.contents.workflows + ' workflows · ' + p.contents.assets + ' assets') + '</span>' +
+    '</button></li>').join(''))
+
+  renderNotices()
   // A reporter follows their tickets here and nothing else: the rest of the page is the team's.
   if (d.role === 'reporter') {
     document.body.dataset.reporter = ''
+    setTitle()
+    if (currentTab === 'notifications') return
     if (currentTab !== 'tickets') goTab('tickets')
     else if (!tk.timer) openTicketsTab()
     return
@@ -3147,19 +3247,6 @@ function render(d) {
   for (const id of [...picked]) if (!alive.has(id)) picked.delete(id)
   renderAssetsView(d)
   renderBulk()
-
-  /* -- projects ---------------------------------------------------------- */
-  const projects = d.projects || []
-  // Not named active: that is already the list of running jobs in this function.
-  const here = d.activeProject
-  $('proj-name').textContent = here ? here.name : '—'
-
-  $('proj-menu').innerHTML = projects.map(p =>
-    '<li><button role="option" data-switch="' + esc(p.id) + '"' +
-    (here && p.id === here.id ? ' aria-selected="true"' : '') + '>' +
-    esc(p.name) +
-    '<span class="meta">' + (p.owner ? esc(fullName(p)) : p.contents.workflows + ' workflows · ' + p.contents.assets + ' assets') + '</span>' +
-    '</button></li>').join('')
 
   paint($('projects'), '<div class="wl">' + projects.map(p => projCard(p, here)).join('') + '</div>')
   if (currentTab === 'project') renderProjectPage()

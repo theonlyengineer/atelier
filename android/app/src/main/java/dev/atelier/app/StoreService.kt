@@ -32,11 +32,13 @@ import java.io.File
 
 private const val CONNECTION = "connection"
 private const val RELEASES = "releases"
+private const val TICKETS = "tickets"
 
 fun channels(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(CONNECTION, "Connection", NotificationManager.IMPORTANCE_MIN))
     manager.createNotificationChannel(NotificationChannel(RELEASES, "New versions and installs", NotificationManager.IMPORTANCE_HIGH))
+    manager.createNotificationChannel(NotificationChannel(TICKETS, "Your tickets", NotificationManager.IMPORTANCE_HIGH))
 }
 
 private fun openApp(context: Context, appId: String?): PendingIntent = PendingIntent.getActivity(
@@ -45,13 +47,32 @@ private fun openApp(context: Context, appId: String?): PendingIntent = PendingIn
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
 )
 
-private fun announce(context: Context, key: String, title: String, text: String, tap: PendingIntent) {
+private fun openTicket(context: Context, ticketId: String): PendingIntent = PendingIntent.getActivity(
+    context, "ticket:$ticketId".hashCode(),
+    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("ticket", ticketId),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+)
+
+private fun announce(context: Context, key: String, title: String, text: String, tap: PendingIntent, channel: String = RELEASES) {
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-    val note = NotificationCompat.Builder(context, RELEASES)
+    val note = NotificationCompat.Builder(context, channel)
         .setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text)
         .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         .setContentIntent(tap).setAutoCancel(true).build()
     try { NotificationManagerCompat.from(context).notify(key, 1, note) } catch (_: SecurityException) { }
+}
+
+/** Show each thing an agent said once, and take it down when it has been read, here or anywhere else. */
+private fun tellNotices(context: Context, unread: List<Notice>) {
+    val store = Store(context)
+    val before = store.told
+    val now = unread.map { it.id }.toSet()
+    if (before == now) return
+    (before - now).forEach { NotificationManagerCompat.from(context).cancel("notice:$it", 1) }
+    unread.filter { it.id !in before }.reversed().forEach { n ->
+        announce(context, "notice:${n.id}", "${n.ref} ${n.title}", n.message, openTicket(context, n.ticketId), TICKETS)
+    }
+    store.told = now
 }
 
 /** Say once about each new version. The first list a phone sees is only remembered, not announced. */
@@ -71,8 +92,8 @@ private fun announceNew(context: Context, apps: List<StoreApp>) {
 }
 
 /**
- * Keeps one request open to the daemon, so a published version or an install asked
- * for elsewhere reaches the phone as it happens.
+ * Keeps one request open to the daemon, so a published version, an install asked for
+ * elsewhere, or a word from an agent about a ticket reaches the phone as it happens.
  */
 class StoreService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -83,7 +104,7 @@ class StoreService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channels(this)
         val note: Notification = NotificationCompat.Builder(this, CONNECTION)
-            .setSmallIcon(R.drawable.ic_stat).setContentTitle("Watching for new versions")
+            .setSmallIcon(R.drawable.ic_stat).setContentTitle("Connected")
             .setContentIntent(openApp(this, null)).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, note)
@@ -99,6 +120,7 @@ class StoreService : Service() {
                 val knownBefore = Shelf.state.value.apps.map { it.`package` }.toSet()
                 val loadedBefore = Shelf.state.value.loaded
                 val answer = Shelf.sync(this, since, if (since == 0L) 0 else 50) ?: break
+                if (!answer.removed) tellNotices(this, answer.notifications)
                 announceNew(this, answer.apps)
                 // Having just learned which apps to look for, say at once which are installed.
                 since = if (!loadedBefore || answer.apps.any { it.`package` !in knownBefore }) 0 else answer.seq

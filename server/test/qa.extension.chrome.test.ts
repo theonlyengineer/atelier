@@ -436,3 +436,32 @@ test('two projects on one site: the form says which, follows the address, asks w
   assert.equal(f.chosen, 'Payments', 'the one last filed to from here')
   await f.page.close()
 })
+
+test('what an agent says shows on the toolbar and as a notification, once, and goes when it is read', skip, async () => {
+  const { token } = (await import('../src/db/repo.ts')).getProject(projectId)!
+  const t = (await api('/api/tickets.create', { projectId, kind: 'bug', title: 'Blue button', description: '', url: `https://${SITE}/cart` })).result
+  const page = await browser.newPage()
+  await page.goto(ext('src/panel/panel.html'))
+  const badge = () => page.evaluate(`chrome.action.getBadgeText({})`)
+  const shown = async () => Object.keys(await page.evaluate(`chrome.notifications.getAll()`) as object).filter((id) => id.startsWith('atelier-notice:'))
+  const until = async (what: string, ok: () => Promise<boolean>) => {
+    for (let i = 0; i < 50; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 200)) }
+    assert.fail(what)
+  }
+  await until('the worker connects', async () => (await api('/api/overview')).result.browsers.length > 0)
+  const sent = await fetch(`${BASE}/api/tickets.notify`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ projectId, id: t.id, message: 'Which one?' }) })
+  assert.equal(sent.status, 200, await sent.text())
+  await until('the toolbar counts it', async () => (await badge()) === '1')
+  await until('it is shown', async () => (await shown()).length === 1)
+  // Dismissed is dismissed: the next frame, with it still unread, does not bring it back.
+  const [id] = await shown()
+  await page.evaluate(`chrome.notifications.clear(${JSON.stringify(id)})`)
+  await api('/api/tickets.update', { projectId, id: t.id, priority: 'high' })
+  await new Promise((r) => setTimeout(r, 800))
+  assert.deepEqual(await shown(), [])
+  await page.click('#tabs [data-view=notices]')
+  await page.waitForFunction(`document.getElementById('notices').textContent.includes('Which one?')`, { timeout: 8000 })
+  await page.click('#notices-all')
+  await until('read, it is off the toolbar', async () => (await badge()) === '')
+  await page.close()
+})

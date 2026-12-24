@@ -1,6 +1,7 @@
 /**
  * Tickets and the sites they are filed from. All the SQL for both.
  */
+import { addNotification } from './notifications.ts'
 import { randomUUID } from 'node:crypto'
 import { open, nowIso } from './index.ts'
 import { DEFAULT_STATUSES, cleanStatusName, hostOf, isKind, isPriority, statusKey, type Kind, type Priority, type Status } from '../core/tickets.ts'
@@ -399,6 +400,14 @@ export function updateTicket(
       }
     }
     return { ticket: getTicket(id)! }
+  })
+}
+
+/** Say something on a ticket and bring it to the person who filed it. Both or neither. */
+export function notifyReporter(t: Ticket, accountId: string, author: Author, message: string): void {
+  transaction(() => {
+    updateTicket(t.id, {}, author, { comment: message })
+    addNotification({ accountId, projectId: t.projectId, ticketId: t.id, author: author.name, message })
   })
 }
 
