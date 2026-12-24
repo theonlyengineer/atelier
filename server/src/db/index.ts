@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DB_PATH, ensureDirs } from '../paths.ts'
 import { ownerName } from '../core/names.ts'
+import { ticketTags } from '../core/tickets.ts'
 
 const SCHEMA_VERSION = 11
 
@@ -248,6 +249,8 @@ function migrate(db: DatabaseSync): void {
     db.exec(`COMMIT`)
   }
 
+  tagTicketAssets(db)
+
   // Indexes last, once every column they name is guaranteed to exist.
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS project_token_idx ON project(token);
@@ -373,4 +376,27 @@ export function close(): void {
 
 export function nowIso(): string {
   return new Date().toISOString()
+}
+
+/** The pictures and files of tickets filed before they were tagged. Once: a tag somebody takes off stays off. */
+function tagTicketAssets(db: DatabaseSync): void {
+  if (db.prepare(`SELECT 1 FROM meta WHERE key = 'ticket_tags'`).get()) return
+  db.exec(`BEGIN`)
+  for (const t of db.prepare(`SELECT project_id, url, screenshots, files FROM ticket`).all() as Array<Record<'project_id' | 'url' | 'screenshots' | 'files', string>>) {
+    const held = [...JSON.parse(t.screenshots), ...JSON.parse(t.files)] as Array<{ assetId: string }>
+    for (const { assetId } of held) {
+      const a = db.prepare(`SELECT tags FROM asset WHERE id = ? AND project_id = ?`).get(assetId, t.project_id) as { tags: string } | undefined
+      if (!a) continue
+      const tags = JSON.parse(a.tags) as string[]
+      for (const name of ticketTags(t.url)) {
+        db.prepare(`INSERT OR IGNORE INTO tag (id, project_id, name, created_at) VALUES (?, ?, ?, ?)`).run(randomUUID(), t.project_id, name, new Date().toISOString())
+        // The casing the project already uses, if it has the tag.
+        const known = (db.prepare(`SELECT name FROM tag WHERE project_id = ? AND name = ?`).get(t.project_id, name) as { name: string }).name
+        if (!tags.some((x) => x.toLowerCase() === known.toLowerCase())) tags.push(known)
+      }
+      db.prepare(`UPDATE asset SET tags = ? WHERE id = ?`).run(JSON.stringify(tags), assetId)
+    }
+  }
+  db.prepare(`INSERT INTO meta (key, value) VALUES ('ticket_tags', '1')`).run()
+  db.exec(`COMMIT`)
 }

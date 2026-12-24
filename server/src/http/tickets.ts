@@ -13,7 +13,7 @@ import * as store from '../db/tickets.ts'
 import { markRead, wasNotified } from '../db/notifications.ts'
 import { changed } from './apps.ts'
 import * as assets from '../core/assets.ts'
-import { displayTitle, hostMatches, isKind, isPriority, normalisePattern, normaliseSite, siteHost } from '../core/tickets.ts'
+import { displayTitle, hostMatches, isKind, isPriority, normalisePattern, normaliseSite, siteHost, ticketTags } from '../core/tickets.ts'
 import { roleFor, type Caller } from './accounts.ts'
 import type { Role } from '../core/auth.ts'
 
@@ -175,6 +175,8 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     const files = attached.map((f: { name: string; note: string; data: Buffer; mime: string }) => ({
       assetId: assets.store(f.data, { mime: f.mime, description: `${f.name}, attached to a ticket from ${host}` }, project.id).id, name: f.name, ...(f.note ? { note: f.note } : {}),
     }))
+    const stored = [...shots, ...files].map((f) => f.assetId)
+    if (stored.length) repo.tagAssets(stored, { add: ticketTags(url) }, project.id)
     const t = store.createTicket({
       projectId: project.id, kind, priority: isPriority(b?.priority) ? b.priority : 'normal', title, description, url,
       pageTitle: String(b?.pageTitle ?? '').slice(0, 300), selection, env, errors, screenshots: shots, files,

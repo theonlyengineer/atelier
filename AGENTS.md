@@ -797,7 +797,8 @@ applies them in the browser and `core/assetquery.ts` applies them for the API an
 MCP tools; `test/dashboard.test.ts` compares the two on the same data, so a change to
 one that is not made to the other fails. Tags are chosen by a person or an agent and
 never derived: nothing tags an asset with its workflow or its type, because the page
-already filters on both. A tag is made the first time it is used and reused after,
+already filters on both. The one exception is a ticket's pictures and files (Nizar's request, 2026-12-24), tagged when it is
+filed with the domain it was filed on and "Ticket" (`ticketTags`); they are ordinary tags after that, and can be taken off. A tag is made the first time it is used and reused after,
 matched without regard to case, and it stays in the project's list when nothing wears
 it. Every asset action in the dashboard has an MCP tool (`list_assets`, `tag_asset`,
 `list_tags`, `delete_tag`, `describe_asset`, `delete_asset`), so an agent can manage
