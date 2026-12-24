@@ -474,6 +474,9 @@ dashboard's page (`openTickets` in `extension/src/qa/worker.js`, in the dashboar
 with their notifications and the project switcher, and nothing else (`body[data-reporter]`); the rest of the nav is the team's. Do not grow the popup's
 list into a second tickets view: no filters, no detail, no comments; deleting one's own untouched ticket is the only change made there.
 
+**Priority is always shown and decides the order** (Nizar's request, 2026-12-24): urgent, high, normal, low, then the latest
+change, in each column and in what agents are given, by the one `ORDER BY` in `listTickets`; never sorted again by the client. The archive is by date.
+
 **Finished tickets leave the board for the archive** (Nizar's request, 2026-12-24): seven days after they came to a finished column,
 or as many as the project's admin says, or never (`project.archive_days`, `projects.setArchive`). It is a date on the ticket
 (`archived_at`) and not a column, so it keeps the status it ended with. `archiveDue` runs when tickets are read; there is no

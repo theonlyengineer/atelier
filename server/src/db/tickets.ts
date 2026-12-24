@@ -335,10 +335,12 @@ export function listTickets(projectId: string, f: Filter = {}): { tickets: Ticke
     where.push(`(title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR page_title LIKE ? ESCAPE '\\' OR reporter LIKE ? ESCAPE '\\')`)
     args.push(like, like, like, like, like)
   }
+  // What is most urgent comes first, and the latest change among equals. The archive is a record: latest first.
+  const order = f.archived ? 'archived_at DESC' : `CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'low' THEN 3 ELSE 2 END`
   const db = open()
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM ticket WHERE ${where.join(' AND ')}`).get(...args) as { n: number }).n
   const rows = db
-    .prepare(`SELECT * FROM ticket WHERE ${where.join(' AND ')} ORDER BY ${f.archived ? 'archived_at DESC, ' : ''}updated_at DESC, number DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT * FROM ticket WHERE ${where.join(' AND ')} ORDER BY ${order}, updated_at DESC, number DESC LIMIT ? OFFSET ?`)
     .all(...args, Math.min(Math.max(f.limit ?? 50, 1), 200), Math.max(f.offset ?? 0, 0))
   return { tickets: rows.map(rowToTicket), total }
 }

@@ -592,6 +592,20 @@ test('files of tickets from before are tagged once, keeping what they had', asyn
   })
 })
 
+test('the most urgent come first, and the latest among equals', async () => {
+  const p = (await call('/api/projects.create', { name: 'Order' }, admin)).result.project
+  await call('/api/qa.domains.set', { projectId: p.id, sites: ['app.example.com'] }, admin)
+  for (const priority of ['urgent', 'low', 'normal', 'high', 'normal']) {
+    assert.equal((await call('/api/tickets.create', file({ projectId: p.id, priority, screenshots: [] }), admin)).status, 200)
+    await new Promise((r) => setTimeout(r, 5))
+  }
+  const refs = async (body = {}) => (await call('/api/tickets.list', { projectId: p.id, ...body }, admin)).result.tickets.map((t: any) => t.ref)
+  assert.deepEqual(await refs(), ['T-1', 'T-4', 'T-5', 'T-3', 'T-2'])
+  assert.deepEqual(await refs({ limit: 2 }), ['T-1', 'T-4'], 'a short list has the urgent ones')
+  await call('/api/tickets.update', { projectId: p.id, id: 'T-2', priority: 'urgent' }, { bearer: p.token })
+  assert.deepEqual((await refs()).slice(0, 2), ['T-2', 'T-1'])
+})
+
 /* ------------------------------------------------------- several elements */
 
 test('a ticket can point at several things on several pages, each checked against the sites', async () => {
