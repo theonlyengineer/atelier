@@ -27,6 +27,7 @@
         <div class="row">
           <div class="field">
             <textarea id="desc" rows="4" placeholder="What happened?" aria-label="Description"></textarea>
+            <div id="stretch" class="stretch" role="separator" aria-orientation="horizontal" aria-label="Height of the text box" aria-controls="desc" tabindex="0" title="Drag to resize"></div>
             <button type="button" id="mic" class="mic" aria-pressed="false" aria-label="Dictate" title="Dictate">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" /></svg>
             </button>
@@ -44,33 +45,41 @@
           <p id="shot-note" class="note" hidden></p>
         </section>
 
+        <section class="files" aria-label="Attached files">
+          <ul id="file-list" hidden></ul>
+          <button type="button" id="attach" class="attach">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.5a1.7 1.7 0 0 1-2.5-2.4l7.8-7.8" /></svg>
+            <span id="attach-text">Attach files</span>
+            <small id="attach-sub">or drop them here</small>
+          </button>
+          <input type="file" id="file-input" multiple hidden />
+          <p id="file-note" class="note bad" role="alert" hidden></p>
+        </section>
+
         <div id="name-row" class="row" hidden>
           <input id="name" type="text" maxlength="80" placeholder="Your name" aria-label="Your name" />
         </div>
 
-        <details>
-          <summary>More options</summary>
-          <div class="more">
-            <input id="title" type="text" maxlength="200" placeholder="Title (optional)" aria-label="Title" />
-            <label id="project-row" class="row inline" hidden>Project <select id="project"></select></label>
-            <label class="row inline">Priority
-              <select id="priority">
-                <option value="low">Low</option>
-                <option value="normal" selected>Normal</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </select>
-            </label>
-            <label class="check" id="errors-row"><input type="checkbox" id="inc-errors" checked /> <span id="inc-errors-text"></span></label>
-            <label class="check" id="html-row"><input type="checkbox" id="inc-html" checked /> Include element code</label>
-          </div>
-        </details>
+        <div class="more">
+          <label id="project-row" class="row inline" hidden>Project <select id="project"></select></label>
+          <label class="row inline">Priority
+            <select id="priority">
+              <option value="low">Low</option>
+              <option value="normal" selected>Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </label>
+          <label class="check" id="errors-row"><input type="checkbox" id="inc-errors" checked /> <span id="inc-errors-text"></span></label>
+          <label class="check" id="html-row"><input type="checkbox" id="inc-html" checked /> Include element code</label>
+        </div>
       </main>
 
       <footer>
         <p id="error" class="error" role="alert" hidden></p>
         <button type="submit" id="submit" class="primary">File ticket</button>
       </footer>
+      <div id="drop" class="drop" aria-hidden="true" hidden><span>Drop to attach</span></div>
     </form>
     <script type="module" src="composer.js"></script>
   </body>

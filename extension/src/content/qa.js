@@ -136,7 +136,11 @@
     .tag { position: fixed; pointer-events: none; background: #17171a; color: #fff; font: 600 11px system-ui; padding: 3px 7px; border-radius: 5px; white-space: nowrap; max-width: 60vw; overflow: hidden; text-overflow: ellipsis }
     .hint { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); background: #17171a; color: #f4f4f5; font: 500 13px system-ui;
       padding: 8px 14px; border-radius: 10px; pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.4) }
-    .frame { position: fixed; border: 0; border-radius: 14px; pointer-events: auto; background: #fff; box-shadow: 0 18px 60px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.15) }
+    .panel { position: fixed; border-radius: 14px; pointer-events: auto; background: #fff; box-shadow: 0 18px 60px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.15) }
+    .frame { display: block; width: 100%; height: 100%; border: 0; border-radius: 14px }
+    .grip { position: absolute; top: 0; left: 0; right: 52px; height: 48px; padding: 0; border: 0; background: none; border-radius: 14px 0 0 0; cursor: grab; touch-action: none; user-select: none }
+    .grip:active { cursor: grabbing }
+    .grip:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -3px }
     .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #17171a; color: #fff; font: 500 14px system-ui;
       padding: 11px 16px; border-radius: 11px; pointer-events: auto; box-shadow: 0 10px 30px rgba(0,0,0,.45); display: flex; gap: 14px; align-items: center }
     .toast button { border: 0; background: none; color: #e8896a; font: 600 14px system-ui; cursor: pointer; padding: 0 }
@@ -180,12 +184,13 @@
   /* ----------------------------------------------------------------- bubble */
 
   const POS_KEY = 'atelier-qa-pos'
+  const FORM_KEY = 'atelier-qa-form-pos'
   const store = {
-    get() {
-      try { return JSON.parse(localStorage.getItem(POS_KEY) || 'null') } catch { return null }
+    get(key = POS_KEY) {
+      try { return JSON.parse(localStorage.getItem(key) || 'null') } catch { return null }
     },
-    set(v) {
-      try { localStorage.setItem(POS_KEY, JSON.stringify(v)) } catch { /* an opaque origin throws on any access */ }
+    set(v, key = POS_KEY) {
+      try { localStorage.setItem(key, JSON.stringify(v)) } catch { /* an opaque origin throws on any access */ }
     },
   }
   let bubble = null
@@ -202,6 +207,7 @@
     if (!sheetOk) bubble.style.setProperty('position', 'fixed')
   }
   function onResize() {
+    composer?.place()
     if (!bubble) return
     placeBubble()
     if (menu) openMenu()
@@ -570,13 +576,60 @@
     const src = chrome.runtime.getURL('src/qa/composer.html') + '#' + n
     const w = Math.min(360, innerWidth - 24)
     // A first guess: the form says how tall it is once it has drawn itself.
-    const hgt = Math.min(440, innerHeight - 24)
+    let hgt = 440
     const frame = h('iframe', { class: 'frame', src, allow: 'microphone', title: 'New ticket' })
-    for (const [k, v] of Object.entries({ right: '16px', bottom: '16px', width: PX(w), height: PX(hgt) })) frame.style.setProperty(k, v, 'important')
-    root.appendChild(frame)
+    // The handle is ours, laid over the form's heading, and not the form's: a frame that moves under
+    // the pointer reports positions measured from wherever it has got to.
+    const grip = h('button', { class: 'grip', type: 'button', 'aria-label': 'Move the form. Drag it, or use the arrow keys', title: 'Drag to move' })
+    const panel = h('div', { class: 'panel' }, frame, grip)
+    // Where the person put it, or nothing until they do: then it sits in the bottom right corner. It is
+    // kept as asked and drawn inside the window, so a form that grows and shrinks again comes back.
+    const saved = store.get(FORM_KEY)
+    let at = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? { x: saved.x, y: saved.y } : null
+    const place = () => {
+      const width = Math.min(w, innerWidth - 24), height = clamp(hgt, 200, innerHeight - 24)
+      const now = {
+        x: clamp(at ? at.x : innerWidth, 8, Math.max(8, innerWidth - width - (at ? 8 : 16))),
+        y: clamp(at ? at.y : innerHeight, 8, Math.max(8, innerHeight - height - (at ? 8 : 16))),
+      }
+      for (const [k, v] of Object.entries({ left: now.x, top: now.y, width, height })) panel.style.setProperty(k, PX(v), 'important')
+      return now
+    }
+    place()
+    let drag = null
+    // A press on the handle must not take the cursor out of the description.
+    grip.addEventListener('mousedown', (e) => e.preventDefault())
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return
+      const p = place()
+      drag = { dx: e.clientX - p.x, dy: e.clientY - p.y }
+      grip.setPointerCapture(e.pointerId)
+    })
+    grip.addEventListener('pointermove', (e) => {
+      if (!drag) return
+      at = { x: e.clientX - drag.dx, y: e.clientY - drag.dy }
+      place()
+    })
+    const drop = () => {
+      if (!drag) return
+      drag = null
+      if (at) store.set(at = place(), FORM_KEY)
+    }
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(t, drop)
+    grip.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Escape') return closeComposer()
+      const by = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key]
+      if (!by) return
+      e.preventDefault()
+      const p = place()
+      at = { x: p.x + by[0], y: p.y + by[1] }
+      store.set(at = place(), FORM_KEY)
+    })
+    root.appendChild(panel)
     // The address the page was given is a dynamic one; the frame's real origin is what it announces
     // itself from, and is what a message to it must name. The nonce and the source vouch for it.
-    composer = { frame, nonce: n, origin: null }
+    composer = { frame, panel, place, nonce: n, origin: null }
     const onMessage = (e) => {
       if (e.source !== frame.contentWindow || e.data?.nonce !== n) return
       const m = e.data
@@ -584,7 +637,7 @@
         composer.origin = e.origin
         frame.contentWindow.postMessage({ nonce: n, t: 'init', payload }, e.origin)
       }
-      else if (m.t === 'size') frame.style.setProperty('height', PX(clamp(Number(m.height) || 0, 200, innerHeight - 24)), 'important')
+      else if (m.t === 'size') { hgt = Number(m.height) || 0; place() }
       else if (m.t === 'close') closeComposer()
       else if (m.t === 'done') {
         closeComposer()
@@ -600,7 +653,7 @@
   function closeComposer() {
     if (!composer) return
     composer.off?.()
-    composer.frame.remove()
+    composer.panel.remove()
     composer = null
   }
 

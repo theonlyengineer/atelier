@@ -40,3 +40,9 @@ export function hostMatches(host, patterns) {
 
 /** The browser's spelling of a site, for asking permission and registering a script. Match patterns have no ports. */
 export const toMatchPattern = (pattern) => `*://${pattern.replace(/:\d+$/, '')}/*`
+
+/** What one ticket may carry. The daemon refuses more (server/src/http/tickets.ts). */
+export const MAX_FILES = 10
+/** A comment on one file. */
+export const MAX_NOTE = 500
+export const MAX_FILES_BYTES = 25 * 1024 * 1024

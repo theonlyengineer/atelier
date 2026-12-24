@@ -43,6 +43,7 @@ import { setMailLog } from './mail.ts'
 import { privacyHtml } from './http/privacy.ts'
 import { appPage, finishGoogle, startGoogle } from './http/google.ts'
 import * as tickets from './db/tickets.ts'
+import { TICKET_BODY } from './http/tickets.ts'
 import { askCards } from './http/asks.ts'
 import {
   AccessError, accountRoutes, activeProjectFor, authorize, mayMakeProjects, projectCards, roleFor, view, visibleBrowsers,
@@ -774,9 +775,9 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       const owner = accounts.projectOf('asset', asset.id)
       const seen = owner ? roleFor(caller as Caller, owner) : null
       if (!owner || seen === null) return json(res, 403, { error: 'you are not in that project' })
-      // A reporter reaches the screenshots on tickets they filed, and no other asset.
+      // A reporter reaches the screenshots and files on tickets they filed, and no other asset.
       if (seen === 'reporter' && !(caller?.kind === 'account' && tickets.reporterOwnsAsset(asset.id, caller.account.id))) {
-        return json(res, 403, { error: 'you can see the screenshots on your own tickets' })
+        return json(res, 403, { error: 'you can see the screenshots and files on your own tickets' })
       }
       const path = blobPath(asset.sha256)
       if (!existsSync(path)) return json(res, 404, { error: 'blob missing' })
@@ -841,7 +842,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
     const route = accountPath ? undefined : routes[url.pathname]
     if ((accountPath || route) && req.method === 'POST') {
       try {
-        const body = await readJson(req)
+        const body = await readJson(req, url.pathname === '/api/tickets.create' ? TICKET_BODY : undefined)
         const who: Caller = caller ?? { kind: 'open' }
         // Who may do this, and in which project. Refused before the handler runs,
         // so no route has to remember to check.

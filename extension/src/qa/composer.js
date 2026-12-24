@@ -10,7 +10,7 @@
  * its frame in a closed shadow root, so the site cannot read that address or learn the
  * nonce, and so cannot slip in a ticket of its own.
  */
-import { KIND_LABEL } from './shared.js'
+import { KIND_LABEL, MAX_FILES, MAX_FILES_BYTES, MAX_NOTE } from './shared.js'
 
 const $ = (id) => document.getElementById(id)
 const nonce = location.hash.slice(1)
@@ -82,6 +82,151 @@ $('thumb').onclick = () => {
 
 // The frame is as tall as the form, so there is no empty space and nothing to hunt for.
 new ResizeObserver(() => { if (init) tell('size', { height: $('form').offsetHeight }) }).observe($('form'))
+
+/* ------------------------------------------------------- the box's height */
+
+const BOX_MIN = 108
+const BOX_MAX = 480
+function setBox(h) {
+  const now = Math.round(Math.min(BOX_MAX, Math.max(BOX_MIN, h)))
+  $('desc').style.height = `${now}px`
+  for (const [k, v] of [['min', BOX_MIN], ['max', BOX_MAX], ['now', now]]) $('stretch').setAttribute(`aria-value${k}`, String(v))
+}
+setBox(BOX_MIN)
+// Measured on the screen: the frame moves up as the form grows, so the pointer's place in it
+// changes by itself, and the browser's own handle would run away from the hand holding it.
+$('stretch').onpointerdown = (e) => {
+  if (e.button) return
+  e.preventDefault()
+  const from = e.screenY
+  const was = $('desc').offsetHeight
+  $('stretch').setPointerCapture(e.pointerId)
+  $('stretch').classList.add('on')
+  $('stretch').onpointermove = (m) => setBox(was + m.screenY - from)
+  $('stretch').onlostpointercapture = () => { $('stretch').onpointermove = null; $('stretch').classList.remove('on') }
+}
+$('stretch').onkeydown = (e) => {
+  const by = { ArrowDown: 24, ArrowUp: -24 }[e.key]
+  if (!by) return
+  e.preventDefault()
+  setBox($('desc').offsetHeight + by)
+}
+
+/* ----------------------------------------------------------------- files */
+
+/** What will be sent: { file, preview, note } in the order they were added. Read only when the ticket is filed. */
+let files = []
+let filing = false
+const total = () => files.reduce((n, f) => n + f.file.size, 0)
+const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1).replace('.0', '') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB')
+const extOf = (name) => (/[^.]\.([a-z0-9]{1,8})$/i.exec(name)?.[1] ?? '')
+
+function fileNote(text) {
+  $('file-note').textContent = text
+  $('file-note').hidden = !text
+}
+
+function addFiles(list) {
+  if (filing) return
+  const said = []
+  let full = false
+  for (const file of list) {
+    if (files.some((f) => f.file.name === file.name && f.file.size === file.size && f.file.lastModified === file.lastModified)) continue
+    if (!file.size) said.push(`${file.name} is empty.`)
+    else if (files.length >= MAX_FILES) full = true
+    else if (total() + file.size > MAX_FILES_BYTES) said.push(`${file.name} (${size(file.size)}) does not fit. The limit is ${size(MAX_FILES_BYTES)} in total.`)
+    else files.push({ file, preview: /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) ? URL.createObjectURL(file) : '', note: '' })
+  }
+  if (full) said.push(`A ticket takes up to ${MAX_FILES} files.`)
+  drawFiles()
+  $('file-list').lastElementChild?.scrollIntoView({ block: 'nearest' })
+  fileNote(said.join(' '))
+}
+
+const node = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' })
+
+function drawFiles() {
+  $('file-list').replaceChildren(...files.map((f) => {
+    const li = node('li')
+    const pic = node('span', 'ficon', f.preview ? '' : (extOf(f.file.name) || 'file').slice(0, 4).toUpperCase())
+    if (f.preview) {
+      const img = node('img')
+      img.alt = ''
+      // Called a picture and not one: show what it is called instead.
+      img.onerror = () => { pic.textContent = extOf(f.file.name).slice(0, 4).toUpperCase() || 'FILE' }
+      img.src = f.preview
+      pic.append(img)
+    }
+    // The end of a name says what it is, so a long one loses its middle.
+    const cut = Math.max(0, f.file.name.length - 8)
+    const name = node('span', 'fname')
+    const b = node('b')
+    b.title = f.file.name
+    b.append(node('span', '', f.file.name.slice(0, cut)), node('span', '', f.file.name.slice(cut)))
+    const say = Object.assign(node('input'), { type: 'text', maxLength: MAX_NOTE, placeholder: 'Add a comment (optional)', value: f.note, disabled: filing })
+    say.setAttribute('aria-label', `Comment on ${f.file.name}`)
+    say.oninput = () => { f.note = say.value }
+    // Enter here is the end of a comment, not of the ticket.
+    say.onkeydown = (e) => { if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) e.preventDefault() }
+    name.append(b, node('small', '', size(f.file.size)), say)
+    const del = node('button', 'fdel', '✕')
+    del.type = 'button'
+    del.title = 'Remove'
+    del.setAttribute('aria-label', `Remove ${f.file.name}`)
+    del.disabled = filing
+    del.onclick = () => {
+      const at = files.indexOf(f)
+      if (f.preview) URL.revokeObjectURL(f.preview)
+      files = files.filter((x) => x !== f)
+      drawFiles()
+      fileNote('')
+      ;($('file-list').querySelectorAll('.fdel')[Math.min(at, files.length - 1)] ?? $('attach')).focus()
+    }
+    li.append(pic, name, del)
+    return li
+  }))
+  $('file-list').hidden = !files.length
+  $('attach').disabled = filing || files.length >= MAX_FILES
+  $('attach-text').textContent = files.length ? 'Add more' : 'Attach files'
+  $('attach-sub').textContent = files.length ? `${files.length} file${files.length === 1 ? '' : 's'} · ${size(total())}` : 'or drop them here'
+}
+
+$('attach').onclick = () => $('file-input').click()
+$('file-input').onchange = (e) => {
+  addFiles([...e.target.files])
+  e.target.value = '' // so the same file can be chosen again after it is removed
+}
+
+// Anywhere on the form, so there is no small target to hit, and so a file that misses never
+// replaces the form with itself.
+const carriesFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files')
+let over = 0
+addEventListener('dragenter', (e) => { if (carriesFiles(e)) { e.preventDefault(); over++; $('drop').hidden = filing } })
+addEventListener('dragleave', (e) => { if (carriesFiles(e) && --over <= 0) { over = 0; $('drop').hidden = true } })
+addEventListener('dragover', (e) => { if (carriesFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = filing ? 'none' : 'copy' } })
+addEventListener('drop', (e) => {
+  if (!carriesFiles(e)) return
+  e.preventDefault()
+  over = 0
+  $('drop').hidden = true
+  const folder = [...e.dataTransfer.items].some((i) => i.webkitGetAsEntry?.()?.isDirectory)
+  addFiles([...e.dataTransfer.items].filter((i) => i.kind === 'file' && !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile()).filter(Boolean))
+  if (folder) fileNote('A folder cannot be attached. Zip it first.')
+})
+addEventListener('paste', (e) => {
+  const got = [...(e.clipboardData?.files ?? [])]
+  // Text copied from an office program comes with a picture of itself: that is a paste of text.
+  if (!got.length || e.clipboardData.types.includes('text/plain')) return
+  e.preventDefault()
+  addFiles(got)
+})
+
+const read = (file) => new Promise((resolve, reject) => {
+  const r = new FileReader()
+  r.onload = () => resolve({ name: file.name, mime: file.type || 'application/octet-stream', base64: String(r.result).split(',')[1] ?? '' })
+  r.onerror = () => reject(new Error(`${file.name} could not be read. It may have been moved or changed; remove it and attach it again.`))
+  r.readAsDataURL(file)
+})
 
 /* ----------------------------------------------------------------- voice */
 
@@ -182,30 +327,40 @@ function fail(text) {
 
 $('form').onsubmit = async (e) => {
   e.preventDefault()
-  if (!init) return
+  if (!init || filing) return
   fail('')
-  const title = $('title').value.trim()
   const description = $('desc').value.trim()
-  if (!title && !description && !init.selection) return fail('Say something about it, or press the microphone.')
+  if (!description && !init.selection && !files.length) return fail('Say something about it, or press the microphone.')
   const sel = init.selection ? { ...init.selection } : null
   if (sel && !$('inc-html').checked) delete sel.html
   const reporterName = $('name-row').hidden ? undefined : $('name').value.trim()
   if (reporterName !== undefined) chrome.storage.local.set({ qaReporterName: reporterName })
-  $('submit').disabled = true
-  $('submit').textContent = 'Filing…'
+  const busy = (on) => {
+    filing = on
+    $('submit').disabled = on
+    $('submit').textContent = !on ? 'File ticket' : files.length ? 'Uploading…' : 'Filing…'
+    drawFiles()
+  }
+  busy(true)
   rec?.stop()
+  let sent
+  try {
+    sent = await Promise.all(files.map(async (f) => ({ ...(await read(f.file)), note: f.note.trim() })))
+  } catch (err) {
+    busy(false)
+    return fail(err.message)
+  }
   const res = await chrome.runtime.sendMessage({
     t: 'qa.submit',
     projectId: $('project-row').hidden ? init.projects[0].id : $('project').value,
     ticket: {
-      kind: new FormData($('form')).get('kind'), priority: $('priority').value, title, description,
+      kind: new FormData($('form')).get('kind'), priority: $('priority').value, description,
       url: init.env.url, pageTitle: init.env.title, selection: sel, env: init.env,
-      errors: $('inc-errors').checked ? init.errors : [], screenshots: init.shots,
+      errors: $('inc-errors').checked ? init.errors : [], screenshots: init.shots, files: sent,
       ...(reporterName ? { reporterName } : {}),
     },
-  })
-  $('submit').disabled = false
-  $('submit').textContent = 'File ticket'
+  }).catch((err) => ({ error: String(err?.message || err) }))
+  busy(false)
   if (res?.ok) return tell('done', { ref: res.ticket.ref })
   fail(res?.signIn ? 'You are signed out. Sign in from the Atelier icon in the toolbar, then file it again.' : res?.error || 'The ticket was not filed.')
 }

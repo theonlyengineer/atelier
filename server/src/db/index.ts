@@ -96,6 +96,7 @@ function migrate(db: DatabaseSync): void {
     db.exec(`UPDATE account SET email_verified_at = created_at`)
   }
   if (!columns('invite').includes('email')) db.exec(`ALTER TABLE invite ADD COLUMN email TEXT`)
+  if (columns('ticket').length && !columns('ticket').includes('files')) db.exec(`ALTER TABLE ticket ADD COLUMN files TEXT NOT NULL DEFAULT '[]'`)
 
   if (!columns('asset').includes('description')) {
     db.exec(`ALTER TABLE asset ADD COLUMN description TEXT`)

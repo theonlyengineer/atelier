@@ -25,7 +25,7 @@ export function extensionFor(port: number, { ask = false } = {}): string {
     writeFileSync(file, next)
   }
   swap('src/backend.js', "BACKEND = 'https://at.nh66.org'", `BACKEND = 'http://127.0.0.1:${port}'`)
-  if (!ask) swap('src/backend.js', 'const CONSENT = 1', 'const CONSENT = 0')
+  if (!ask) swap('src/backend.js', 'const CONSENT = 2', 'const CONSENT = 0')
   swap('manifest.json', '"https://at.nh66.org/*"', '"http://127.0.0.1/*"')
   return dir
 }
