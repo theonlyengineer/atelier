@@ -384,3 +384,45 @@ test('a reporter can fetch the extension, which is how they get to the one place
   assert.equal(res.status, 200)
   assert.match(res.headers.get('content-type') ?? '', /zip/)
 })
+
+test('files travel with a ticket: kept by name, read by the people and agents on it, gone when it is', async () => {
+  const b64 = (s: string) => Buffer.from(s).toString('base64')
+  const make = (files: unknown[], who: any = rep) => call('/api/tickets.create', file({ files }), who)
+  const count = () => repo.listAssets(500, undefined, project.id).length
+  // A refusal stores nothing.
+  const before = count()
+  assert.match((await make([{ name: 'a.txt', mime: 'text/plain', base64: b64('hi') }, { name: 'no.txt', base64: '' }])).error!, /no\.txt is empty/)
+  assert.match((await make(Array.from({ length: 11 }, (_, i) => ({ name: `${i}.txt`, base64: b64('x') })))).error!, /up to 10 files/)
+  assert.match((await make([{ name: 'big.bin', base64: Buffer.alloc(25 * 1024 * 1024 + 1).toString('base64') }])).error!, /25 MB together/)
+  assert.equal(count(), before)
+  // Larger than any other request may be, and still one ticket.
+  assert.equal((await make([{ name: 'film.mp4', mime: 'video/mp4', base64: Buffer.alloc(12 * 1024 * 1024, 7).toString('base64') }])).status, 200)
+
+  const theirs = (await make([{ name: 'private.txt', mime: 'text/plain', base64: b64('secret') }], rep2)).result
+  const other = theirs.files[0].assetId
+  const t = (await make([
+    { name: 'C:\\logs\\run\n1.html', mime: 'text/html', base64: b64('<script>1</script>') },
+    { name: 'pic.png', mime: 'image/png', base64: PNG },
+    { name: other, mime: 'text/plain; x"', base64: b64('named after a file of somebody else') },
+  ])).result
+  assert.deepEqual(t.files.map((f: any) => [f.name, f.mime, f.bytes > 0]), [['run1.html', 'text/html', true], ['pic.png', 'image/png', true], [other, 'application/octet-stream', true]])
+  const get = (id: string, who: { cookie: string }) => fetch(`${BASE}/asset/${id}`, { headers: { cookie: who.cookie } })
+  const page = await get(t.files[0].assetId, rep)
+  assert.equal(await page.text(), '<script>1</script>')
+  assert.equal(page.headers.get('content-security-policy'), 'sandbox', 'a page somebody attached cannot run as the dashboard')
+  assert.equal((await get(t.files[0].assetId, rep2)).status, 403)
+  assert.equal((await get(other, rep)).status, 403, 'naming a file after another one does not open it')
+  assert.equal((await get(t.files[0].assetId, mate)).status, 200)
+
+  const got = (await tool('get_ticket', { ticket: t.ref })).content
+  assert.match(got[0].text, new RegExp(`"run1\\.html" {2}text/html {2}18 bytes {2}asset ${t.files[0].assetId}`))
+  assert.ok(got.some((c: any) => c.type === 'text' && /Attached picture "pic\.png"/.test(c.text)))
+  assert.equal(got.filter((c: any) => c.type === 'image').length, 2, 'the screenshot and the attached picture')
+
+  assert.equal((await call('/api/tickets.delete', { id: t.id }, rep)).status, 200)
+  for (const f of t.files) assert.equal(repo.getAsset(f.assetId), null)
+  // The form's limits and the daemon's are the same ones.
+  const shared = await import('../../extension/src/qa/shared.js' as string)
+  const routes = await import('../src/http/tickets.ts')
+  assert.deepEqual([shared.MAX_FILES, shared.MAX_FILES_BYTES], [routes.MAX_FILES, routes.MAX_FILES_BYTES])
+})

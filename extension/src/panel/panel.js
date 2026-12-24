@@ -859,7 +859,7 @@ function ticketRow(t) {
     const drop = Object.assign(document.createElement('button'), { type: 'button', className: 'ghost tiny', textContent: 'Delete' })
     drop.setAttribute('aria-label', `Delete ${t.ref}`)
     drop.onclick = () => ask({
-      title: `Delete ${t.ref}?`, body: 'The ticket and its screenshots are removed for everyone.', confirm: 'Delete ticket',
+      title: `Delete ${t.ref}?`, body: 'The ticket, its screenshots and its files are removed for everyone.', confirm: 'Delete ticket',
       onConfirm: async () => {
         try {
           await daemon('/api/tickets.delete', { projectId: t.projectId, id: t.id })

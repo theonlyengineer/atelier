@@ -480,7 +480,13 @@ from that frame. Pictures are cropped in the worker from `captureVisibleTab`, si
 policy can block reading pixels in a content script. What is collected is what identifies
 the problem — address, window, the element and its selectors, trimmed markup **without
 any typed value**, recent errors, failed requests with the query string cut — and never a
-password, card or one-time-code field, cookies or storage. The form shows the picture, and under
+password, card or one-time-code field, cookies or storage. The person can attach
+files (`#attach`, dropped anywhere on the form, or pasted): ten, 25 MB together, sent in the one request that files the ticket, so
+a ticket is never filed with half of them. The limits are written twice, `qa/shared.js` and `http/tickets.ts`, and a test holds them
+together. A file is an asset, served sandboxed when it could carry script, reached by a reporter only on their own ticket, given to an
+agent by id (a picture as an image), and deleted with the ticket. The form is moved by its heading: the handle is the page
+script's, laid over the frame, because a frame that moves under the pointer cannot measure the drag. Where it was put is remembered per site.
+The form shows the picture, and under
 *More options* the page errors and the element's code can each be left out. Voice typing is the browser's speech recognition in the form; where that is
 refused it falls back to a small window of the extension that is asked once.
 

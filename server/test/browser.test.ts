@@ -740,7 +740,7 @@ async function popupWith(
     window.__requested = []
     window.__removed = []
     window.__toasts = []
-    window.__store = ${opts.ask ? '{}' : '{ agreed: 1 }'}
+    window.__store = ${opts.ask ? '{}' : '{ agreed: 2 }'}
     window.__refuse = false
     window.__tickets = ${JSON.stringify(opts.tickets ?? [])}
     window.__qa = ${JSON.stringify(opts.qa ?? null)}
@@ -1494,7 +1494,7 @@ test('before anything else the popup says what it does, and asks nothing of the 
   for (const w of [/any tab, including sites you are signed in to/, /network activity/, /text you type/, /Settings/]) assert.match(words, w)
   await page.click('#consent-go')
   await page.waitForFunction(`!document.getElementById('signin-section').hidden && document.getElementById('consent').hidden`)
-  assert.equal(await page.evaluate(`window.__store.agreed`), 1)
+  assert.equal(await page.evaluate(`window.__store.agreed`), 2)
   await page.close()
 })
 

@@ -21,6 +21,14 @@ const missing = (name: string) => {
 
 const MAX_SHOT = 8 * 1024 * 1024
 const MAX_JSON = 200_000
+/** What a person may attach to one ticket. The form says the same (extension/src/qa/shared.js). */
+export const MAX_FILES = 10
+export const MAX_FILES_BYTES = 25 * 1024 * 1024
+/** Room for those files and the pictures, once written as base64. */
+export const TICKET_BODY = 64 * 1024 * 1024
+
+/** A file's name as it is kept: the last part of a path, with nothing that breaks a line. */
+const fileName = (v: unknown) => String(v ?? '').split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 200) || 'file'
 
 /** A ticket as it is shown: the title it has or the one composed for it, and what a screenshot is called. */
 export function ticketView(t: store.Ticket) {
@@ -29,7 +37,12 @@ export function ticketView(t: store.Ticket) {
     id: t.id, number: t.number, ref: `T-${t.number}`, kind: t.kind, status: t.status, priority: t.priority,
     title: title.text, titleStandingIn: title.standingIn, written: t.title, description: t.description,
     url: t.url, pageTitle: t.pageTitle, host: t.host, selection: t.selection, env: t.env, errors: t.errors,
-    screenshots: t.screenshots, reporter: t.reporter, reporterId: t.reporterId, assignee: t.assignee,
+    screenshots: t.screenshots,
+    files: t.files.flatMap((f) => {
+      const a = repo.getProjectAsset(f.assetId, t.projectId)
+      return a ? [{ ...f, mime: a.mime, bytes: a.bytes }] : []
+    }),
+    reporter: t.reporter, reporterId: t.reporterId, assignee: t.assignee,
     createdAt: t.createdAt, updatedAt: t.updatedAt,
   }
 }
@@ -118,11 +131,20 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     const kind = isKind(b?.kind) ? b.kind : 'bug'
     const title = String(b?.title ?? '').trim().slice(0, 200)
     const description = String(b?.description ?? '').trim().slice(0, 20_000)
-    if (!title && !description && !b?.selection) throw new Error('say something about it, or point at something')
+    if (!title && !description && !b?.selection && !(Array.isArray(b?.files) && b.files.length)) throw new Error('say something about it, or point at something')
     const env = b?.env && typeof b.env === 'object' ? b.env : {}
     const errors = Array.isArray(b?.errors) ? b.errors.slice(0, 50) : []
     const selection = b?.selection && typeof b.selection === 'object' ? b.selection : null
     if (JSON.stringify([env, errors, selection]).length > MAX_JSON) throw new Error('the page details are too large')
+    // Everything attached is looked at before anything is stored, so a refusal leaves nothing behind.
+    const sent = Array.isArray(b?.files) ? b.files : []
+    if (sent.length > MAX_FILES) throw new Error(`a ticket takes up to ${MAX_FILES} files`)
+    const attached = sent.map((f: any) => ({
+      name: fileName(f?.name), data: Buffer.from(String(f?.base64 ?? ''), 'base64'),
+      mime: /^[\w.+-]{1,60}\/[\w.+-]{1,100}$/.test(String(f?.mime)) ? String(f.mime).toLowerCase() : 'application/octet-stream',
+    }))
+    for (const f of attached) if (!f.data.length) throw new Error(`${f.name} is empty`)
+    if (attached.reduce((n: number, f: { data: Buffer }) => n + f.data.length, 0) > MAX_FILES_BYTES) throw new Error('the files are larger than 25 MB together')
     const shots: Array<{ assetId: string; role: string }> = []
     for (const s of Array.isArray(b?.screenshots) ? b.screenshots.slice(0, 4) : []) {
       const mime = /^image\/(png|jpeg|webp)$/.test(String(s?.mime)) ? String(s.mime) : 'image/png'
@@ -132,9 +154,12 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
       const asset = assets.store(data, { mime, description: `Ticket screenshot (${String(s?.role ?? 'page').slice(0, 20)}) from ${host}` }, project.id)
       shots.push({ assetId: asset.id, role: String(s?.role ?? 'page').slice(0, 20) })
     }
+    const files = attached.map((f: { name: string; data: Buffer; mime: string }) => ({
+      assetId: assets.store(f.data, { mime: f.mime, description: `${f.name}, attached to a ticket from ${host}` }, project.id).id, name: f.name,
+    }))
     const t = store.createTicket({
       projectId: project.id, kind, priority: isPriority(b?.priority) ? b.priority : 'normal', title, description, url,
-      pageTitle: String(b?.pageTitle ?? '').slice(0, 300), selection, env, errors, screenshots: shots,
+      pageTitle: String(b?.pageTitle ?? '').slice(0, 300), selection, env, errors, screenshots: shots, files,
       reporterId: who.accountId, reporter: who.name,
     })
     return ticketView(t)
@@ -173,10 +198,17 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
           return a ? [{ role: s.role, mime: a.mime, base64: assets.read(a).toString('base64') }] : []
         })
       : undefined
+    // An attached picture is shown to an agent like a screenshot; anything else it reads by its id.
+    const attached = b?.images === true
+      ? t.files.flatMap((f) => {
+          const a = repo.getProjectAsset(f.assetId, t.projectId)
+          return a && /^image\/(png|jpeg|webp|gif)$/.test(a.mime) && a.bytes <= 4 * 1024 * 1024 ? [{ role: f.name, mime: a.mime, base64: assets.read(a).toString('base64'), attached: true }] : []
+        })
+      : []
     return {
       ...ticketView(t),
       ...owned(t, who),
-      ...(images ? { images } : {}),
+      ...(images ? { images: [...images, ...attached] } : {}),
       events: store.events(t.id).map((e) => ({
         id: e.id, by: e.author, byKind: e.authorKind, body: e.body, from: e.fromStatus, to: e.toStatus, at: e.createdAt,
       })),
@@ -223,13 +255,13 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     return { updated: true, ticket: ticketView(done.ticket) }
   },
 
-  /** The person who filed it takes it back, while nobody has started on it. Its pictures go too. */
+  /** The person who filed it takes it back, while nobody has started on it. Its pictures and files go too. */
   '/api/tickets.delete': (b, _d, caller) => {
     const who = whoIs(caller, repo.activeProject().id)
     const t = reach(b?.id, who)
     if (!filedBy(t, who)) throw new Error('only the person who filed a ticket can delete it')
     const gone = store.withdrawTicket(t.id)
-    for (const s of gone.screenshots) if (repo.getProjectAsset(s.assetId, gone.projectId)) assets.remove(s.assetId)
+    for (const s of [...gone.screenshots, ...gone.files]) if (repo.getProjectAsset(s.assetId, gone.projectId)) assets.remove(s.assetId)
     return { deleted: `T-${gone.number}` }
   },
 

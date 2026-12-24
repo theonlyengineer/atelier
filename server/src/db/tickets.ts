@@ -27,6 +27,8 @@ export interface Ticket {
   env: Record<string, unknown>
   errors: unknown[]
   screenshots: Array<{ assetId: string; role: string }>
+  /** What the reporter attached, by the name it had on their machine. */
+  files: Array<{ assetId: string; name: string }>
   reporterId: string | null
   reporter: string
   assignee: string
@@ -59,7 +61,7 @@ const rowToTicket = (r: any): Ticket => ({
   kind: isKind(r.kind) ? r.kind : 'bug', status: String(r.status),
   priority: isPriority(r.priority) ? r.priority : 'normal',
   title: r.title, description: r.description, url: r.url, pageTitle: r.page_title, host: r.host,
-  selection: json(r.selection, null), env: json(r.env, {}), errors: json(r.errors, []), screenshots: json(r.screenshots, []),
+  selection: json(r.selection, null), env: json(r.env, {}), errors: json(r.errors, []), screenshots: json(r.screenshots, []), files: json(r.files, []),
   reporterId: r.reporter_id ?? null, reporter: r.reporter, assignee: r.assignee,
   createdAt: r.created_at, updatedAt: r.updated_at,
 })
@@ -98,6 +100,7 @@ export interface NewTicket {
   env: Record<string, unknown>
   errors: unknown[]
   screenshots: Array<{ assetId: string; role: string }>
+  files?: Array<{ assetId: string; name: string }>
   reporterId: string | null
   reporter: string
 }
@@ -213,11 +216,11 @@ export function createTicket(t: NewTicket): Ticket {
     const id = randomUUID()
     const at = nowIso()
     db.prepare(
-      `INSERT INTO ticket (id, project_id, number, kind, status, priority, title, description, url, page_title, host, selection, env, errors, screenshots, reporter_id, reporter, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO ticket (id, project_id, number, kind, status, priority, title, description, url, page_title, host, selection, env, errors, screenshots, files, reporter_id, reporter, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id, t.projectId, next, t.kind, intake, t.priority ?? 'normal', t.title, t.description, t.url, t.pageTitle, hostOf(t.url),
-      JSON.stringify(t.selection), JSON.stringify(t.env), JSON.stringify(t.errors), JSON.stringify(t.screenshots),
+      JSON.stringify(t.selection), JSON.stringify(t.env), JSON.stringify(t.errors), JSON.stringify(t.screenshots), JSON.stringify(t.files ?? []),
       t.reporterId, t.reporter, at, at,
     )
     return getTicket(id)!
@@ -417,8 +420,10 @@ export function setQaDomains(projectId: string, patterns: string[]): string[] {
   })
 }
 
-/** Is this asset a screenshot on a ticket that this person filed? What a reporter may fetch of the asset store. */
+/** Is this asset a screenshot or a file on a ticket that this person filed? What a reporter may fetch of the asset store. */
 export function reporterOwnsAsset(assetId: string, accountId: string): boolean {
-  const r = open().prepare(`SELECT 1 AS ok FROM ticket WHERE reporter_id = ? AND screenshots LIKE ? LIMIT 1`).get(accountId, `%"${assetId}"%`)
+  // The key is part of the match: a file may be *named* anything, another asset's id included.
+  const has = `%"assetId":"${assetId}"%`
+  const r = open().prepare(`SELECT 1 AS ok FROM ticket WHERE reporter_id = ? AND (screenshots LIKE ? OR files LIKE ?) LIMIT 1`).get(accountId, has, has)
   return !!r
 }

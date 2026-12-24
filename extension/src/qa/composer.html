@@ -44,6 +44,17 @@
           <p id="shot-note" class="note" hidden></p>
         </section>
 
+        <section class="files" aria-label="Attached files">
+          <ul id="file-list" hidden></ul>
+          <button type="button" id="attach" class="attach">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.5a1.7 1.7 0 0 1-2.5-2.4l7.8-7.8" /></svg>
+            <span id="attach-text">Attach files</span>
+            <small id="attach-sub">or drop them here</small>
+          </button>
+          <input type="file" id="file-input" multiple hidden />
+          <p id="file-note" class="note bad" role="alert" hidden></p>
+        </section>
+
         <div id="name-row" class="row" hidden>
           <input id="name" type="text" maxlength="80" placeholder="Your name" aria-label="Your name" />
         </div>
@@ -71,6 +82,7 @@
         <p id="error" class="error" role="alert" hidden></p>
         <button type="submit" id="submit" class="primary">File ticket</button>
       </footer>
+      <div id="drop" class="drop" aria-hidden="true" hidden><span>Drop to attach</span></div>
     </form>
     <script type="module" src="composer.js"></script>
   </body>

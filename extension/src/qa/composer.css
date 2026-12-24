@@ -3,6 +3,9 @@
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif }
+form { position: relative }
+/* The page lays a handle over this, so the form can be dragged by it. The bar says so. */
+header::before { content: ''; position: absolute; top: 5px; left: 50%; width: 34px; height: 4px; margin-left: -17px; border-radius: 2px; background: color-mix(in srgb, var(--mute) 45%, var(--bg)) }
 header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 14px 16px 0 }
 h1 { margin: 0; font-size: 16px }
 .muted { color: var(--mute); font-size: 12px; margin: 1px 0 0 }
@@ -38,6 +41,24 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .tabs { display: flex; justify-content: center; gap: 4px; margin-top: 4px }
 .tabs button { border: 0; background: none; color: var(--mute); font: 600 12px system-ui; padding: 3px 8px; border-radius: 6px; cursor: pointer }
 .tabs button[aria-selected=true] { background: var(--soft); color: var(--fg) }
+.files { display: flex; flex-direction: column; gap: 6px }
+.files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 206px; overflow-y: auto; overscroll-behavior: contain }
+.files li { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px }
+.ficon { flex: none; width: 40px; height: 40px; border-radius: 7px; background: var(--soft); color: var(--mute); display: grid; place-items: center; overflow: hidden; font: 700 10px/1 system-ui; letter-spacing: .03em }
+.ficon img { width: 100%; height: 100%; object-fit: cover; display: block }
+.fname { flex: 1; min-width: 0 }
+.fname b { display: flex; font-weight: 500 }
+.fname b span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.fname b span:last-child { flex: none; white-space: pre }
+.fname small { display: block; color: var(--mute); font-size: 12px }
+.fdel { flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--mute); font-size: 14px; cursor: pointer }
+.fdel:hover { background: var(--soft); color: var(--fg) }
+.attach { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; border: 1.5px dashed color-mix(in srgb, var(--mute) 55%, var(--bg)); border-radius: 10px; background: none; color: var(--fg); font: 500 13px system-ui; text-align: left; cursor: pointer }
+.attach:hover:not(:disabled) { border-color: var(--brand); background: var(--soft) }
+.attach svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--brand); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.attach small { margin-left: auto; color: var(--mute); font-size: 12px; font-weight: 400 }
+.attach:disabled, .fdel:disabled { opacity: .5; cursor: default }
+.drop { position: absolute; inset: 6px; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--brand); border-radius: 12px; background: color-mix(in srgb, var(--bg) 90%, var(--brand)); font: 600 16px system-ui; pointer-events: none }
 summary { cursor: pointer; font-size: 13px; color: var(--mute) }
 .more { display: flex; flex-direction: column; gap: 8px; padding-top: 10px }
 .check { display: flex; gap: 8px; align-items: center; font-size: 13px }

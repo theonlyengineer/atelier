@@ -320,6 +320,7 @@ CREATE TABLE IF NOT EXISTS ticket (
   env          TEXT NOT NULL DEFAULT '{}',
   errors       TEXT NOT NULL DEFAULT '[]',
   screenshots  TEXT NOT NULL DEFAULT '[]',
+  files        TEXT NOT NULL DEFAULT '[]',
   reporter_id  TEXT REFERENCES account(id) ON DELETE SET NULL,
   reporter     TEXT NOT NULL DEFAULT '',
   assignee     TEXT NOT NULL DEFAULT '',

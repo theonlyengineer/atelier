@@ -483,6 +483,16 @@ export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
   .tk-say{display:block;width:100%;box-sizing:border-box;margin-bottom:8px;padding:10px 12px;resize:vertical;font:inherit;color:var(--text);background:var(--sunk);border:1px solid var(--line);border-radius:10px}
   .tk-detail .desc{white-space:pre-wrap;font-size:15px;line-height:1.6;background:var(--sunk);border-radius:12px;padding:14px 16px}
   .tk-shots{display:grid;gap:12px}
+  .tkfs{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+  .tkf{box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:8px 12px 8px 8px;border:1px solid var(--line);border-radius:12px;color:inherit;text-decoration:none}
+  .tkf:hover,.tkf:focus-visible{background:var(--sunk)}
+  .tkf-pic{flex:none;width:44px;height:44px;border-radius:8px;overflow:hidden;display:grid;place-items:center;background:var(--sunk);color:var(--dim)}
+  .tkf-pic img{width:100%;height:100%;object-fit:cover;display:block}
+  .tkf-pic svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .tkf-name{flex:1;min-width:0}
+  .tkf-name b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tkf-name small{color:var(--dim);font-size:12px}
+  .tkf-go{flex:none;color:var(--dim);font-size:12px}
   .tk-shots a{display:block;text-decoration:none;color:var(--dim);font-size:12px}
   .tk-shots img{width:100%;max-height:320px;object-fit:contain;object-position:left top;background:var(--sunk);border-radius:12px;border:1px solid var(--line);display:block;margin-bottom:4px}
   .tkd-el{margin:0 0 8px}
@@ -1820,6 +1830,14 @@ function renderTicketDetail() {
   const errs = (t.errors || []).map(e => '<li><code>' + esc(typeof e === 'string' ? e : ((e.kind || '') + ' ' + (e.message || JSON.stringify(e))).trim()) + '</code></li>').join('')
   const shots = (t.screenshots || []).map(x =>
     '<a href="/asset/' + esc(x.assetId) + '" target="_blank" rel="noopener"><img alt="' + esc(x.role) + ' screenshot" src="/asset/' + esc(x.assetId) + '"><span>' + esc(x.role) + '</span></a>').join('')
+  // A picture or a document opens; anything else is saved, under the name it was given.
+  const files = (t.files || []).map(f => {
+    const kind = kindOf(f.mime), src = '/asset/' + esc(f.assetId), opens = kind !== 'file' && kind !== 'text'
+    return '<a class="tkf" href="' + src + '" ' + (opens ? 'target="_blank" rel="noopener"' : 'download="' + esc(f.name) + '"') + '>' +
+      '<span class="tkf-pic">' + (/^image\\/(png|jpeg|webp|gif|avif)$/.test(f.mime) ? '<img alt="" loading="lazy" src="' + src + '">' : (ICONS[kind] || ICONS.file)) + '</span>' +
+      '<span class="tkf-name"><b title="' + esc(f.name) + '">' + esc(f.name) + '</b><small>' + stSize(f.bytes) + '</small></span>' +
+      '<span class="tkf-go">' + (opens ? 'Open' : 'Download') + '</span></a>'
+  }).join('')
   const activity = (t.events || []).map(e =>
     '<li><span class="dot' + (e.byKind === 'agent' ? ' agent' : '') + '"></span><div><div><b>' + esc(e.by) + '</b>' +
     (e.to ? ' moved it to <b>' + esc(e.to) + '</b>' : e.body ? ' commented' : '') + ' <span class="at" title="' + esc(tkWhen(e.at)) + '">' + ago(e.at) + '</span></div>' +
@@ -1839,6 +1857,7 @@ function renderTicketDetail() {
       '<a href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(where) + '</a></p>' +
     (t.description ? '<section class="tkd-sec"><h3>What they wrote</h3><div class="desc">' + esc(t.description) + '</div></section>' : '') +
     (shots ? '<section class="tkd-sec"><h3>Screenshots</h3><div class="tk-shots">' + shots + '</div></section>' : '') +
+    (files ? '<section class="tkd-sec"><h3>Files</h3><div class="tkfs">' + files + '</div></section>' : '') +
     (sel ? '<section class="tkd-sec"><h3>What they pointed at</h3><p class="tkd-el"><b>' + esc(sel.name || sel.tag) + '</b> <span class="muted">&lt;' + esc(sel.tag) + '&gt;</span></p>' +
       (first ? '<code class="tkd-sel">' + esc(first.css) + '</code>' : '') + '</section>' : '') +
     '<section class="tkd-sec"><h3>Activity</h3><ul class="tkd-feed">' +
@@ -1938,7 +1957,7 @@ document.addEventListener('click', (e) => {
   else if (e.target.closest('#tk-close') || e.target.closest('#tk-scrim')) closeTicket()
   else if (e.target.closest('#tk-delete') && tk.detail) {
     const t = tk.detail
-    ask({ title: 'Delete ' + t.ref + '?', body: 'The ticket and its screenshots are removed for everyone. This cannot be undone.', confirm: 'Delete ticket', danger: true,
+    ask({ title: 'Delete ' + t.ref + '?', body: 'The ticket, its screenshots and its files are removed for everyone. This cannot be undone.', confirm: 'Delete ticket', danger: true,
       onConfirm: async () => {
         // Somebody may have started on it since the drawer was drawn: say so, and show it as it is now.
         try { await post('/api/tickets.delete', { id: t.id }) } catch (err) { await refreshTickets(); return tell('Could not delete it', err.message) }

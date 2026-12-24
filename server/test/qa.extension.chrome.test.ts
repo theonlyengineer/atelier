@@ -253,8 +253,60 @@ test('on a site the project supports, the real button picks an element and the r
   await page.setViewport(size)
   await frame.click('summary')
   await frame.type('#desc', 'The pay button does nothing')
+  // Files: chosen, listed with what they are, taken off again, and refused in words when they cannot go.
+  const tmp = mkdtempSync(join(tmpdir(), 'atelier-attach-'))
+  const files = { 'a very long name for a recording of the checkout page.log': 'line one\nline two', 'photo.png': Buffer.from(PX, 'base64'), 'nothing.txt': '' }
+  for (const [n, d] of Object.entries(files)) writeFileSync(join(tmp, n), d)
+  // The frame follows the form's height a moment later, and moves as it does: aim after that.
+  const settled = async () => {
+    await frame.waitForFunction(`Math.abs(innerHeight - document.getElementById('form').offsetHeight) < 2`, { timeout: 5000 })
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  const input = await frame.$('#file-input')
+  await input.uploadFile(...Object.keys(files).map((n) => join(tmp, n)))
+  await frame.waitForFunction(`document.querySelectorAll('#file-list li').length === 2`, { timeout: 5000 })
+  assert.match(await frame.$eval('#file-note', (e: any) => e.textContent), /nothing\.txt is empty/)
+  assert.match(await frame.$eval('#attach-sub', (e: any) => e.textContent), /^2 files/)
+  assert.equal(await frame.$eval('#file-list li:nth-child(2) img', (e: any) => e.src.startsWith('blob:')), true, 'a picture shows itself')
+  await settled()
+  await frame.click('#file-list li:nth-child(2) .fdel')
+  assert.equal(await frame.$$eval('#file-list li', (e: any[]) => e.length), 1)
+  assert.equal(await frame.$eval('#file-note', (e: any) => e.hidden), true)
+  // Dropped anywhere on the form.
+  await frame.evaluate(`(() => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob('${PX}'), c => c.charCodeAt(0))], 'dropped.png', { type: 'image/png' })); const ev = (t) => new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true }); const el = document.getElementById('desc'); el.dispatchEvent(ev('dragenter')); window.__cover = !document.getElementById('drop').hidden; el.dispatchEvent(ev('drop')) })()`)
+  assert.equal(await frame.evaluate(`window.__cover && document.getElementById('drop').hidden`), true)
+  assert.equal(await frame.$$eval('#file-list li', (e: any[]) => e.length), 2)
+  // Too large together: said, and not added.
+  await frame.evaluate(`(() => { const d = new DataTransfer(); d.items.add(new File([new Uint8Array(26 * 1024 * 1024)], 'film.mp4', { type: 'video/mp4' })); document.dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })) })()`)
+  assert.match(await frame.$eval('#file-note', (e: any) => e.textContent), /film\.mp4 \(26 MB\) does not fit.*25 MB/)
+  assert.equal(await frame.$$eval('#file-list li', (e: any[]) => e.length), 2)
+
+  // The form is dragged by its heading, stays in the window however far it is pulled, and keeps what was typed.
+  const at = async () => { const el = await frame.frameElement(); const b = await el!.boundingBox(); return b! }
+  await settled()
+  const corner = await at()
+  assert.ok(corner.x + corner.width > 970 && corner.y + corner.height > 670, 'it starts in the bottom right corner')
+  const drag = async (to: { x: number; y: number }) => {
+    const b = await at()
+    await page.mouse.move(b.x + 100, b.y + 20)
+    await page.mouse.down()
+    await page.mouse.move(b.x + 60, b.y + 10, { steps: 4 })
+    await page.mouse.move(to.x + 100, to.y + 20, { steps: 10 })
+    await page.mouse.up()
+  }
+  await drag({ x: 60, y: 40 })
+  const moved = await at()
+  assert.ok(Math.abs(moved.x - 60) <= 1 && Math.abs(moved.y - 40) <= 1, `it goes where it is dragged: ${JSON.stringify(moved)}`)
+  await drag({ x: -900, y: 2000 })
+  const edge = await at()
+  assert.ok(edge.x >= 0 && edge.y >= 0 && edge.y + edge.height <= 700, `it cannot be lost off the window: ${JSON.stringify(edge)}`)
+  await drag({ x: 300, y: 60 })
+  assert.equal(await frame.$eval('#desc', (e: any) => e.value), 'The pay button does nothing')
+  // The close button is not under the handle.
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'form.png') })
+
   // The frame shrinks with the form, a moment later: a click aimed before that lands beside the button.
-  await frame.waitForFunction(`!document.querySelector('details').open && Math.abs(innerHeight - ${closed.h}) < 80`, { timeout: 5000 })
+  await frame.waitForFunction(`!document.querySelector('details').open && Math.abs(innerHeight - document.getElementById('form').offsetHeight) < 2`, { timeout: 5000 })
   await new Promise((r) => setTimeout(r, 400))
   await frame.click('#submit')
   await frame.waitForFunction(`document.getElementById('submit') === null || document.getElementById('submit').disabled === false`).catch(() => {})
@@ -269,6 +321,33 @@ test('on a site the project supports, the real button picks an element and the r
   assert.match(full.selection.name, /Pay now/)
   assert.equal(full.selection.tag, 'button')
   assert.deepEqual(full.screenshots.map((s: any) => s.role).sort(), ['element', 'page'])
+  assert.deepEqual(full.files.map((x: any) => x.name), ['a very long name for a recording of the checkout page.log', 'dropped.png'])
+  const back = await fetch(`${BASE}/asset/${full.files[0].assetId}`, { headers: { cookie } })
+  assert.equal(await back.text(), 'line one\nline two', 'the file arrives as it was')
   assert.deepEqual(pageErrors, [])
+
+  // The next form opens where this one was left, and closes from its own button.
+  await click(page, 'bubble')
+  await click(page, 'item', 1) // Report this page
+  let again: any
+  for (let i = 0; i < 60 && !(again = page.frames().find((x: any) => x.url().includes('/src/qa/composer.html'))); i++) await new Promise((r) => setTimeout(r, 150))
+  await again.waitForFunction(`document.getElementById('where').textContent.length > 0`)
+  const b2 = await (await again.frameElement()).boundingBox()
+  assert.ok(Math.abs(b2.x - 300) <= 1 && Math.abs(b2.y - 60) <= 1, `remembered: ${JSON.stringify(b2)}`)
+  await page.mouse.click(b2.x + b2.width - 28, b2.y + 26)
+  for (let i = 0; i < 20 && page.frames().length > 1; i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(page.frames().length, 1, 'closed from its own button, which the handle does not cover')
   await page.close()
+
+  // The dashboard lists the files: a picture opens, anything else is saved under its name.
+  const board = await browser.newPage()
+  await board.setViewport({ width: 1200, height: 1500 })
+  const [cn, cv] = cookie.split(';')[0]!.split('=')
+  await board.setCookie({ name: cn, value: cv, url: BASE })
+  await board.goto(`${BASE}/#tickets/${t.ref}`)
+  await board.waitForSelector('.tkf', { timeout: 15000 })
+  const rows = await board.$$eval('.tkf', (els: any[]) => els.map((e) => ({ name: e.querySelector('b').textContent, saveAs: e.getAttribute('download'), go: e.querySelector('.tkf-go').textContent, pic: !!e.querySelector('img') })))
+  assert.deepEqual(rows.map((r: any) => [r.saveAs, r.go, r.pic]), [['a very long name for a recording of the checkout page.log', 'Download', false], [null, 'Open', true]])
+  if (process.env.SHOTS) { await board.evaluate(`document.querySelector('.tkf').scrollIntoView({ block: 'center' })`); await board.screenshot({ path: join(process.env.SHOTS, 'board.png') }) }
+  await board.close()
 })

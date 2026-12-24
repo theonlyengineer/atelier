@@ -70,7 +70,7 @@ export async function saveSession(result) {
  * sign in and before the worker opens a connection. Raise the number when that text changes in what it
  * covers, and people are asked again the next time they sign in. Somebody signed in has been through it.
  */
-const CONSENT = 1
+const CONSENT = 2
 export const hasAgreed = async () =>
   ((await chrome.storage.local.get(['agreed'])).agreed ?? 0) >= CONSENT || Boolean(await getSession())
 export const agree = () => chrome.storage.local.set({ agreed: CONSENT })
