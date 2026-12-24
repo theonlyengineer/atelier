@@ -36,12 +36,18 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .kinds span { display: block; padding: 5px 0; border-radius: 8px; cursor: pointer; color: var(--mute) }
 .kinds input:checked + span { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.2) }
 .kinds input:focus-visible + span { outline: 2px solid var(--focus) }
-.thumb { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer }
-.thumb img { width: 68px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: #fff; flex: none }
-.thumb span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mute) }
-.preview.open .thumb { flex-direction: column }
-.preview.open img { width: 100%; height: auto; max-height: 180px; object-fit: contain }
-.preview.open .thumb span { max-width: 100% }
+.picks { display: flex; flex-direction: column; gap: 6px }
+.picks ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 262px; overflow-y: auto; overscroll-behavior: contain }
+.picks li { flex: none; border: 1px solid var(--line); border-radius: 10px; padding: 6px }
+.pick-row { display: flex; align-items: center; gap: 6px }
+.thumb { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer }
+.thumb > img, .thumb > i { width: 56px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: var(--soft); flex: none }
+.thumb > span { min-width: 0 }
+.thumb b, .thumb small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.thumb b { font-weight: 500 }
+.thumb small { color: var(--mute); font-size: 12px }
+.thumb em { flex: none; display: grid; place-items: center; min-width: 18px; height: 18px; border-radius: 9px; background: #e5484d; color: #fff; font: 700 11px/1 system-ui }
+.big { display: block; width: 100%; max-height: 180px; object-fit: contain; margin-top: 6px; border-radius: 6px; background: var(--soft) }
 .tabs { display: flex; justify-content: center; gap: 4px; margin-top: 4px }
 .tabs button { border: 0; background: none; color: var(--mute); font: 600 12px system-ui; padding: 3px 8px; border-radius: 6px; cursor: pointer }
 .tabs button[aria-selected=true] { background: var(--soft); color: var(--fg) }

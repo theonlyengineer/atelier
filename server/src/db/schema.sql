@@ -323,7 +323,9 @@ CREATE TABLE IF NOT EXISTS ticket (
   url          TEXT NOT NULL DEFAULT '',
   page_title   TEXT NOT NULL DEFAULT '',
   host         TEXT NOT NULL DEFAULT '',
+  -- What was pointed at: the first of them, and all of them with the page each is on.
   selection    TEXT NOT NULL DEFAULT 'null',
+  elements     TEXT NOT NULL DEFAULT '[]',
   env          TEXT NOT NULL DEFAULT '{}',
   errors       TEXT NOT NULL DEFAULT '[]',
   screenshots  TEXT NOT NULL DEFAULT '[]',

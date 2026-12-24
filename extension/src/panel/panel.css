@@ -105,6 +105,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .notice-row time { line-height: 19px; }
 .notice-row p { grid-column: 2 / 4; margin: 0; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .notice-row small { grid-column: 2 / 4; margin-top: 2px; }
+.notice-reply { margin: 0 0 11px 28px; padding: 4px 12px; font-size: 12.5px; }
+.notice-mine { margin: 0 12px 11px 28px; padding-left: 9px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
 /* cards */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px; }

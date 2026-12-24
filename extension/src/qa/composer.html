@@ -37,12 +37,13 @@
           <p id="voice-note" class="note" role="status" hidden></p>
         </div>
 
-        <section id="preview" class="preview" aria-label="Screenshot">
-          <button type="button" id="thumb" class="thumb" aria-expanded="false" title="Show the screenshot">
-            <img id="shot" alt="Screenshot that will be attached" />
-            <span id="picked"></span>
+        <section class="picks" aria-label="What this is about">
+          <ul id="pick-list" hidden></ul>
+          <button type="button" id="pick" class="attach">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l7 17 2.5-7.5L21 11 4 4z" /></svg>
+            <span id="pick-text">Select an element</span>
+            <small id="pick-sub">on any page</small>
           </button>
-          <div class="tabs" id="shot-tabs" role="tablist" hidden></div>
           <p id="shot-note" class="note" hidden></p>
         </section>
 

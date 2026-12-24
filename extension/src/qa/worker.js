@@ -8,7 +8,9 @@
  * so the scripts are registered for the sites that are both. Nothing is drawn anywhere
  * else.
  */
-import { LAST_PROJECT, hostMatches, pickProject, toMatchPattern } from './shared.js'
+import { LAST_PROJECT, MAX_ELEMENTS, hostMatches, pagePath, pickProject, toMatchPattern } from './shared.js'
+import { beginDraft, draftTabs, dropAll, dropDraft, dropPart, getDraft, moveDraft, partName, putPart } from './draft.js'
+import { cropOf, pageOf } from './pictures.js'
 import { isExploreTab } from '../explore.js'
 
 const CONFIG = 'qaConfig'
@@ -100,6 +102,9 @@ async function hideEverywhere() {
 }
 
 export function wireQaListeners() {
+  // A tab's number means nothing after the browser restarts, and a closed tab's draft is nobody's.
+  chrome.tabs.onRemoved.addListener((id) => { dropDraft(id).catch(() => {}) })
+  chrome.runtime.onStartup.addListener(() => { dropAll().catch(() => {}) })
   chrome.permissions.onAdded.addListener(() => syncQa({ force: true }))
   chrome.permissions.onRemoved.addListener(() => syncQa({ force: true }))
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -121,13 +126,13 @@ const originOf = (url) => {
  * Tickets live on the dashboard, one click from here: its Tickets page, in the tab that already
  * has the dashboard open or a new one. Opening it counts as having looked.
  */
-async function openTickets(ref, projectId) {
+async function openTickets(ref, projectId, answer) {
   const origin = await deps.backendOrigin()
   if (!origin) return
   await chrome.storage.local.set({ [SEEN]: new Date().toISOString() })
   // At the project's own address, so it opens the right one whichever the dashboard was showing.
   const p = (await readConfig())?.projects?.find((x) => x.id === projectId)
-  const url = `${origin}/${p?.owner ? `${p.owner}/${p.slug}` : ''}#tickets${ref ? `/${encodeURIComponent(ref)}` : ''}`
+  const url = `${origin}/${p?.owner ? `${p.owner}/${p.slug}` : ''}#tickets${ref ? `/${encodeURIComponent(ref)}${answer ? '/reply' : ''}` : ''}`
   const open = await chrome.tabs.query({ url: `${origin}/*` }).catch(() => [])
   const existing = open.find((t) => /^\/$|^\/(?!(?:join|reset|verify|account|asset|auth)\/)[a-z0-9-]+\/[a-z0-9-]+$/.test(new URL(t.url).pathname))
   if (existing) {
@@ -179,34 +184,93 @@ export async function handleQa(msg, sender, reply) {
       return reply({
         ...base, show: true, signedOut: !signedIn, projects: mine.map((p) => ({ id: p.id, name: p.name, owner: p.owner, slug: p.slug, role: p.role, sites: p.sites ?? p.domains })),
         unseen: signedIn ? await unseen(mine) : 0,
+        // A ticket begun before this page loaded is carried on with here, when it can be filed from here.
+        draft: signedIn && tabId != null && fits(await getDraft(tabId), mine),
       })
     }
-    case 'qa.capture': {
+    case 'qa.pick': {
+      // Which page it is on is what the browser says this tab is on, never what the page or the form
+      // says: a ticket is something an agent will act on.
+      const { id: tab, url, title, windowId } = sender.tab ?? {}
+      if (!/^https?:/.test(url ?? '')) return reply({ error: 'Tickets are filed from the page they are about.' })
       // A picture of a tab needs the browser's "all sites" permission, or a click on the toolbar icon;
       // a click on the button in the page is neither. Without it the ticket is still filed, and says why.
-      if (!(await canCapture())) return reply({ shots: [], noShots: 'permission' })
-      try {
-        const shot = await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'png' })
-        return reply({ shots: await makeShots(shot, msg.viewport, msg.rect) })
-      } catch (e) {
-        return reply({ shots: [], noShots: String(e?.message || e) })
-      }
+      let view = null
+      let noShots = ''
+      if (await canCapture()) {
+        try {
+          const blob = await (await fetch(await chrome.tabs.captureVisibleTab(windowId, { format: 'png' }))).blob()
+          view = { blob, x: msg.scroll.x, y: msg.scroll.y, w: msg.viewport.w, h: msg.viewport.h }
+        } catch (e) {
+          noShots = String(e?.message || e)
+        }
+      } else noShots = 'permission'
+      const was = msg.start ? null : await getDraft(tab)
+      if (!was) await beginDraft(tab)
+      const picks = was?.picks ?? []
+      if (picks.length >= MAX_ELEMENTS) return reply({ error: `A ticket takes up to ${MAX_ELEMENTS} elements.` })
+      const part = partName('pick')
+      const page = pageKey(url)
+      const before = picks.filter((p) => p.page === page).at(-1)
+      await putPart(tab, part, {
+        page, url, title: title ?? '', selection: msg.selection ?? null, rect: msg.rect ?? null, env: { ...msg.env, url }, errors: msg.errors ?? [],
+        view, noShots, state: (msg.joins && before?.state) || part,
+      })
+      return reply({ ok: true })
+    }
+    case 'qa.draft': {
+      const d = sender.tab && (await getDraft(sender.tab.id))
+      return reply({ draft: d ? { ...(await drawn(d)), ...(msg.files ? {} : { files: [] }) } : null })
+    }
+    case 'qa.draft.save':
+      if (sender.tab) await putPart(sender.tab.id, 'form', msg.form)
+      return reply({ ok: true })
+    case 'qa.draft.file':
+      if (sender.tab) await putPart(sender.tab.id, `file/${msg.id}`, msg.file)
+      return reply({ ok: true })
+    case 'qa.draft.remove':
+      if (sender.tab && /^(pick|file)\//.test(msg.part)) await dropPart(sender.tab.id, msg.part)
+      return reply({ ok: true })
+    case 'qa.draft.drop':
+      if (sender.tab) await dropDraft(sender.tab.id)
+      return reply({ ok: true })
+    case 'qa.elsewhere':
+      return reply({ found: sender.tab ? (await otherDraft(sender.tab)) !== null : false })
+    case 'qa.take': {
+      // The ticket being written in another tab goes on in this one, and its form there closes.
+      const from = sender.tab ? await otherDraft(sender.tab) : null
+      if (from === null) return reply({ error: 'That ticket is no longer open.' })
+      await chrome.tabs.sendMessage(from, { t: 'qa.moved' }).catch(() => {})
+      await moveDraft(from, sender.tab.id)
+      return reply({ ok: true })
     }
     case 'qa.submit': {
-      // Where it was filed from is what the browser says this tab is on, not what the form was
-      // told: the form can be framed by any page, and a ticket is something an agent will act on.
       const at = sender.tab?.url
       if (!at || !/^https?:/.test(at)) return reply({ error: 'Tickets are filed from the page they are about.' })
-      const ticket = { ...msg.ticket, url: at, pageTitle: sender.tab.title ?? msg.ticket?.pageTitle ?? '', env: { ...(msg.ticket?.env ?? {}), url: at } }
-      const r = await deps.daemon('/api/tickets.create', { projectId: msg.projectId, ...ticket })
+      const { html, errors, ...said } = msg.ticket
+      const d = await drawn((await getDraft(sender.tab.id)) ?? { form: {}, picks: [], files: [] })
+      const first = d.picks[0]
+      const pointed = d.picks.filter((p) => p.selection)
+      const elements = pointed.map(({ selection, url, title }) => ({ ...selection, ...(html ? {} : { html: undefined }), url, pageTitle: title }))
+      const screenshots = [
+        ...pointed.flatMap((p, i) => (p.shot ? [{ role: 'element', element: i, url: p.url, ...p.shot }] : [])),
+        ...d.pages.flatMap((p) => (p.shot ? [{ role: 'page', url: p.url, ...p.shot }] : [])),
+      ]
+      const url = first?.url ?? at
+      const r = await deps.daemon('/api/tickets.create', {
+        ...said, projectId: msg.projectId, url, pageTitle: first?.title ?? sender.tab.title ?? '', elements, screenshots,
+        env: first?.env ?? { url }, errors: errors ? d.errors : [],
+      })
       if (r.ok) {
+        await dropDraft(sender.tab.id)
         const last = (await chrome.storage.local.get(LAST_PROJECT))[LAST_PROJECT] ?? {}
-        await chrome.storage.local.set({ [LAST_PROJECT]: { ...last, [new URL(at).host]: msg.projectId } })
+        const hosts = [url, ...d.picks.map((p) => p.url)].map((u) => new URL(u).host)
+        await chrome.storage.local.set({ [LAST_PROJECT]: { ...last, ...Object.fromEntries(hosts.map((h) => [h, msg.projectId])) } })
       }
       return reply(r.ok ? { ok: true, ticket: r.result } : { error: r.error, signIn: !!r.signIn })
     }
     case 'qa.open':
-      await openTickets(msg.ref, msg.projectId ?? (await projectFor(sender.tab?.url)))
+      await openTickets(msg.ref, msg.projectId ?? (await projectFor(sender.tab?.url)), !!msg.answer)
       return reply({ ok: true })
     case 'qa.signin':
       try {
@@ -249,45 +313,48 @@ export async function handleQa(msg, sender, reply) {
   }
 }
 
-/* ---------------------------------------------------------------- pictures */
+/* ------------------------------------------------------- the ticket so far */
 
-const toB64 = async (blob) => {
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
-  return btoa(bin)
+/** The same page: its address without a fragment, unless the fragment is what the site navigates by. */
+function pageKey(url) {
+  const u = new URL(url)
+  return u.origin + u.pathname + u.search + (/^#!?\//.test(u.hash) ? u.hash : '')
 }
 
-/**
- * What a ticket carries as a picture: the page as the person sees it, with the thing
- * they pointed at outlined, and that thing alone. Cut here, in the worker, because a
- * page's own security policy can forbid the content script from reading a picture back.
- * The outline is drawn on the copy, never on the page.
- */
-async function makeShots(dataUrl, viewport, rect) {
-  const raw = await (await fetch(dataUrl)).blob()
-  const bmp = await createImageBitmap(raw)
-  const scale = bmp.width / Math.max(1, viewport?.w || bmp.width)
-  const out = []
-  if (rect && rect.w > 1 && rect.h > 1) {
-    const x = Math.max(0, Math.round(rect.x * scale)), y = Math.max(0, Math.round(rect.y * scale))
-    const w = Math.min(bmp.width - x, Math.round(rect.w * scale)), h = Math.min(bmp.height - y, Math.round(rect.h * scale))
-    if (w > 1 && h > 1) {
-      const c = new OffscreenCanvas(w, h)
-      c.getContext('2d').drawImage(bmp, x, y, w, h, 0, 0, w, h)
-      out.push({ role: 'element', mime: 'image/png', base64: await toB64(await c.convertToBlob({ type: 'image/png' })) })
-    }
+/** Whether one of these projects takes tickets from every page the draft is about. */
+function fits(draft, projects) {
+  if (!draft) return false
+  const hosts = draft.picks.map((p) => new URL(p.url).host)
+  return projects.some((p) => hosts.every((h) => hostMatches(h, p.domains ?? [])))
+}
+
+/** Another tab whose ticket could go on in this one; null when there is none. */
+async function otherDraft(tab) {
+  const mine = ((await readConfig())?.projects ?? []).filter((p) => hostMatches(new URL(tab.url).host, p.domains ?? []))
+  for (const id of (await draftTabs()).reverse()) {
+    if (id !== tab.id && fits(await getDraft(id), mine)) return id
   }
-  const down = Math.min(1, 1600 / bmp.width)
-  const c = new OffscreenCanvas(Math.round(bmp.width * down), Math.round(bmp.height * down))
-  const g = c.getContext('2d')
-  g.drawImage(bmp, 0, 0, c.width, c.height)
-  if (rect && rect.w > 1 && rect.h > 1) {
-    g.strokeStyle = '#e5484d'
-    g.lineWidth = Math.max(2, Math.round(3 * scale * down))
-    g.strokeRect(rect.x * scale * down, rect.y * scale * down, rect.w * scale * down, rect.h * scale * down)
+  return null
+}
+
+/** The draft as it is shown and as it is filed: each thing pointed at with its picture and number, each page once. */
+async function drawn(draft) {
+  const several = draft.picks.filter((p) => p.selection).length > 1
+  let n = 0
+  const picks = draft.picks.map((p) => ({ ...p, no: several && p.selection ? ++n : 0 }))
+  const keys = [...new Set(picks.map((p) => p.page))]
+  const [shots, pages] = await Promise.all([
+    Promise.all(picks.map((p) => (p.selection ? cropOf(p) : null))),
+    Promise.all(keys.map(async (key) => {
+      const on = picks.filter((p) => p.page === key)
+      return { url: on[0].url, path: pagePath(on[0].url), shot: await pageOf(on) }
+    })),
+  ])
+  // Each pick has what its page had logged by then, so the same error is in several.
+  const errors = new Map()
+  for (const p of picks) for (const e of p.errors) errors.set(JSON.stringify([p.page, e]), pages.length > 1 ? { ...e, page: pagePath(p.url) } : e)
+  return {
+    form: draft.form, files: draft.files, pages, errors: [...errors.values()].slice(-50), noShots: picks.find((p) => p.noShots)?.noShots ?? '',
+    picks: picks.map((p, i) => ({ id: p.id, no: p.no, url: p.url, title: p.title, env: p.env, selection: p.selection, page: keys.indexOf(p.page), shot: shots[i] })),
   }
-  out.push({ role: 'page', mime: 'image/jpeg', base64: await toB64(await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 })) })
-  bmp.close()
-  return out
 }

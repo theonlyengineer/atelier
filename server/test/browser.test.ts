@@ -939,7 +939,24 @@ test('the Notifications page lists what agents said, and one opens its ticket an
   await page.waitForFunction(`window.__closed`)
   assert.equal(await page.evaluate(`window.__daemonCalls.includes('/api/notifications.seen')`), true)
   const opened = (await page.evaluate(`window.__sent.find(m => m.t === 'qa.open')`)) as any
+  assert.equal(opened.answer, true, 'at the box to answer in')
   assert.deepEqual([opened.ref, opened.projectId], ['T-9', 'p2'])
+  await page.close()
+})
+
+test('a message can be replied to from the Notifications page, read or not, and shows what was said', skip, async () => {
+  const at = new Date().toISOString()
+  const n = { projectId: 'p1', project: 'Shop', message: 'Which one?', createdAt: at, read: true }
+  const page = await popupWith([], 'https://example.test', { role: 'reporter', qa: QA(), notices: [
+    { ...n, id: 'n1', ref: 'T-1', title: 'Blue button', reply: '' }, { ...n, id: 'n2', ref: 'T-2', title: 'Red button', reply: 'The left one' },
+  ] })
+  await page.click('#tabs [data-view=notices]')
+  assert.deepEqual(await page.$$eval('#notices li', (e: any[]) => e.map((x) => [!!x.querySelector('.notice-reply'), x.querySelector('.notice-mine')?.textContent ?? ''])), [[true, ''], [false, 'You: The left one']])
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'popup-reply.png') })
+  await page.click('.notice-reply')
+  await page.waitForFunction(`window.__sent.some(m => m.t === 'qa.open')`)
+  const opened = (await page.evaluate(`window.__sent.find(m => m.t === 'qa.open')`)) as any
+  assert.deepEqual([opened.ref, opened.projectId, opened.answer], ['T-1', 'p1', true])
   await page.close()
 })
 

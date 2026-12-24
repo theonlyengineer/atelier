@@ -43,12 +43,24 @@ export const toMatchPattern = (pattern) => `*://${pattern.replace(/:\d+$/, '')}/
 
 /** What one ticket may carry. The daemon refuses more (server/src/http/tickets.ts). */
 export const MAX_FILES = 10
+/** How many things it may point at. */
+export const MAX_ELEMENTS = 10
 /** A comment on one file. */
 export const MAX_NOTE = 500
 export const MAX_FILES_BYTES = 25 * 1024 * 1024
 
 /** A project's name, with its owner's when two in the list are called the same. */
 export const projectLabel = (p, all) => (p.owner && all.some((x) => x.id !== p.id && x.name === p.name) ? `${p.owner}/${p.name}` : p.name)
+
+/** What a page is called on a ticket with several, as the daemon calls it. */
+export function pagePath(url) {
+  try {
+    const u = new URL(url)
+    return u.pathname + (/^#!?\//.test(u.hash) ? u.hash.split('?')[0] : '')
+  } catch {
+    return ''
+  }
+}
 
 /** A site without the part after its host. */
 export const siteHost = (site) => site.split('/')[0]

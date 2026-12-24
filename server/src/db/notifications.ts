@@ -17,6 +17,8 @@ export interface Notification {
   message: string
   createdAt: string
   read: boolean
+  /** What this person has said on the ticket since, the first of it. */
+  reply: string
 }
 
 export function addNotification(n: { accountId: string; projectId: string; ticketId: string; author: string; message: string }): void {
@@ -29,7 +31,9 @@ export function addNotification(n: { accountId: string; projectId: string; ticke
 export function notificationsFor(accountId: string, opts: { unread?: boolean } = {}): Notification[] {
   const rows = open()
     .prepare(
-      `SELECT n.*, t.number, t.title, t.description, t.selection, t.page_title, t.url, t.kind FROM notification n
+      `SELECT n.*, t.number, t.title, t.description, t.selection, t.page_title, t.url, t.kind,
+         (SELECT e.body FROM ticket_event e WHERE e.ticket_id = n.ticket_id AND e.author_kind = 'person' AND e.author_id = n.account_id AND e.body <> '' AND e.created_at >= n.created_at ORDER BY e.created_at LIMIT 1) AS reply
+         FROM notification n
          JOIN membership m ON m.project_id = n.project_id AND m.account_id = n.account_id
          JOIN ticket t ON t.id = n.ticket_id
         WHERE n.account_id = ? ${opts.unread ? 'AND n.read_at IS NULL' : ''}
@@ -40,7 +44,7 @@ export function notificationsFor(accountId: string, opts: { unread?: boolean } =
     id: String(r.id), projectId: String(r.project_id), ticketId: String(r.ticket_id), number: Number(r.number),
     title: String(r.title), description: String(r.description), selection: JSON.parse(String(r.selection || 'null')),
     pageTitle: String(r.page_title), url: String(r.url), kind: String(r.kind),
-    by: String(r.author), message: String(r.message), createdAt: String(r.created_at), read: r.read_at !== null,
+    by: String(r.author), message: String(r.message), createdAt: String(r.created_at), read: r.read_at !== null, reply: String(r.reply ?? ''),
   }))
 }
 

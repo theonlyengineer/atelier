@@ -298,7 +298,7 @@ function tellNotices(unread) {
 async function openNotice(id) {
   const about = (await chrome.storage.local.get(TOLD))[TOLD]?.[id]
   await callDaemon('/api/notifications.seen', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }), timeout: 5000 }).catch(() => {})
-  await handleQa({ t: 'qa.open', ref: about?.ref, projectId: about?.projectId }, {}, () => {})
+  await handleQa({ t: 'qa.open', ref: about?.ref, projectId: about?.projectId, answer: true }, {}, () => {})
 }
 
 chrome.notifications.onClicked.addListener((id) => {

@@ -779,7 +779,7 @@ const ago = (iso) => {
 function renderNotices() {
   // Never under a click: the next read, two seconds on, draws it.
   if (pressing) return
-  const sig = JSON.stringify(notices.map((n) => [n.id, n.read, n.title, ago(n.createdAt)]))
+  const sig = JSON.stringify(notices.map((n) => [n.id, n.read, n.reply, n.title, ago(n.createdAt)]))
   if (sig === noticeSig) return
   noticeSig = sig
   const unread = notices.filter((n) => !n.read).length
@@ -797,15 +797,18 @@ function noticeRow(n) {
   const open = make('button', '', { type: 'button', className: `notice-row${n.read ? '' : ' unread'}` })
   open.append(make('i', ''), make('b', n.title), make('time', ago(n.createdAt), { title: new Date(n.createdAt).toLocaleString() }),
     make('p', n.message), make('small', [n.ref, n.project, n.read ? '' : 'Unread'].filter(Boolean).join(' · ')))
-  open.onclick = async () => {
-    open.disabled = true
+  // Both go to the ticket on the dashboard, with what was said and the box to answer in on screen.
+  const reply = make('button', 'Reply', { type: 'button', className: 'notice-reply' })
+  reply.setAttribute('aria-label', `Reply about ${n.title}`)
+  open.onclick = reply.onclick = async () => {
+    open.disabled = reply.disabled = true
     // Read here, since the dashboard may have to ask for a sign-in first. Failing at it must not stop it opening.
     if (!n.read) await daemon('/api/notifications.seen', { id: n.id }).catch(() => {})
-    const res = await worker({ t: 'qa.open', ref: n.ref, projectId: n.projectId })
-    if (res?.error) { open.disabled = false; return said(res.error, true) }
+    const res = await worker({ t: 'qa.open', ref: n.ref, projectId: n.projectId, answer: true })
+    if (res?.error) { open.disabled = reply.disabled = false; return said(res.error, true) }
     window.close()
   }
-  li.append(open)
+  li.append(open, n.reply ? make('p', `You: ${n.reply}`, { className: 'notice-mine' }) : reply)
   return li
 }
 

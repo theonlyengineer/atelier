@@ -143,3 +143,13 @@ export function ticketTags(url: string): string[] {
   const number = /^[\d.]+$/.test(host) || host.startsWith('[')
   return [...(host && !number ? [host] : []), 'Ticket']
 }
+
+/** What a page is called on a ticket with several: its path, with the part after "#/" when that is what says where it is. */
+export function pagePath(url: string): string {
+  try {
+    const u = new URL(url)
+    return u.pathname + (/^#!?\//.test(u.hash) ? u.hash.split('?')[0] : '')
+  } catch {
+    return ''
+  }
+}

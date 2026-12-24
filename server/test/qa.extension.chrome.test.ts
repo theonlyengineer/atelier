@@ -28,6 +28,8 @@ const WHO = { email: 'lin@example.com', password: 'correct horse battery' }
 const SITE = 'shop.example.com'
 const PAGE_PORT = 7816
 const PAGE = `<!doctype html><html><head><title>Shop</title></head><body style="margin:0"><h1>Checkout</h1><button id="pay" style="margin:40px;padding:20px 40px">Pay now</button></body></html>`
+/** Taller than the window, with things to point at far apart in colours a picture can be searched for. */
+const LONG = (at: string) => `<!doctype html><html><head><title>${at}</title></head><body style="margin:0;background:#fff"><button id="top" style="position:absolute;left:40px;top:60px;width:200px;height:60px;border:0;background:#00ff00">Top</button><button id="near" style="position:absolute;left:300px;top:60px;width:200px;height:60px;border:0;background:#ffff00">Near</button><button id="far" style="position:absolute;left:40px;top:4000px;width:200px;height:60px;border:0;background:#0000ff">Far</button><div style="height:5000px"></div><script>console.error('from ' + location.pathname)</script></body></html>`
 
 const { startDaemon } = await import('../src/daemon.ts')
 
@@ -47,7 +49,7 @@ const PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC
 before(async () => {
   if (!CHROME) return
   stop = (await startDaemon(PORT)).close
-  pageServer = createServer((_q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(PAGE) }).listen(PAGE_PORT)
+  pageServer = createServer((_q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(_q.url!.startsWith('/long') ? LONG(_q.url!) : PAGE) }).listen(PAGE_PORT)
   const dir = extensionFor(PORT)
   // What one person's Allow click would leave behind for a site: the host permission, nothing wider.
   const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf-8'))
@@ -106,24 +108,15 @@ test('a person signs in at the popup, an admin adds a site, and the form files a
     host: '${SITE}', accounts: true,
     env: { url: 'https://${SITE}/cart?x=1', title: 'Cart', viewport: { w: 1000, h: 700 }, dpr: 2, language: 'en-GB', timezone: 'UTC', userAgent: 'UA' },
     errors: [{ kind: 'error', message: 'boom' }],
-    selection: { kind: 'element', name: 'Pay now', tag: 'button', rect: { x: 1, y: 2, w: 90, h: 30 }, selectors: [{ css: '#pay', matches: 1 }], html: '<button id="pay">Pay now</button>' },
-    shots: [{ role: 'element', mime: 'image/png', base64: '${PX}' }, { role: 'page', mime: 'image/png', base64: '${PX}' }],
   } }, '*')`)
   await form.waitForFunction(`document.getElementById('where').textContent === 'Shop · ${SITE}'`)
   assert.match(await form.$eval('#heading', (e: any) => e.textContent), /New ticket/)
-  assert.equal(await form.$eval('#picked', (e: any) => e.textContent), 'Pay now')
-  // The picture opens to choose between the element and the page.
-  assert.equal(await form.$eval('#shot-tabs', (e: any) => e.hidden), true)
-  await form.click('#thumb')
-  assert.equal(await form.$eval('#shot-tabs', (e: any) => e.children.length), 2)
-  await form.click('#thumb')
   // Voice typing without a microphone says so in words and leaves the text alone.
   await form.type('#desc', 'Pay does nothing')
   await form.click('[name=kind][value=bug] + span')
   // Nothing is folded away, and there is no title to think of.
   assert.equal(await form.$('details, #title'), null)
-  for (const id of ['#priority', '#inc-html', '#inc-errors']) assert.ok(await form.$eval(id, (e: any) => e.getClientRects().length > 0), id)
-  assert.match(await form.$eval('#inc-errors-text', (e: any) => e.textContent), /1 page error$/)
+  for (const id of ['#priority', '#pick', '#attach']) assert.ok(await form.$eval(id, (e: any) => e.getClientRects().length > 0), id)
   // Opened as a page of its own it is not on the site it says it is, and the worker will not
   // take its word for where a ticket came from.
   await form.click('#submit')
@@ -238,7 +231,16 @@ test('on a site the project supports, the real button picks an element and the r
   })()
   await frame.waitForFunction(`document.getElementById('where').textContent.length > 0`, { timeout: 10000 })
   assert.equal(await frame.$eval('#name-row', (e: any) => e.hidden), true, 'a signed-in person is not asked their name')
-  assert.match(await frame.$eval('#picked', (e: any) => e.textContent), /Pay now/)
+  assert.match(await frame.$eval('.pick-name', (e: any) => e.textContent), /Pay now/)
+  // The picture opens to choose between the element and the page.
+  await frame.click('.thumb')
+  assert.deepEqual(await frame.$$eval('.tabs button', (e: any[]) => e.map((b) => b.textContent)), ['Element', 'Page'])
+  // The form grows and shrinks around it, a moment later: aim after that.
+  await new Promise((r) => setTimeout(r, 500))
+  await frame.click('.thumb')
+  await frame.waitForFunction(`!document.querySelector('.tabs')`, { timeout: 5000 })
+  await new Promise((r) => setTimeout(r, 500))
+  assert.ok(await frame.$eval('#inc-html', (e: any) => e.getClientRects().length > 0))
   // The frame is as tall as the form, never taller than the window, and the button stays in reach.
   const fits = () => frame.evaluate(`(() => { const r = document.getElementById('submit').getBoundingClientRect(); return { h: innerHeight, inside: r.top >= 0 && r.bottom <= innerHeight } })()`)
   await new Promise((r) => setTimeout(r, 400))
@@ -435,6 +437,167 @@ test('two projects on one site: the form says which, follows the address, asks w
   f = await openForm('/')
   assert.equal(f.chosen, 'Payments', 'the one last filed to from here')
   await f.page.close()
+})
+
+test('several elements, on one page and on another, go in one ticket that outlives the page', skip, async () => {
+  const site = `localhost:${PAGE_PORT}`
+  await api('/api/qa.domains.set', { projectId, sites: [SITE, site] })
+  const ctl = await browser.newPage()
+  await ctl.goto(ext('src/panel/panel.html'))
+  await ctl.evaluate(`chrome.runtime.sendMessage({ t: 'panel.qa.sync' })`)
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1000, height: 700 })
+  const formOf = async (p: any) => {
+    let f: any
+    for (let i = 0; i < 80 && !(f = p.frames().find((x: any) => x.url().includes('/src/qa/composer.html'))); i++) await new Promise((r) => setTimeout(r, 100))
+    assert.ok(f, 'the form is open')
+    await f.waitForFunction(`document.getElementById('where').textContent.length > 0`)
+    return f
+  }
+  const point = async (selector: string) => {
+    for (let i = 0; i < 40 && !(await boxOf(page, 'pick')); i++) await new Promise((r) => setTimeout(r, 100))
+    await page.$eval(selector, (e: Element) => e.scrollIntoView({ block: 'center' }))
+    const b = await page.$eval(selector, (e: Element) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+    await page.mouse.move(b.x, b.y)
+    await page.mouse.click(b.x, b.y)
+  }
+  const names = (f: any) => f.$$eval('#pick-list li', (e: any[]) => e.map((li) => [li.querySelector('em')?.textContent ?? '', li.querySelector('.pick-name').textContent, li.querySelector('.thumb small')?.textContent ?? '']))
+  const listed = (f: any, n: number) => f.waitForFunction(`document.querySelectorAll('#pick-list li').length === ${n}`, { timeout: 10000 })
+  const more = async (f: any) => {
+    await f.waitForFunction(`Math.abs(innerHeight - Math.min(676, document.getElementById('form').offsetHeight)) < 2`, { timeout: 5000 })
+    await new Promise((r) => setTimeout(r, 300))
+    await f.click('#pick')
+  }
+
+  await page.goto(`http://${site}/long/a?token=x`)
+  await page.bringToFront()
+  await click(page, 'bubble')
+  await click(page, 'item', 0)
+  await point('#top')
+  let form = await formOf(page)
+  await form.type('#desc', 'These three do not match')
+  await form.select('#priority', 'high')
+  await form.select('#project', projectId)
+  await (await form.$('#file-input')).uploadFile((() => { const f = join(mkdtempSync(join(tmpdir(), 'atelier-keep-')), 'notes.txt'); writeFileSync(f, 'kept'); return f })())
+  await form.waitForFunction(`document.querySelectorAll('#file-list li').length === 1`)
+  assert.deepEqual(await names(form), [['', 'Top', '']], 'one is not numbered')
+  await more(form)
+  await point('#near')
+  await listed(form, 2)
+  await more(form)
+  await point('#far')
+  await listed(form, 3)
+  assert.deepEqual(await names(form), [['1', 'Top', ''], ['2', 'Near', ''], ['3', 'Far', '']])
+  if (process.env.SHOTS) { await new Promise((r) => setTimeout(r, 500)); await page.screenshot({ path: join(process.env.SHOTS, 'elements.png') }) }
+
+  // Another page, loaded from nothing: the ticket is still there, words, file and all.
+  await page.goto(`http://${site}/long/b`)
+  form = await formOf(page)
+  await listed(form, 3)
+  assert.equal(await form.$eval('#desc', (e: any) => e.value), 'These three do not match')
+  assert.equal(await form.$eval('#priority', (e: any) => e.value), 'high')
+  assert.equal(await form.$eval('#project', (e: any) => e.value), projectId)
+  assert.match(await form.$eval('#file-list', (e: any) => e.textContent), /notes\.txt/)
+  await more(form)
+  await point('#near')
+  await listed(form, 4)
+  assert.deepEqual((await names(form)).map((n: string[]) => n[2]), ['/long/a', '/long/a', '/long/a', '/long/b'])
+  // Taken off, it is off the picture and the numbers close up.
+  await more(form)
+  await point('#far')
+  await listed(form, 5)
+  await form.click('#pick-list li:nth-child(4) .fdel')
+  await listed(form, 4)
+  assert.deepEqual((await names(form)).map((n: string[]) => n.slice(0, 2)), [['1', 'Top'], ['2', 'Near'], ['3', 'Far'], ['4', 'Far']])
+  if (process.env.SHOTS) { await new Promise((r) => setTimeout(r, 500)); await page.screenshot({ path: join(process.env.SHOTS, 'pages.png') }) }
+  await form.waitForFunction(`Math.abs(innerHeight - Math.min(676, document.getElementById('form').offsetHeight)) < 2`, { timeout: 5000 })
+  await new Promise((r) => setTimeout(r, 400))
+  const before = (await api('/api/tickets.list', { projectId })).result.total
+  await form.click('#submit')
+  for (let i = 0; i < 60 && (await api('/api/tickets.list', { projectId })).result.total === before; i++) await new Promise((r) => setTimeout(r, 150))
+  const t = (await api('/api/tickets.get', { projectId, id: (await api('/api/tickets.list', { projectId, text: 'do not match' })).result.tickets[0].ref })).result
+  assert.equal(t.description, 'These three do not match')
+  assert.equal(t.url, `http://${site}/long/a?token=x`, 'the page it began on, not the one it was filed from')
+  assert.equal(t.pageTitle, '/long/a?token=x')
+  assert.deepEqual(t.elements.map((e: any) => [e.name, new URL(e.url).pathname]), [['Top', '/long/a'], ['Near', '/long/a'], ['Far', '/long/a'], ['Far', '/long/b']])
+  assert.equal(t.selection.name, 'Top')
+  assert.deepEqual(t.screenshots.map((s: any) => [s.role, s.path ?? s.element]), [['element', 0], ['element', 1], ['element', 2], ['element', 3], ['page', '/long/a'], ['page', '/long/b']])
+  assert.deepEqual(t.errors.map((e: any) => [e.message, e.page]), [['from /long/a', '/long/a'], ['from /long/b', '/long/b']])
+  assert.deepEqual(t.files.map((f: any) => f.name), ['notes.txt'])
+  const { getAsset } = await import('../src/db/repo.ts')
+  assert.deepEqual(t.screenshots.slice(4).map((s: any) => getAsset(s.assetId)!.description), ['/long/a', '/long/b'])
+
+  // One picture of the first page has all three with their outlines, and leaves out what lies between.
+  const read = async (id: string) => {
+    const b64 = Buffer.from(await (await fetch(`${BASE}/asset/${id}`, { headers: { cookie } })).arrayBuffer())
+    if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `page-${id.slice(0, 4)}.jpg`), b64)
+    return ctl.evaluate(`(async () => {
+      const bmp = await createImageBitmap(await (await fetch('data:image/jpeg;base64,${b64.toString('base64')}')).blob())
+      const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d'); g.drawImage(bmp, 0, 0)
+      const d = g.getImageData(0, 0, c.width, c.height).data
+      const near = (i, r, gg, b) => Math.abs(d[i] - r) < 60 && Math.abs(d[i + 1] - gg) < 60 && Math.abs(d[i + 2] - b) < 60
+      const n = { green: 0, yellow: 0, blue: 0, red: 0 }
+      const reds = new Set()
+      for (let i = 0; i < d.length; i += 4) {
+        if (near(i, 0, 255, 0)) n.green++
+        else if (near(i, 255, 255, 0)) n.yellow++
+        else if (near(i, 0, 0, 255)) n.blue++
+        else if (near(i, 229, 72, 77)) { n.red++; reds.add(Math.floor(i / 4 / c.width / 100)) }
+      }
+      return { w: c.width, h: c.height, ...n, redRows: [...reds].length }
+    })()`)
+  }
+  const a = await read(t.screenshots[4].assetId)
+  assert.ok(a.green > 5000 && a.yellow > 5000 && a.blue > 5000 && a.red > 1000, JSON.stringify(a))
+  assert.ok(a.h > 1000 && a.h < 2200, `the stretch between is left out: ${JSON.stringify(a)}`)
+  const b = await read(t.screenshots[5].assetId)
+  assert.ok(b.blue > 5000 && !b.green && !b.yellow, `what was taken off is not on it: ${JSON.stringify(b)}`)
+
+  // Filed, it is gone: the next page opens with no form. Closed by the person, the same.
+  await page.goto(`http://${site}/long/a`)
+  await click(page, 'bubble')
+  assert.equal(page.frames().length, 1)
+  await click(page, 'item', 0)
+  await point('#top')
+  form = await formOf(page)
+  await form.type('#desc', 'Half a thought')
+  await new Promise((r) => setTimeout(r, 500))
+
+  // In a second tab the ticket can go on there, and leaves the first.
+  const other = await browser.newPage()
+  await other.setViewport({ width: 1000, height: 700 })
+  await other.goto(`http://${site}/long/b`)
+  await other.bringToFront()
+  await click(other, 'bubble')
+  await click(other, 'item', 2)
+  const there = await formOf(other)
+  assert.equal(await there.$eval('#desc', (e: any) => e.value), 'Half a thought')
+  for (let i = 0; i < 30 && page.frames().length > 1; i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(page.frames().length, 1, 'one form, not two')
+  await there.waitForFunction(`document.activeElement?.id === 'desc'`)
+  await there.focus('#desc')
+  await other.keyboard.press('Escape')
+  for (let i = 0; i < 30 && other.frames().length > 1; i++) await new Promise((r) => setTimeout(r, 100))
+  await other.reload()
+  await click(other, 'bubble')
+  assert.equal(other.frames().length, 1, 'closed is closed')
+  await other.close()
+  await page.close()
+
+  // The board says which page is which, and numbers what was pointed at.
+  const board = await browser.newPage()
+  await board.setViewport({ width: 1200, height: 1500 })
+  const [cn, cv] = cookie.split(';')[0]!.split('=')
+  await board.setCookie({ name: cn, value: cv, url: BASE })
+  const boardErrors = errors(board)
+  await board.goto(`${BASE}/#tickets/${t.ref}`)
+  await board.waitForSelector('.tkd-one', { timeout: 15000 })
+  assert.deepEqual(await board.$$eval('.tk-shots span', (e: any[]) => e.map((x) => x.textContent)), ['1. Top', '2. Near', '3. Far', '4. Far', '/long/a', '/long/b'])
+  assert.deepEqual(await board.$$eval('.tkd-one .tkd-n', (e: any[]) => e.map((x) => x.textContent)), ['1', '2', '3', '4'])
+  if (process.env.SHOTS) { await board.evaluate(`document.querySelector('.tkd-one').scrollIntoView({ block: 'end' })`); await new Promise((r) => setTimeout(r, 400)); await board.screenshot({ path: join(process.env.SHOTS, 'board-elements.png') }) }
+  assert.deepEqual(boardErrors, [])
+  await board.close()
+  await ctl.close()
 })
 
 test('what an agent says shows on the toolbar and as a notification, once, and goes when it is read', skip, async () => {

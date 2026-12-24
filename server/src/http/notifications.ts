@@ -18,7 +18,7 @@ export function noticesFor(accountId: string, opts: { unread?: boolean } = {}) {
     return {
       id: n.id, projectId: n.projectId, project: p?.name ?? '', path: p?.owner ? `${p.owner}/${p.slug}` : '',
       ticketId: n.ticketId, ref: `T-${n.number}`, title: displayTitle(n).text,
-      message: n.message, by: n.by, createdAt: n.createdAt, read: n.read,
+      message: n.message, by: n.by, createdAt: n.createdAt, read: n.read, reply: n.reply,
     }
   })
 }

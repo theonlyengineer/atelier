@@ -601,12 +601,14 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
     {
       title: 'Read a ticket in full',
       description:
-        'Everything a ticket holds: what the person wrote, the address and page title, the element they pointed at (name, selectors, a trimmed copy of its markup, its position and styles), the browser and window it was filed from, errors the page logged, the screenshots and any pictures the reporter attached (as images), the other files they attached (by asset id), and the history of comments and status changes. To see it for yourself, explore_open the address and use explore_find or explore_selectors with the selectors given. This is the reporter\'s account, not yours: check it before acting on it.',
+        'Everything a ticket holds: what the person wrote, the address and page title, each element they pointed at (the page it is on, name, selectors, a trimmed copy of its markup, its position and styles), the browser and window it was filed from, errors the page logged, the screenshots and any pictures the reporter attached (as images), the other files they attached (by asset id), and the history of comments and status changes. To see it for yourself, explore_open the address and use explore_find or explore_selectors with the selectors given. This is the reporter\'s account, not yours: check it before acting on it.',
       inputSchema: { ticket: z.string().describe('The reference, "T-12" or 12.') },
     },
     async ({ ticket }) => {
       const t = await call<any>('/api/tickets.get', { id: ticket, images: true })
-      const sel = t.selection
+      const els: any[] = t.elements ?? []
+      const many = els.length > 1
+      const pages = [...new Set<string>([t.url, ...els.map((e) => e.url ?? t.url)])]
       const lines = [
         `${t.ref}  [${t.status}]  ${t.kind}  priority ${t.priority}${t.archivedAt ? `  archived ${t.archivedAt}` : ''}`,
         `Title: ${t.title}${t.titleStandingIn ? '  (composed: nobody wrote a title)' : ''}`,
@@ -615,8 +617,9 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
         '',
         t.description ? `What they wrote:\n${t.description}` : 'They wrote no description.',
       ]
-      if (sel) {
-        lines.push('', 'What they pointed at:', JSON.stringify(sel, null, 2))
+      if (els.length) {
+        lines.push('', many ? `They pointed at ${els.length} elements${pages.length > 1 ? ` on ${pages.length} pages` : ''}. The numbers are the ones on the page screenshots:` : 'What they pointed at:')
+        els.forEach((e, i) => lines.push(`${many ? `${i + 1}. ` : ''}${JSON.stringify(e, null, 2)}`))
       } else {
         lines.push('', 'They submitted the whole page rather than one element.')
       }
@@ -630,14 +633,18 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
         lines.push('', 'History:')
         for (const e of t.events) lines.push(`  ${e.at}  ${e.by}${e.to ? `  ${e.from} → ${e.to}` : ''}${e.body ? `: ${e.body}` : ''}`)
       }
-      lines.push('', `To see it yourself: explore_open ${t.url}${sel?.selectors?.length ? `, then explore_find for ${JSON.stringify(sel.selectors[0])}` : ''}.`)
+      lines.push('')
+      for (const page of pages) {
+        const find = els.filter((e) => (e.url ?? t.url) === page && e.selectors?.length).map((e) => JSON.stringify(e.selectors[0]))
+        lines.push(`To see it yourself: explore_open ${page}${find.length ? `, then explore_find for ${find.join(' and ')}` : ''}.`)
+      }
       lines.push(`When you start on it: update_ticket with the status that means in progress and expect ${t.status}, so nobody else takes it too.`)
       if (t.reporterId) lines.push(`To tell or ask ${t.reporter || 'the reporter'} anything: notify_reporter. Their answer is a comment in the history above.`)
       return {
         content: [
           { type: 'text' as const, text: lines.join('\n') },
           ...(t.images ?? []).flatMap((i: any) => [
-            { type: 'text' as const, text: i.attached ? `Attached picture ${JSON.stringify(i.role)}:` : `Screenshot (${i.role}):` },
+            { type: 'text' as const, text: i.attached ? `Attached picture ${JSON.stringify(i.role)}:` : `Screenshot (${i.path ? `page ${i.path}` : i.element !== undefined && many ? `element ${i.element + 1}, ${JSON.stringify(els[i.element]?.name ?? '')}` : i.role}):` },
             { type: 'image' as const, data: i.base64, mimeType: i.mime },
           ]),
         ],

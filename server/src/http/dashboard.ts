@@ -276,6 +276,9 @@ ${ICON_LINKS}
   .nt-bar{display:flex;justify-content:flex-end;margin:0 0 10px;max-width:760px}
   .nts{list-style:none;margin:0;padding:0;max-width:760px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
   .nts li + li{border-top:1px solid var(--line)}
+  .nt-foot{padding:0 16px 14px 36px}
+  .nt-foot .mine{margin:0;padding:8px 12px;border-left:2px solid var(--line);color:var(--dim);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .nt-foot .acts{display:flex;gap:8px}
   .nt{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:8px 1fr auto;gap:4px 12px;width:100%;padding:14px 16px}
   .nt:hover{background:var(--sunk)}
   .nt:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:14px}
@@ -524,6 +527,8 @@ ${ICON_LINKS}
   .tkd-sec{margin-top:26px}
   .tkd-sec h3,.tkd-more h4{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:0 0 9px;font-weight:700}
   .tkd-more h4{margin-top:18px}
+  .tkd-one + .tkd-one{margin-top:12px}
+  .tkd-n{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent,#1b1210);font-size:11px;font-weight:700}
   .tk-say{display:block;width:100%;box-sizing:border-box;margin-bottom:8px;padding:10px 12px;resize:vertical;font:inherit;color:var(--text);background:var(--sunk);border:1px solid var(--line);border-radius:10px}
   .tk-detail .desc{white-space:pre-wrap;font-size:15px;line-height:1.6;background:var(--sunk);border-radius:12px;padding:14px 16px}
   .tk-shots{display:grid;gap:12px}
@@ -1513,6 +1518,8 @@ let openProject = null
 let openApp = null
 /* The ticket the Tickets tab is showing, by its T-number, also in the URL. */
 let openTicket = null
+// Came to answer it: the last thing said and the box to answer in are what to show.
+let toAnswer = false
 /* Whether that tab is on the archive rather than the board. A ticket opened from either closes back to it. */
 let inArchive = false
 let latest = null
@@ -1569,6 +1576,7 @@ function readHash() {
   }
   if (raw === 'tickets' || raw.indexOf('tickets/') === 0) {
     openTicket = raw.slice('tickets/'.length) || null
+    if (openTicket && openTicket.slice(-6) === '/reply') { openTicket = openTicket.slice(0, -6); toAnswer = true }
     if (openTicket === 'archive') { openTicket = null; inArchive = true }
     else if (!openTicket) inArchive = false
     openWorkflow = null
@@ -1961,13 +1969,15 @@ function renderTicketDetail() {
   if (!open) { tk.focused = null; return paint(el, '') }
   const close = '<button class="tk-close" id="tk-close" type="button" aria-label="Close">&times;</button>'
   if (!t) return paint(el, close + '<p class="muted">Loading&hellip;</p>')
-  const sel = t.selection
-  const first = sel && sel.selectors && sel.selectors[0]
+  const els = t.elements || [], many = els.length > 1
+  const pageOf = (u) => { try { const x = new URL(u); return x.pathname + (/^#!?\\//.test(x.hash) ? x.hash.split('?')[0] : '') } catch (e) { return '' } }
+  const pages = els.map(e => e.url || t.url).filter((u, i, all) => all.indexOf(u) === i)
   const rows = (o) => Object.keys(o || {}).filter(k => o[k] !== null && o[k] !== '' && o[k] !== undefined).map(k =>
     '<dt>' + esc(k) + '</dt><dd>' + esc(typeof o[k] === 'object' ? JSON.stringify(o[k]) : String(o[k])) + '</dd>').join('')
   const errs = (t.errors || []).map(e => '<li><code>' + esc(typeof e === 'string' ? e : ((e.kind || '') + ' ' + (e.message || JSON.stringify(e))).trim()) + '</code></li>').join('')
   const shots = (t.screenshots || []).map(x =>
-    '<a href="/asset/' + esc(x.assetId) + '" target="_blank" rel="noopener"><img alt="' + esc(x.role) + ' screenshot" src="/asset/' + esc(x.assetId) + '"><span>' + esc(x.role) + '</span></a>').join('')
+    { const says = x.path || (many && els[x.element] ? (x.element + 1) + '. ' + (els[x.element].name || els[x.element].tag) : x.role)
+      return '<a href="/asset/' + esc(x.assetId) + '" target="_blank" rel="noopener"><img alt="' + esc(says) + ' screenshot" src="/asset/' + esc(x.assetId) + '"><span>' + esc(says) + '</span></a>' }).join('')
   // A picture or a document opens; anything else is saved, under the name it was given.
   const files = (t.files || []).map(f => {
     const kind = kindOf(f.mime), src = '/asset/' + esc(f.assetId), opens = kind !== 'file' && kind !== 'text'
@@ -1982,6 +1992,9 @@ function renderTicketDetail() {
     (e.body ? '<div class="say">' + esc(e.body) + '</div>' : '') + '</div></li>').join('')
   let where = t.url
   try { const u = new URL(t.url); where = u.host + (u.pathname === '/' ? '' : u.pathname) } catch (e) {}
+  // The last word is an agent's: what is written here answers it.
+  const last = (t.events || []).filter(e => e.body).pop(), asked = !!last && last.byKind === 'agent'
+  const say = asked ? 'Reply to ' + esc(last.by) : 'Add a comment'
   // The box survives a redraw: a new comment or a minute passing must not eat what is being typed.
   const box = $('tk-say')
   if (box) tk.say = { ref: box.dataset.ref, text: box.value, from: box.selectionStart, to: box.selectionEnd, on: document.activeElement === box }
@@ -1997,19 +2010,23 @@ function renderTicketDetail() {
     (t.description ? '<section class="tkd-sec"><h3>What they wrote</h3><div class="desc">' + esc(t.description) + '</div></section>' : '') +
     (shots ? '<section class="tkd-sec"><h3>Screenshots</h3><div class="tk-shots">' + shots + '</div></section>' : '') +
     (files ? '<section class="tkd-sec"><h3>Files</h3><div class="tkfs">' + files + '</div></section>' : '') +
-    (sel ? '<section class="tkd-sec"><h3>What they pointed at</h3><p class="tkd-el"><b>' + esc(sel.name || sel.tag) + '</b> <span class="muted">&lt;' + esc(sel.tag) + '&gt;</span></p>' +
-      (first ? '<code class="tkd-sel">' + esc(first.css) + '</code>' : '') + '</section>' : '') +
+    (els.length ? '<section class="tkd-sec"><h3>What they pointed at</h3>' + els.map((e, i) => {
+      const first = e.selectors && e.selectors[0]
+      return '<div class="tkd-one"><p class="tkd-el">' + (many ? '<span class="tkd-n">' + (i + 1) + '</span> ' : '') + '<b>' + esc(e.name || e.tag) + '</b> <span class="muted">&lt;' + esc(e.tag) + '&gt;</span>' +
+        (pages.length > 1 ? ' <a href="' + esc(e.url || t.url) + '" target="_blank" rel="noopener">' + esc(pageOf(e.url || t.url)) + '</a>' : '') + '</p>' +
+        (first ? '<code class="tkd-sel">' + esc(first.css) + '</code>' : '') + '</div>'
+    }).join('') + '</section>' : '') +
     '<section class="tkd-sec"><h3>Activity</h3><ul class="tkd-feed">' +
       '<li><span class="dot"></span><div><div><b>' + esc(t.reporter || 'someone') + '</b> filed it <span class="at">' + ago(t.createdAt) + '</span></div></div></li>' + activity + '</ul>' +
-      (t.canComment ? '<form id="tk-comment" style="margin-top:14px"><textarea id="tk-say" class="tk-say" data-ref="' + esc(t.ref) + '" rows="3" maxlength="20000" placeholder="Add a comment" aria-label="Add a comment"></textarea>' +
-        '<button type="submit" class="btn primary">Comment</button></form>' : '') + '</section>' +
+      (t.canComment ? '<form id="tk-comment" style="margin-top:14px"><textarea id="tk-say" class="tk-say" data-ref="' + esc(t.ref) + '" rows="3" maxlength="20000" placeholder="' + say + '" aria-label="' + say + '"></textarea>' +
+        '<button type="submit" class="btn primary">' + (asked ? 'Reply' : 'Comment') + '</button></form>' : '') + '</section>' +
     '<details class="tkd-more"><summary>Technical details</summary>' +
       (errs ? '<h4>Errors the page logged</h4><ul class="tkd-errs">' + errs + '</ul>' : '') +
-      (sel && sel.selectors && sel.selectors.length ? '<h4>Selectors</h4>' + sel.selectors.map(x => '<div class="tk-sel"><code>' + esc(x.css) + '</code><span class="muted">' + x.matches + ' match' + (x.matches === 1 ? '' : 'es') + '</span></div>').join('') : '') +
-      (sel && sel.rect ? '<h4>Size and place</h4><p class="muted">' + sel.rect.w + '&times;' + sel.rect.h + ' at ' + sel.rect.x + ',' + sel.rect.y + '</p>' : '') +
-      (sel && sel.component ? '<h4>Component</h4><p class="muted">' + esc(JSON.stringify(sel.component)) + '</p>' : '') +
-      (sel && sel.html ? '<h4>Markup</h4><pre>' + esc(sel.html) + '</pre>' : '') +
-      (sel && sel.styles ? '<h4>Styles</h4><pre>' + esc(JSON.stringify(sel.styles, null, 2)) + '</pre>' : '') +
+      els.map((sel, i) => (many ? '<h4>' + (i + 1) + '. ' + esc(sel.name || sel.tag) + '</h4>' : '') + (sel.selectors && sel.selectors.length ? '<h4>Selectors</h4>' + sel.selectors.map(x => '<div class="tk-sel"><code>' + esc(x.css) + '</code><span class="muted">' + x.matches + ' match' + (x.matches === 1 ? '' : 'es') + '</span></div>').join('') : '') +
+      (sel.rect ? '<h4>Size and place</h4><p class="muted">' + sel.rect.w + '&times;' + sel.rect.h + ' at ' + sel.rect.x + ',' + sel.rect.y + '</p>' : '') +
+      (sel.component ? '<h4>Component</h4><p class="muted">' + esc(JSON.stringify(sel.component)) + '</p>' : '') +
+      (sel.html ? '<h4>Markup</h4><pre>' + esc(sel.html) + '</pre>' : '') +
+      (sel.styles ? '<h4>Styles</h4><pre>' + esc(JSON.stringify(sel.styles, null, 2)) + '</pre>' : '')).join('') +
       '<h4>Where it was filed from</h4><dl class="tkd-kv">' + rows(Object.assign({ page: t.pageTitle }, t.env)) + '</dl>' +
     '</details>' +
     (t.canDelete ? '<p style="margin-top:20px"><button type="button" class="btn danger" id="tk-delete">Delete ticket</button></p>' : ''))
@@ -2020,6 +2037,11 @@ function renderTicketDetail() {
   }
   // Opening the drawer puts the reader in it, once, so Escape and Tab work from there.
   if (tk.focused !== openTicket) { tk.focused = openTicket; el.focus() }
+  if (toAnswer) {
+    toAnswer = false
+    history.replaceState(null, '', '#tickets/' + encodeURIComponent(openTicket))
+    if (now) { now.scrollIntoView({ block: 'end' }); now.focus({ preventScroll: true }) }
+  }
 }
 
 document.addEventListener('submit', async (e) => {
@@ -2038,7 +2060,8 @@ document.addEventListener('submit', async (e) => {
   button.disabled = false
 })
 
-function goTicket(ref) {
+function goTicket(ref, answer) {
+  toAnswer = !!answer
   openTicket = ref; tk.detail = null
   goTab('tickets')
   renderTickets()
@@ -3046,21 +3069,63 @@ function renderNotices() {
   setBadge('notifications', n, '')
   $('tab-notifications').setAttribute('aria-label', n ? 'Notifications, ' + n + ' unread' : 'Notifications')
   $('nt-bar').hidden = !n
+  // What is being written survives a redraw, as in a ticket's own box.
+  const box = $('nt-say')
+  if (box && answering) Object.assign(answering, { text: box.value, from: box.selectionStart, to: box.selectionEnd, on: document.activeElement === box })
+  const foot = (x) => answering && answering.id === x.id
+    ? '<form id="nt-answer"><textarea id="nt-say" class="tk-say" rows="3" maxlength="20000" placeholder="Reply to ' + esc(x.by) + '" aria-label="Reply to ' + esc(x.by) + '"></textarea>' +
+        '<div class="acts"><button type="submit" class="btn primary">Send</button><button type="button" class="btn" id="nt-cancel">Cancel</button></div></form>'
+    : (x.reply ? '<p class="mine"><b>You:</b> ' + esc(x.reply) + '</p>' : '<button type="button" class="btn" data-answer="' + esc(x.id) + '" aria-label="Reply about ' + esc(x.title) + '">Reply</button>')
   paint($('notices'), all.length
     ? '<ul class="nts">' + all.map(x => '<li><button type="button" class="nt' + (x.read ? '' : ' unread') + '" data-notice="' + esc(x.id) + '"><i></i>' +
         '<b>' + esc(x.title) + '</b><time title="' + esc(tkWhen(x.createdAt)) + '">' + ago(x.createdAt) + '</time>' +
-        '<p>' + esc(x.message) + '</p><small>' + esc([x.ref, x.project, x.by].join(' · ')) + (x.read ? '' : '<span class="sr"> Unread</span>') + '</small></button></li>').join('') + '</ul>'
-    : '<div class="empty"><b>No notifications</b>When an agent has a question or news about a ticket you filed, it shows up here.</div>')
+        '<p>' + esc(x.message) + '</p><small>' + esc([x.ref, x.project, x.by].join(' · ')) + (x.read ? '' : '<span class="sr"> Unread</span>') + '</small></button>' +
+        '<div class="nt-foot">' + foot(x) + '</div></li>').join('') + '</ul>'
+    : '<div class="empty"><b>No notifications</b>When an agent has a question or news about a ticket you filed, it shows up here, and you can reply to it.</div>')
+  const now = $('nt-say')
+  if (now && now !== box) {
+    now.value = answering.text
+    if (answering.on) { now.focus(); now.setSelectionRange(answering.from, answering.to) }
+  }
   sawTicket()
 }
 
+/** The message being answered here, and what has been written so far. */
+let answering = null
+const noticeOf = (id) => (latest.notifications || []).filter(x => x.id === id)[0]
+
 $('notices').addEventListener('click', (e) => {
+  const on = e.target.closest('[data-answer]')
+  if (on || e.target.closest('#nt-cancel')) {
+    const was = answering && answering.id
+    answering = null
+    renderNotices()
+    if (on) { answering = { id: on.dataset.answer, text: '', from: 0, to: 0, on: true }; renderNotices() }
+    else { const back = document.querySelector('[data-answer="' + was + '"]'); if (back) back.focus() }
+    return
+  }
   const b = e.target.closest('[data-notice]')
-  const n = b && (latest.notifications || []).filter(x => x.id === b.dataset.notice)[0]
+  const n = b && noticeOf(b.dataset.notice)
   if (!n) return
   // Another project's ticket is at that project's own address.
-  if (!latest.activeProject || latest.activeProject.id !== n.projectId) return location.assign((n.path ? '/' + n.path : '/') + '#tickets/' + n.ref)
-  goTicket(n.ref)
+  if (!latest.activeProject || latest.activeProject.id !== n.projectId) return location.assign((n.path ? '/' + n.path : '/') + '#tickets/' + n.ref + '/reply')
+  goTicket(n.ref, true)
+})
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'nt-answer') return
+  e.preventDefault()
+  const box = $('nt-say'), n = noticeOf(answering.id), button = e.target.querySelector('[type=submit]')
+  const text = box.value.trim()
+  if (!text || !n) return box.focus()
+  button.disabled = true
+  try {
+    await post('/api/tickets.comment', { projectId: n.projectId, id: n.ticketId, body: text })
+    // Shown as said at once; the next frame says the same.
+    n.reply = text
+    for (const x of latest.notifications) if (x.ticketId === n.ticketId) x.read = true
+    if (answering && answering.id === n.id) { box.value = ''; answering = null }
+    renderNotices()
+  } catch (err) { button.disabled = false; tell('Could not send it', err.message) }
 })
 $('nt-all').onclick = async () => {
   try { await post('/api/notifications.seen', {}) } catch (err) { tell('Could not mark them as read', err.message) }
