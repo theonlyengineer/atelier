@@ -10,6 +10,7 @@
  *
  * On when ATELIER_GOOGLE_ID and ATELIER_GOOGLE_SECRET are set.
  */
+import { ICON_LINKS } from './icon.ts'
 import { PROJECT_PATH } from '../core/names.ts'
 import { createHash } from 'node:crypto'
 import * as accounts from '../db/accounts.ts'
@@ -162,7 +163,7 @@ export function redeem(code: unknown, verifier: unknown): accounts.Account | nul
 /** The phone's browser may refuse to open an app without a tap, so there is something to tap. */
 export const appPage = (to: string): string => {
   const href = to.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Atelier</title>` +
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Signed in · Atelier</title>${ICON_LINKS}` +
     `<meta http-equiv="refresh" content="0;url=${href}"><body style="font-family:sans-serif;display:grid;place-items:center;min-height:90vh">` +
     `<a href="${href}" style="background:#1f1d1a;color:#fff;padding:14px 22px;border-radius:10px;text-decoration:none">Return to Atelier</a></body></html>`
 }

@@ -15,7 +15,7 @@ export const slugify = (name: string) =>
 
 /** First words of addresses the server uses, or may reasonably want to. */
 export const RESERVED = [
-  'account', 'admin', 'api', 'apk', 'app', 'app-icon', 'app-upload', 'apps', 'asset', 'assets', 'auth', 'claude-hook', 'docs', 'events', 'extension',
+  'account', 'admin', 'api', 'apk', 'app', 'app-icon', 'favicon', 'icon', 'app-upload', 'apps', 'asset', 'assets', 'auth', 'claude-hook', 'docs', 'events', 'extension',
   'forgot', 'health', 'help', 'hook', 'invite', 'join', 'login', 'logout', 'mcp', 'new', 'privacy', 'project', 'project-import',
   'projects', 'reset', 'settings', 'setup', 'signin', 'signout', 'signup', 'static', 'terms', 'tickets', 'upload', 'verify', 'welcome',
 ]
