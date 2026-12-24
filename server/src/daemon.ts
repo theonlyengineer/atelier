@@ -43,6 +43,7 @@ import { setMailLog } from './mail.ts'
 import { privacyHtml } from './http/privacy.ts'
 import { appPage, finishGoogle, startGoogle } from './http/google.ts'
 import * as tickets from './db/tickets.ts'
+import { iconFile } from './http/icon.ts'
 import { PROJECT_PATH, projectPath } from './core/names.ts'
 import { TICKET_BODY } from './http/tickets.ts'
 import { askCards } from './http/asks.ts'
@@ -477,7 +478,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       caller = account ? { kind: 'account', account } : byToken ? { kind: 'agent', projectId: byToken.project.id, accountId: byToken.accountId } : null
     }
     const isPublic =
-      isPagePath(url.pathname) || url.pathname === '/privacy' || url.pathname.startsWith('/auth/google/') || url.pathname === '/extension.zip' || url.pathname.startsWith('/app-upload/') || accessFor(url.pathname) === 'public'
+      isPagePath(url.pathname) || url.pathname === '/privacy' || /^\/(favicon\.(svg|ico)|icon\.png)$/.test(url.pathname) || url.pathname.startsWith('/auth/google/') || url.pathname === '/extension.zip' || url.pathname.startsWith('/app-upload/') || accessFor(url.pathname) === 'public'
     const staleAccess = Boolean(accessToken) && !caller && url.pathname.startsWith('/api/') && !SIGNIN_ROUTES.has(url.pathname)
     if (accountsOn && !caller && (!isPublic || staleAccess)) {
       return json(res, 401, {
@@ -653,6 +654,12 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       return res.end(built.body)
     }
 
+    const icon = req.method === 'GET' ? iconFile(url.pathname) : null
+    if (icon) {
+      res.writeHead(200, { 'content-type': icon.type, 'content-length': icon.body.length, 'cache-control': 'public, max-age=86400' })
+      return res.end(icon.body)
+    }
+
     if (url.pathname === '/privacy' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       return res.end(privacyHtml())
@@ -705,6 +712,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<{ port: number; 
       const html = dashboardHtml(VERSION, {
         status, frame,
         app: url.pathname === '/' || Boolean(wanted),
+        path: url.pathname,
         missing: Boolean(named && !wanted),
         kind: url.pathname.startsWith('/account') ? 'account' : '',
       })

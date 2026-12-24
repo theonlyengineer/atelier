@@ -907,6 +907,11 @@ Anything drawn *on* a KPI tile uses `--on-tile-soft` / `--on-tile-cta` rather
 than a hardcoded black or white tint — those assumed a light tile and either
 vanished or glared once the tile was dark.
 
+**Every page has its own title and the icon** (Nizar's request, 2026-12-24). `setTitle()` in the dashboard is the one place the
+app's title is made: the thing on screen first, then its project, then Atelier, with the number of waiting questions in front. A
+sign-in or account page names itself through `openGate`, and the server sends a title that is right before any script runs
+(`firstTitle`). A new section goes in `TITLES`, a new page in `PAGE_TITLES`, and any page the server answers with carries `ICON_LINKS`.
+
 **The sidebar holds the sections of one project and nothing else.** The project
 switcher, the Projects link and the theme switch are in the header, because they
 are the frame everything below is read inside rather than places inside it. The

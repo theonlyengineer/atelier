@@ -34,6 +34,7 @@
  */
 
 import { PROJECT_PATH } from '../core/names.ts'
+import { ICON_LINKS } from './icon.ts'
 
 /** The dashboard is one document served at each of its pages. Sign-in, sign-up, setup and an invite
  *  each have an address of their own, so they can be linked, bookmarked and walked with Back. */
@@ -69,14 +70,27 @@ export function pageRedirect(url: URL, who: { accounts: boolean; signedIn: boole
 }
 
 /** What the page would otherwise have to ask for before it could draw the right thing. */
-export interface Start { status: unknown; frame: unknown; app: boolean; kind: string; missing?: boolean }
+export interface Start { status: unknown; frame: unknown; app: boolean; kind: string; missing?: boolean; path?: string }
+
+const PAGE_TITLES: Record<string, string> = {
+  signin: 'Sign in', signup: 'Create an account', setup: 'Set up', forgot: 'Reset your password', welcome: 'Welcome',
+  account: 'Account', join: 'Join a project', reset: 'New password', verify: 'Confirm your email',
+}
+
+/** The title before any script has run, which is also the one a link preview shows. The page then names its own section. */
+function firstTitle(start: Start): string {
+  const project = start.app ? (start.frame as { activeProject?: { name?: string } } | null)?.activeProject?.name : undefined
+  const name = start.missing ? 'Project not found' : (project ?? PAGE_TITLES[(start.path ?? '').split('/')[1] ?? ''])
+  return (name ? name + ' · ' : '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`) + 'Atelier'
+}
 
 export const dashboardHtml = (version: string, start: Start) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Atelier</title>
+<title>${firstTitle(start)}</title>
+${ICON_LINKS}
 <!-- Nothing is painted until the script at the end has drawn the page it belongs to. -->
 <link rel="expect" href="#drawn" blocking="render">
 <script>
@@ -1452,6 +1466,8 @@ const TITLES = {
    regardless. Deriving the visible tab from the data would snap the page back
    under the reader mid-sentence. */
 let currentTab = 'overview'
+/* Which sign-in or account page is up instead of the app, if one is. */
+let gateKind = null
 /* Which workflow the workflow tab is showing, by name — in the URL, so the
    extension popup can link straight to one. */
 let openWorkflow = null
@@ -1462,6 +1478,32 @@ let openApp = null
 /* The ticket the Tickets tab is showing, by its T-number, also in the URL. */
 let openTicket = null
 let latest = null
+
+/* What the browser tab says: how many questions wait, the thing on screen, its project, Atelier. The first words
+   are all a narrow tab shows, so what tells two tabs apart comes first. A sign-in or account page names itself. */
+function setTitle() {
+  if (gateKind) return
+  const here = latest && latest.activeProject
+  const said = latest ? (latest.asks || []).filter(a => a.status === 'open').length : 0
+  let page = TITLES[currentTab][0]
+  if (currentTab === 'workflow' && openWorkflow) page = openWorkflow
+  if (currentTab === 'tickets' && openTicket) {
+    const t = tk.detail && tk.detail.ref === openTicket ? tk.detail : null
+    page = openTicket + (t ? ' ' + t.title : '')
+  }
+  if (currentTab === 'apps' && openApp) {
+    const a = ((st.list && st.list.apps) || []).filter(x => x.package === openApp)[0]
+    page = a ? a.name : openApp
+  }
+  // The pages about projects are not inside the one on screen.
+  let scope = currentTab === 'projects' ? '' : here ? here.name : ''
+  if (currentTab === 'project') {
+    const p = shownProject()
+    scope = p ? p.name : ''
+    page = 'Project settings'
+  }
+  document.title = (said ? '(' + said + ') ' : '') + [page, scope, 'Atelier'].filter(Boolean).join(' · ')
+}
 
 /* The .mcp.json is fetched rather than rendered into the page, so no token sits
    in the HTML of every tab the dashboard is left open in. Declared up here with
@@ -1519,6 +1561,7 @@ function applyTab() {
   else stopTickets()
   if (currentTab === 'apps') openAppsTab()
   else stopApps()
+  setTitle()
 }
 
 function goTab(t, opts) {
@@ -1544,6 +1587,13 @@ const homePath = () => { const p = latest && latest.activeProject; return p && p
 /* The address is the project on screen, whoever is looking and however they got here. */
 function syncAddress() {
   if (location.pathname !== homePath()) history.replaceState(null, '', homePath() + location.hash)
+}
+
+/* The project whose settings are open. A link from before projects had owners names only the project: fine while one has that name. */
+function shownProject() {
+  const all = (latest && latest.projects) || []
+  const named = all.filter(x => x.slug === openProject)
+  return all.filter(x => fullName(x) === openProject)[0] || (named.length === 1 ? named[0] : null)
 }
 
 function goProject(p) {
@@ -1697,6 +1747,7 @@ function renderApps() {
   if (st.error) return paint($('store'), '<div class="empty"><b>Could not load the apps</b>' + esc(st.error) + '</div>')
   if (!l) return
   paint($('store'), openApp ? stDetail() : stList())
+  setTitle()
 }
 
 async function stAct(path, body) {
@@ -1786,6 +1837,7 @@ function tkMenu(c, i, n) {
 }
 
 function renderTickets() {
+  setTitle()
   const l = tk.list
   const cols = (l && l.statuses) || []
   const counts = (l && l.counts) || {}
@@ -2503,9 +2555,7 @@ function exportChoice(p) {
 
 function renderProjectPage() {
   const host = $('project-one')
-  // A link from before projects had owners names only the project: fine while one has that name.
-  const named = (latest.projects || []).filter(x => x.slug === openProject)
-  const p = (latest.projects || []).filter(x => fullName(x) === openProject)[0] || (named.length === 1 ? named[0] : null)
+  const p = shownProject()
   if (!p) {
     return paint(host, '<div class="empty"><b>No project called ' + esc(openProject || '') + '</b>' +
       'It may have been deleted or renamed.</div>')
@@ -2925,7 +2975,7 @@ function render(d) {
   // What an agent is waiting on a person for comes first, and is never behind a tab.
   const asked = (d.asks || []).filter(a => a.status === 'open')
   for (const a of asked.slice().reverse()) cards.unshift(askCard(a))
-  document.title = (asked.length ? '(' + asked.length + ') ' : '') + 'Atelier'
+  setTitle()
   paint($('attention'), cards.join(''))
   $('warnings-empty').hidden = cards.length > 0
   setBadge('warnings', cards.length, '')
@@ -4096,12 +4146,9 @@ document.addEventListener('click', async (e) => {
 /* ---------------------------------------------------------- accounts --- */
 
 let source = null
-let gateKind = null
 let inviteToken = ''
 let mailOn = false
 let googleOn = false
-
-const APP_TITLE = document.title
 
 /* Each of these screens is a page with an address (/signin, /signup, /setup, /join/<token>, /welcome),
    served by the daemon, so it can be linked, bookmarked and walked with Back and Forward.
@@ -4119,7 +4166,7 @@ function openGate(kind, html, title) {
 function closeGate() {
   gateKind = null
   document.body.classList.remove('authing')
-  document.title = APP_TITLE
+  setTitle()
   // Back at the app: its address is the project's, and its hash, not whichever page we were on.
   syncAddress()
 }
@@ -4237,7 +4284,7 @@ async function showInvite(status) {
   try { info = await post('/api/auth.inviteInfo', { token }) }
   catch (err) {
     openGate('invite', '<h1>This invite is not valid</h1><p>' + esc(err.message) + '</p>' +
-      '<div class="actions"><button class="btn primary" type="button" id="gate-go">Continue</button></div>', 'Invite')
+      '<div class="actions"><button class="btn primary" type="button" id="gate-go">Continue</button></div>', 'This invite is not valid')
     $('gate-go').type = 'button'
     $('gate-go').onclick = () => { inviteToken = ''; history.replaceState(null, '', '/'); boot() }
     return
@@ -4299,13 +4346,13 @@ async function showMailed(page, token) {
     if ((info.kind === 'reset') !== (page === 'reset')) throw new Error('this link is not valid any more')
   } catch (err) {
     openGate('mailed', '<h1>This link does not work</h1><p>It was already used, or it is too old.</p>' +
-      '<p class="gate-alt"><a href="' + (page === 'reset' ? '/forgot' : '/account') + '" data-page>Get a new one</a></p>', 'Link')
+      '<p class="gate-alt"><a href="' + (page === 'reset' ? '/forgot' : '/account') + '" data-page>Get a new one</a></p>', 'This link does not work')
     return
   }
   if (page === 'reset') {
     openGate('mailed', '<h1>Choose a new password</h1><p>For ' + esc(info.email) + '. Every other device is signed out.</p>' +
       '<input type="hidden" autocomplete="username" value="' + esc(info.email) + '">' +
-      field('g-pass', 'New password', 'password', 'autocomplete="new-password" required') + errLine + go('Change password'), 'New password')
+      field('g-pass', 'New password', 'password', 'autocomplete="new-password" required') + errLine + go('Change password'), 'Choose a new password')
     $('g-pass').focus()
     return gateForm(async () => {
       await post('/api/auth.reset', { token, password: $('g-pass').value })

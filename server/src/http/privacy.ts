@@ -2,12 +2,14 @@
  * What this server keeps about a person, at /privacy. Google asks for the address of such a page
  * before it lets everybody sign in. It says only what the code does: change it when that changes.
  */
+import { ICON_LINKS } from './icon.ts'
+
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 export function privacyHtml(): string {
   const contact = (process.env.ATELIER_CONTACT ?? '').trim()
   const reach = contact ? `<a href="mailto:${esc(contact)}">${esc(contact)}</a>` : 'an admin of your project'
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy · Atelier</title>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy · Atelier</title>${ICON_LINKS}
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:40px 20px;color:#1f1d1a;background:#f6f4f0}h1{font-size:26px}h2{font-size:17px;margin:26px 0 4px}p{margin:6px 0}a{color:inherit}@media(prefers-color-scheme:dark){body{color:#ece8e1;background:#171512}}</style></head><body>
 <h1>Privacy</h1>
 <p>Atelier records browser workflows, runs them for a team's coding agents, and carries that team's tickets and apps. This page is about what this server keeps.</p>

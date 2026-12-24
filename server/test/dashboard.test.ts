@@ -2760,3 +2760,53 @@ test('a page whose sign-in ends shows the login and asks for nothing more; a fai
   assert.deepEqual(seen, [])
   await page.close()
 })
+
+test('every page has a title that says what it is and where, and the icon', skip, async () => {
+  const a = accounts.createAccount('titles@example.com', 'Tia Tull', 'not-a-real-hash')
+  const p = accounts.createProjectFor(a.id, 'Web <Shop>')
+  accounts.setActiveFor(a.id, p.id)
+  const secret = accounts.openSession(a.id).secret
+  const B = `http://127.0.0.1:${PORT}`
+  const page = await openAsSession(secret, '/')
+  await page.waitForSelector('.kpi')
+  const title = (want: string) => page.waitForFunction(`document.title === ${JSON.stringify(want)}`, { timeout: 5000 })
+    .catch(async () => assert.equal(await page.title(), want))
+  await title('Overview · Web <Shop> · Atelier')
+  for (const t of ['Workflows', 'Runs', 'Assets', 'Apps', 'Tickets', 'Warnings', 'Connect']) {
+    await page.evaluate(`document.getElementById('tab-${t.toLowerCase()}').click()`)
+    await title(`${t} · Web <Shop> · Atelier`)
+  }
+  await page.evaluate(`document.getElementById('tab-projects').click()`)
+  await title('Projects · Atelier')
+  await page.evaluate(`goProject(latest.projects[0])`)
+  await title('Project settings · Web <Shop> · Atelier')
+  const { createTicket } = await import('../src/db/tickets.ts')
+  const t = createTicket({ projectId: p.id, kind: 'bug', priority: 'normal', title: '', description: 'Pay does nothing', url: 'https://x.test/', pageTitle: '', selection: null, env: {}, errors: [], screenshots: [], reporterId: a.id, reporter: 'Tia' } as any)
+  await page.evaluate(`location.hash = '#tickets/T-${t.number}'`)
+  await title(`T-${t.number} Pay does nothing · Web <Shop> · Atelier`)
+  await page.click('#tk-close')
+  await title('Tickets · Web <Shop> · Atelier')
+  // The account page keeps its own while the live stream goes on behind it.
+  await page.goto(`${B}/account`)
+  await title('Account · Atelier')
+  await new Promise((r) => setTimeout(r, 1200))
+  assert.equal(await page.title(), 'Account · Atelier')
+  await page.close()
+
+  // Before any script: what a link preview reads, and what the tab says while the page loads.
+  const sent = async (path: string, who?: string) => /<title>(.*?)<\/title>/.exec(await (await fetch(B + path, { headers: who ? { cookie: 'atelier_session=' + who } : {} })).text())![1]
+  assert.equal(await sent('/signin'), 'Sign in · Atelier')
+  assert.equal(await sent('/signup'), 'Create an account · Atelier')
+  assert.equal(await sent('/privacy'), 'Privacy · Atelier')
+  assert.equal(await sent('/tia-tull/web-shop', secret), 'Web &#60;Shop&#62; · Atelier')
+  assert.equal(await sent('/tia-tull/nothing', secret), 'Project not found · Atelier')
+
+  for (const path of ['/signin', '/privacy']) assert.match(await (await fetch(B + path)).text(), /rel="icon" href="\/favicon\.svg"/)
+  for (const [path, type] of [['/favicon.svg', 'image/svg+xml'], ['/favicon.ico', 'image/x-icon'], ['/icon.png', 'image/png']] as const) {
+    const r = await fetch(B + path)
+    assert.deepEqual([r.status, r.headers.get('content-type')], [200, type], path + ' without signing in')
+    const drawn = await openAsSession(null, '/privacy')
+    assert.ok(await drawn.evaluate(`new Promise((done) => { const i = new Image(); i.onload = () => done(i.naturalWidth > 0); i.onerror = () => done(false); i.src = '${path}' })`), path + ' is a picture')
+    await drawn.close()
+  }
+})
