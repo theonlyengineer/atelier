@@ -133,3 +133,13 @@ export function hostMatches(host: string, patterns: readonly string[]): boolean 
 export function toMatchPattern(pattern: string): string {
   return `*://${pattern.replace(/:\d+$/, '')}/*`
 }
+
+/** What every picture and file of a ticket is tagged with: the domain it was filed on, when it has one, and "Ticket". */
+export function ticketTags(url: string): string[] {
+  let host = ''
+  try {
+    host = new URL(url).hostname
+  } catch { /* a ticket without an address still has pictures */ }
+  const number = /^[\d.]+$/.test(host) || host.startsWith('[')
+  return [...(host && !number ? [host] : []), 'Ticket']
+}

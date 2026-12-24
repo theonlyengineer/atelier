@@ -897,7 +897,8 @@ export function assetsWithSha(sha256: string): number {
 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c)
 
-export const MAX_TAG_LENGTH = 40
+/** Long enough for a site's full name, which a ticket's files are tagged with. */
+export const MAX_TAG_LENGTH = 100
 export const MAX_TAGS_PER_ASSET = 20
 
 /** What a person typed, made fit to store: one line, no commas, trimmed. */

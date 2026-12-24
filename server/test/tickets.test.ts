@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { displayTitle, hostMatches, normalisePattern, normaliseSite, toMatchPattern, KINDS } from '../src/core/tickets.ts'
+import { displayTitle, hostMatches, normalisePattern, normaliseSite, ticketTags, toMatchPattern, KINDS } from '../src/core/tickets.ts'
 
 process.env.ATELIER_HOME = mkdtempSync(join(tmpdir(), 'atelier-tickets-'))
 const PORT = 7813
@@ -542,6 +542,53 @@ test('a board nobody arranged gets the new default columns; an arranged one, or 
   assert.deepEqual(JSON.parse(out.trim().split('\n').pop()!), {
     a: 'New,In Progress,Testing,Done,Closed', b: 'New,In progress,Blocked,Done,Closed,Archived', c: 'New',
     t: { status: 'In Progress', status_at: '2026-01-02T00:00:00.000Z', archived_at: null }, e: 'In Progress', days: 7,
+  })
+})
+
+/* ------------------------------------------------ what its files are tagged */
+
+test('a ticket is tagged with its domain when it has one', () => {
+  assert.deepEqual(ticketTags('https://App.Example.com:8443/cart?x=1'), ['app.example.com', 'Ticket'])
+  assert.deepEqual(ticketTags('http://192.168.1.4:3000/'), ['Ticket'], 'a number is not a name')
+  assert.deepEqual(ticketTags('http://[::1]/'), ['Ticket'])
+  assert.deepEqual(ticketTags(''), ['Ticket'])
+})
+
+test('the pictures and files of a ticket are tagged with its domain and Ticket', async () => {
+  const p = (await call('/api/projects.create', { name: 'Tagged files' }, admin)).result.project
+  const long = 'a-rather-long-name-for-a-customer-portal.staging.example.com'
+  await call('/api/qa.domains.set', { projectId: p.id, sites: ['app.example.com', long] }, admin)
+  const tagsOf = (t: any) => [...t.screenshots, ...t.files].map((f: any) => repo.getAsset(f.assetId)!.tags)
+  const files = [{ name: 'log.txt', mime: 'text/plain', base64: Buffer.from('hello').toString('base64') }]
+  const one = await call('/api/tickets.create', file({ projectId: p.id, files }), admin)
+  assert.equal(one.status, 200, one.error)
+  assert.deepEqual(tagsOf(one.result), [['app.example.com', 'Ticket'], ['app.example.com', 'Ticket']])
+  const two = await call('/api/tickets.create', file({ projectId: p.id, url: `https://${long}/` }), admin)
+  assert.deepEqual(tagsOf(two.result), [[long, 'Ticket']], 'the whole name')
+  await call('/api/tickets.create', file({ projectId: p.id, screenshots: [] }), admin)
+  assert.deepEqual(repo.listTags(p.id), [{ name: 'Ticket', count: 3 }, { name: 'app.example.com', count: 2 }, { name: long, count: 1 }])
+})
+
+test('files of tickets from before are tagged once, keeping what they had', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const script = `
+    process.env.ATELIER_HOME = ${JSON.stringify(mkdtempSync(join(tmpdir(), 'atelier-tagged-')))}
+    const index = await import(${JSON.stringify(new URL('../src/db/index.ts', import.meta.url).href)})
+    let db = index.open()
+    const at = new Date().toISOString()
+    db.prepare("INSERT INTO project (id, name, slug, token, created_at) VALUES ('p', 'p', 'p', 'p', ?)").run(at)
+    for (const [id, tags] of [['shot', '["hero"]'], ['file', '[]'], ['other', '[]']]) db.prepare("INSERT INTO asset (id, project_id, sha256, mime, bytes, tags, created_at) VALUES (?, 'p', ?, 'image/png', 1, ?, ?)").run(id, id, tags, at)
+    db.prepare("INSERT INTO tag (id, project_id, name, created_at) VALUES ('t', 'p', 'ticket', ?)").run(at)
+    db.prepare("INSERT INTO ticket (id, project_id, number, kind, title, url, screenshots, files, created_at, updated_at) VALUES ('k', 'p', 1, 'bug', 'x', 'https://app.example.com/x', ?, ?, ?, ?)").run('[{"assetId":"shot","role":"page"},{"assetId":"gone","role":"page"}]', '[{"assetId":"file","name":"a"}]', at, at)
+    db.exec("DELETE FROM meta WHERE key = 'ticket_tags'")
+    const again = () => { index.close(); db = index.open(); return Object.fromEntries(db.prepare('SELECT id, tags FROM asset').all().map((r) => [r.id, JSON.parse(r.tags)])) }
+    const first = again()
+    db.exec("UPDATE asset SET tags = '[]' WHERE id = 'file'")
+    console.log(JSON.stringify({ first, then: again().file }))
+  `
+  const out = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script], { encoding: 'utf-8' })
+  assert.deepEqual(JSON.parse(out.trim().split('\n').pop()!), {
+    first: { shot: ['hero', 'app.example.com', 'ticket'], file: ['app.example.com', 'ticket'], other: [] }, then: [],
   })
 })
 
