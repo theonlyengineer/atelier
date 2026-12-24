@@ -515,6 +515,14 @@ at the first is dropped without a word. The page script therefore waits for the 
 message came from. On submit the worker takes the address and title from the tab the form
 is in, not from the form, which any page can frame.
 
+**One site can be several projects, so the form always says which one, and never guesses** (Nizar's point, 2026-12-24). A site
+in the list may carry a part, `example.com/admin`. The part only decides which project a ticket *starts* on (`pickProject` in
+`qa/shared.js`): the closest part, then the host by name, then a wildcard; a tie goes to the project last filed to from that site in
+this browser, and with none the person must choose. Every project on the host stays selectable on every page of it, since a problem
+seen in one is often another's, so the button, the permission and the daemon's check look at the host alone. The daemon therefore
+sends both: `sites` as written and `domains`, their hosts, which is all an older extension knows; when one of those saves
+`domains`, the parts already there are kept.
+
 **A site is supported by the project's list, and permission to touch it is a click.**
 An admin keeps the list (the dashboard, or *Enable reporting on this site* in the popup); each
 person's browser must be *allowed* it, which only a click inside the extension can do, so the Sites

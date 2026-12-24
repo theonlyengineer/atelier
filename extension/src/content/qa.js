@@ -291,7 +291,7 @@
           item('pick', 'Select an element', 'Point at it, or drag a box', startPick),
           item('page', 'Report this page', 'The whole page as it is now', () => beginTicket(null)),
           h('div', { class: 'sep' }),
-          item('list', 'Tickets', info.unseen ? `${info.unseen} changed since you looked` : 'See what you filed and where it stands', async () => { await send({ t: 'qa.open', projectId: info.projects[0]?.id }) }),
+          item('list', 'Tickets', info.unseen ? `${info.unseen} changed since you looked` : 'See what you filed and where it stands', async () => { await send({ t: 'qa.open' }) }),
         ]
     menu = h('div', { class: 'menu', role: 'menu' }, kids)
     root.appendChild(menu)
@@ -642,7 +642,7 @@
       else if (m.t === 'done') {
         closeComposer()
         send({ t: 'qa.seen' })
-        toast(`${m.ref} filed`, { label: 'View', run: () => send({ t: 'qa.open', ref: m.ref, projectId: m.projectId }) })
+        toast(m.project ? `${m.ref} filed in ${m.project}` : `${m.ref} filed`, { label: 'View', run: () => send({ t: 'qa.open', ref: m.ref, projectId: m.projectId }) })
       }
     }
     addEventListener('message', onMessage)

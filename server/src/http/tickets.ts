@@ -11,7 +11,7 @@ import * as repo from '../db/repo.ts'
 import * as accounts from '../db/accounts.ts'
 import * as store from '../db/tickets.ts'
 import * as assets from '../core/assets.ts'
-import { displayTitle, hostMatches, isKind, isPriority, normalisePattern } from '../core/tickets.ts'
+import { displayTitle, hostMatches, isKind, isPriority, normalisePattern, normaliseSite, siteHost } from '../core/tickets.ts'
 import { roleFor, type Caller } from './accounts.ts'
 import type { Role } from '../core/auth.ts'
 
@@ -47,6 +47,12 @@ export function ticketView(t: store.Ticket) {
     reporter: t.reporter, reporterId: t.reporterId, assignee: t.assignee,
     createdAt: t.createdAt, updatedAt: t.updatedAt,
   }
+}
+
+/** A project's sites as an admin wrote them, and their hosts alone, which is what a browser gives permission for. */
+const sitesOf = (projectId: string) => {
+  const sites = store.qaDomains(projectId)
+  return { sites, domains: [...new Set(sites.map(siteHost))] }
 }
 
 type Who = { kind: 'person' | 'agent'; id: string | null; name: string; role: Role | null; accountId: string | null }
@@ -99,21 +105,27 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     if (caller?.kind === 'agent') throw new Error('this is for the browser extension')
     return {
       accounts: accounts.accountsExist(),
-      projects: projectCards(caller).map((p) => ({ ...p, domains: store.qaDomains(p.id) })),
+      projects: projectCards(caller).map((p) => ({ ...p, ...sitesOf(p.id) })),
     }
   },
 
-  '/api/qa.domains.get': () => ({ domains: store.qaDomains(repo.activeProject().id) }),
+  '/api/qa.domains.get': () => sitesOf(repo.activeProject().id),
 
   '/api/qa.domains.set': (b) => {
-    const input = Array.isArray(b?.domains) ? b.domains : missing('domains')
+    const id = repo.activeProject().id
+    // `sites` is the list as it will be. `domains` is hosts only, from an extension that knows no other
+    // kind: it says which hosts, and what is already known about the parts of each is kept.
+    const whole = Array.isArray(b?.sites)
+    const had = store.qaDomains(id)
     const patterns: string[] = []
-    for (const raw of input) {
-      const n = normalisePattern(raw)
+    for (const raw of whole ? b.sites : Array.isArray(b?.domains) ? b.domains : missing('sites')) {
+      const n = whole ? normaliseSite(raw) : normalisePattern(raw)
       if ('error' in n) throw new Error(n.error)
-      patterns.push(n.pattern)
+      const parts = whole ? [] : had.filter((s) => siteHost(s) === n.pattern)
+      patterns.push(...(parts.length ? parts : [n.pattern]))
     }
-    return { domains: store.setQaDomains(repo.activeProject().id, patterns) }
+    store.setQaDomains(id, patterns)
+    return sitesOf(id)
   },
 
   '/api/tickets.create': (b, _d, caller) => {
@@ -127,7 +139,7 @@ export const ticketRoutes: Record<string, (body: any, deps: any, caller?: Caller
     } catch {
       throw new Error('url is not an address')
     }
-    if (!hostMatches(host, store.qaDomains(project.id))) {
+    if (!hostMatches(host, sitesOf(project.id).domains)) {
       throw new Error(`${host} is not one of this project's QA sites. An admin can add it in the extension popup or the project settings.`)
     }
     const kind = isKind(b?.kind) ? b.kind : 'bug'

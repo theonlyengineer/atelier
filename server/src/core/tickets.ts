@@ -89,6 +89,20 @@ export function normalisePattern(input: unknown): { pattern: string } | { error:
   return { pattern: text }
 }
 
+/** The same, keeping the part of the site after the host, when there is one: `shop.example.com/admin`.
+ *  Several projects can share a site, and the part says whose a page most likely is. */
+export function normaliseSite(input: unknown): { pattern: string } | { error: string } {
+  const host = normalisePattern(input)
+  if ('error' in host) return host
+  const path = String(input).trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/[?#].*$/s, '').replace(/^[^/]*/, '').replace(/\/+$/, '')
+  if (!path) return host
+  if (path.length > 200 || /\s|\*|\/\//.test(path)) return { error: `"${String(input).trim()}" is not a site. A part of one looks like example.com/admin.` }
+  return { pattern: host.pattern + path }
+}
+
+/** A site without its part: what a browser is asked about, and what decides where the button appears. */
+export const siteHost = (site: string): string => site.split('/')[0]!
+
 /** Does this `location.host` belong to one of the patterns? A pattern with a port means that port only. */
 export function hostMatches(host: string, patterns: readonly string[]): boolean {
   const h = host.toLowerCase()
