@@ -564,7 +564,7 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
   /* -------------------------------------------------------------- tickets */
 
   const ticketLine = (t: any) =>
-    `${t.ref}  [${t.status}]  ${t.kind}${t.priority !== 'normal' ? ' · ' + t.priority : ''}  ${t.title}${t.titleStandingIn ? ' (title composed, none was written)' : ''}\n` +
+    `${t.ref}  [${t.status}]  ${t.kind} · ${t.priority} priority  ${t.title}${t.titleStandingIn ? ' (title composed, none was written)' : ''}\n` +
     `    ${t.host || t.url}  ·  by ${t.reporter || 'someone'}  ·  updated ${t.updatedAt}${t.assignee ? '  ·  ' + t.assignee : ''}`
 
   server.registerTool(
@@ -572,7 +572,7 @@ export function buildServer(session: Session, options: { explore?: boolean; orig
     {
       title: 'List tickets filed by QA and customers',
       description:
-        'Tickets that people filed from a page: bugs, improvements, tasks and questions, each with the page it was filed on. Defaults to the work that is still open, meaning every status the team has not marked finished; pass status to look at particular ones. The statuses are labels the team makes and arranges as the columns of a board, so the result lists the ones this project has. Finished tickets leave the board for the archive after some days; pass archived to look there instead, for example for how something was fixed before. Newest change first. Open one with get_ticket.',
+        'Tickets that people filed from a page: bugs, improvements, tasks and questions, each with the page it was filed on. Defaults to the work that is still open, meaning every status the team has not marked finished; pass status to look at particular ones. The statuses are labels the team makes and arranges as the columns of a board, so the result lists the ones this project has. Finished tickets leave the board for the archive after some days; pass archived to look there instead, for example for how something was fixed before. The most urgent come first (urgent, high, normal, low), the latest change first among equals: unless you were asked for a particular one, work from the top. Open one with get_ticket.',
       inputSchema: {
         status: z.array(z.string()).optional().describe('Which statuses, by name ("In Progress" or in_progress). Default: every status that is not finished.'),
         archived: z.boolean().optional().describe('The archive instead of the board.'),

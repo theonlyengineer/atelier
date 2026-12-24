@@ -2948,6 +2948,8 @@ test('what an agent says about a ticket reaches its reporter from any project, a
   // It opens where it can be answered, and says that is what the box is for.
   await page.waitForFunction(`document.activeElement?.id === 'tk-say'`)
   assert.match(await page.$eval('#tk-say', (e: any) => e.placeholder), /^Reply to /)
+  assert.match(await page.$eval('.tkd-chips', (e: any) => e.textContent), /Normal priority/, 'said even when nobody chose one')
+  assert.equal(await page.$eval('.tk-row .tk-p', (e: any) => e.textContent), 'Normal')
   assert.equal(await page.$eval('#tk-comment button', (e: any) => e.textContent), 'Reply')
   assert.equal(await page.evaluate(`(() => { const r = document.getElementById('tk-say').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })()`), true)
   assert.equal(await page.evaluate(`location.hash`), '#tickets/T-1')

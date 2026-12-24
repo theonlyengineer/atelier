@@ -561,6 +561,7 @@ ${ICON_LINKS}
   .tkd-errs{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:12.5px}
   .tkd-kv{display:grid;grid-template-columns:max-content 1fr;gap:5px 16px;margin:0;font-size:12.5px}
   .tkd-kv dt{color:var(--dim)} .tkd-kv dd{margin:0;overflow-wrap:anywhere}
+  .tk-p{color:var(--faint);font-size:12px;margin-left:6px}
   .tk-err{color:var(--bad)} .p-high,.p-urgent{color:var(--warn);font-weight:700;font-size:12px}
   body[data-reporter] #nav button:not(#tab-tickets),body[data-reporter] #tab-projects{display:none}
   .wl-bar .grow{flex:1}
@@ -1882,10 +1883,12 @@ function tkOptions(el, rows, current) {
   el.value = current
 }
 
+const TK_PRIORITY = { urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' }
+
 function tkCard(t) {
   return '<button type="button" class="tk-row" data-tk="' + esc(t.ref) + '" aria-current="' + (openTicket === t.ref) + '">' +
     '<div><span class="tk-ref">' + esc(t.ref) + '</span><span class="tag">' + esc(TK_KIND[t.kind]) + '</span>' +
-    (t.priority === 'high' || t.priority === 'urgent' ? ' <span class="p-' + t.priority + '">' + esc(t.priority) + '</span>' : '') + '</div>' +
+    '<span class="tk-p p-' + esc(t.priority) + '">' + esc(TK_PRIORITY[t.priority]) + '</span></div>' +
     '<div class="t">' + esc(t.title) + '</div>' +
     '<div class="m"><span>' + esc(t.host) + '</span><span>' + esc(t.reporter || 'someone') + '</span>' +
     (t.assignee ? '<span>&rarr; ' + esc(t.assignee) + '</span>' : '') +
@@ -2003,7 +2006,7 @@ function renderTicketDetail() {
     '<h1 class="tkd-title">' + esc(t.title) + '</h1>' +
     '<div class="tkd-chips"><span class="chip status">' + esc(t.status) + '</span>' +
       (t.archivedAt ? '<span class="chip" title="' + esc(tkWhen(t.archivedAt)) + '">Archived</span>' : '') +
-      (t.priority !== 'normal' ? '<span class="chip p-' + esc(t.priority) + '">' + esc(t.priority) + ' priority</span>' : '') +
+      '<span class="chip p-' + esc(t.priority) + '">' + esc(TK_PRIORITY[t.priority]) + ' priority</span>' +
       (t.assignee ? '<span class="chip">&rarr; ' + esc(t.assignee) + '</span>' : '') + '</div>' +
     '<p class="tkd-meta">Filed by <b>' + esc(t.reporter || 'someone') + '</b> <span title="' + esc(tkWhen(t.createdAt)) + '">' + ago(t.createdAt) + '</span><br>' +
       '<a href="' + esc(t.url) + '" target="_blank" rel="noopener">' + esc(where) + '</a></p>' +
