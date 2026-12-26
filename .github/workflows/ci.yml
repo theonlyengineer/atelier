@@ -1,0 +1,105 @@
+name: Check and publish
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # A version that had to wait for another's review goes on one of these.
+  schedule:
+    - cron: '17 3,15 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suites:
+          - dashboard
+          - browser apps qa.chrome
+          - explore.chrome explore.default.chrome accounts.chrome qa.extension.chrome
+          - the rest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:generic
+      # Without Chrome these suites skip themselves, and would pass having checked nothing.
+      - run: google-chrome --version
+      - name: Tests
+        working-directory: server
+        env:
+          SUITES: ${{ matrix.suites }}
+        run: |
+          named="dashboard browser apps qa.chrome explore.chrome explore.default.chrome accounts.chrome qa.extension.chrome"
+          if [ "$SUITES" = "the rest" ]; then
+            SUITES=$(for f in test/*.test.ts; do n=$(basename "$f" .test.ts); case " $named " in *" $n "*) ;; *) echo "$n" ;; esac; done)
+          fi
+          bad=0
+          for s in $SUITES; do
+            node --experimental-strip-types --no-warnings --test "test/$s.test.ts" || bad=1
+          done
+          exit $bad
+
+  version:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: A changed extension has a higher version
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          if git diff --quiet "$BASE...HEAD" -- extension; then echo "The extension is unchanged."; exit 0; fi
+          git show "$BASE:extension/manifest.json" > /tmp/before.json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            import { compareVersions } from "./scripts/store.mjs"
+            const [a, b] = ["/tmp/before.json", "extension/manifest.json"].map((f) => JSON.parse(readFileSync(f, "utf8")).version)
+            if (compareVersions(b, a) <= 0) { console.log("::error file=extension/manifest.json::The extension changed: raise its version above " + a + ", or the store will not take it."); process.exit(1) }
+            console.log(a + " -> " + b)'
+
+  store:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.STORE_ITEM != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - run: git archive --format=zip -o "$RUNNER_TEMP/extension.zip" HEAD:extension
+      # No key is kept anywhere: Google trusts this workflow, on main, in this repository.
+      - id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.STORE_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.STORE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - run: node scripts/store.mjs "$RUNNER_TEMP/extension.zip"
+        env:
+          STORE_TOKEN: ${{ steps.google.outputs.access_token }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_ITEM: ${{ vars.STORE_ITEM }}

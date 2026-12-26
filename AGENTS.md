@@ -94,6 +94,13 @@ android/        Kotlin, Jetpack Compose: the dashboard as a phone app (see the A
 - **Finished work is merged into `main` (Nizar's rule, 2026-12-23).** Develop on a branch, run the build and every suite on
   what will be merged, check the change in the running product, then push, open a pull request and merge it. Do not leave
   finished work on a branch, and do not merge anything with a failing or unrun check: say what is missing instead.
+- **Merging to `main` publishes the extension** (Nizar's request, 2026-12-26). `.github/workflows/ci.yml` runs every suite, then
+  `scripts/store.mjs` uploads `extension/` to the Chrome Web Store and submits it for review, unless the store has that version
+  or is reviewing another; a timer sends what had to wait. So a change to the extension raises the version in its manifest, and a
+  pull request that does not is refused. The listing, the reasons for permissions and the data answers cannot be sent this way: a
+  change that adds a permission needs a person in the store's dashboard first. No key is stored; Google trusts that one workflow
+  file on `main`, so renaming it means changing the trust too (the wiki's page on registered services). Never give the job's
+  permission to a workflow that runs on somebody else's pull request.
 - `ATELIER_HOME` and `ATELIER_PORT` isolate a test instance. Use them rather than
   touching `~/.atelier`.
 
